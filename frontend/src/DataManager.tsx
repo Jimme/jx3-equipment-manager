@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { BackupFile, DataPreview, Run } from './types';
 
+const onlineLimit = 32 * 1024 * 1024;
+
 async function download(url: string, fallback: string) {
   const response=await fetch(url);
   if(!response.ok) {const error=await response.json().catch(()=>({}));throw new Error(error.detail??'下载失败，请重试');}
@@ -10,6 +12,7 @@ async function download(url: string, fallback: string) {
   const object=URL.createObjectURL(blob);
   const link=document.createElement('a');link.href=object;link.download=name;document.body.appendChild(link);link.click();link.remove();
   window.setTimeout(()=>URL.revokeObjectURL(object),30000);
+  return blob.size;
 }
 
 export function DataManager({ run, pending, close, replaced }: { run: Run; pending: boolean; close: () => void; replaced: () => void }) {
@@ -42,7 +45,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
   </section>;
   return <section aria-label="数据与备份">
     <fieldset disabled={pending}><div className="button-row">
-      <button onClick={()=>void run(()=>download('/api/data/export','jx3-workspace.json'),'JSON 已导出',undefined,false)}>导出 JSON</button>
+      <button onClick={()=>void run(async()=>{if(await download('/api/data/export','jx3-workspace.json') > onlineLimit) throw new Error('JSON 已下载，但超过在线导入上限。请另存 SQLite 备份以便停机恢复。');},'JSON 已导出',undefined,false)}>导出 JSON</button>
       <button onClick={()=>void run(async()=>{
         const result=await api<{name:string}>('/data/backups','POST');
         await readBackups();
@@ -51,7 +54,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
       <label className="button-link file-button">导入或恢复文件<input aria-label="导入或恢复文件" type="file" accept=".json,.sqlite3,.db,application/json,application/vnd.sqlite3" disabled={pending} onChange={e=>{
         const file=e.target.files?.[0];e.target.value='';if(!file)return;
         void run(async()=>{
-          if(file.size>32*1024*1024)throw new Error('文件最多 32 MB');
+          if(file.size>onlineLimit)throw new Error('文件最多 32 MiB');
           const json=file.name.toLowerCase().endsWith('.json');
           if(!json&&!/\.(sqlite3|db)$/i.test(file.name))throw new Error('请选择 JSON 或 SQLite 数据库备份文件');
           let response: Response;
@@ -61,7 +64,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
         },'文件校验通过，请核对替换预览',undefined,false);
       }}/></label>
     </div></fieldset>
-    <details className="optional-fields menu-disclosure"><summary>导入与恢复说明</summary><p className="hint">JSON 用于完整迁移。32 MB 以内的兼容数据库备份可在线恢复，其他备份可按 README 停机恢复。替换数据前会自动备份当前数据库。</p></details>
+    <details className="optional-fields menu-disclosure"><summary>导入与恢复说明</summary><p className="hint">JSON 用于完整迁移。32 MiB 以内的兼容数据库备份可在线恢复，其他备份可按 README 停机恢复。替换数据前会自动备份当前数据库。</p></details>
     <section aria-label="已有数据库备份">
       <div className="backup-heading"><h3>已有数据库备份 · {backups.length} 份</h3><button className="quiet-button" disabled={pending} onClick={()=>void run(readBackups,'',undefined,false)}>刷新备份列表</button></div>
       {listError ? <p role="alert">{listError}</p> : !backups.length && <p className="hint">暂无备份</p>}
@@ -71,7 +74,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
           <div><strong>{backup.name}</strong><small>{new Date(backup.created_at).toLocaleString('zh-CN')} · {(backup.size/1024).toFixed(0)} KB</small></div>
           <div className="button-row">
             <button disabled={pending} onClick={()=>void run(()=>download(`/api${path}`,backup.name),'备份已下载',undefined,false)}>下载</button>
-            <button disabled={pending} onClick={()=>void run(async()=>install(await api<DataPreview>(`${path}/restore-preview`,'POST'),backup.name),'',undefined,false)}>预览恢复</button>
+            {backup.size > onlineLimit ? <span className="hint">超过 32 MiB，请下载后停机恢复</span> : <button disabled={pending} onClick={()=>void run(async()=>install(await api<DataPreview>(`${path}/restore-preview`,'POST'),backup.name),'',undefined,false)}>预览恢复</button>}
             <button className="danger" disabled={pending} onClick={()=>{
               if (!window.confirm(`永久删除服务器上的备份「${backup.name}」？当前工作空间和已下载的副本不受影响。`)) return;
               void run(async()=>{

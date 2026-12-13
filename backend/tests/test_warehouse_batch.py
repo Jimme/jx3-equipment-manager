@@ -33,6 +33,7 @@ def test_chained_corrections_split_and_add_against_original_quantities(client, s
     assert response.status_code == 200, response.text
     draft = response.json()
     assert [row['final_quantity'] for row in draft['changes']] == [3, 3, 3]
+    assert [row['origin_final'] for row in draft['changes']] == [1, 3, None]
     assert client.get('/api/data/export').json()['tables'] == before
     request = request_id()
     result = apply(client, setup, draft['preview_id'], request)

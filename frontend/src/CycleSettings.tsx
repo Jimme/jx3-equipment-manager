@@ -143,16 +143,21 @@ export function CycleSettings({ data, run, pending, onDirty }: { data: Data; run
       <div className="menu-tabs"><button aria-pressed={section==='sources'} onClick={()=>setSection('sources')}>常用来源</button><button aria-pressed={section==='data'} onClick={()=>setSection('data')}>数值配置{dirty?' · 未保存':''}</button></div>
       <div hidden={section!=='sources'}>
         <p className="hint">来源决定装备品级。已被装备引用的来源品级锁定，换周期仍可选用启用的旧来源。</p>
-        <div className="entity-list">{config.sources.map(s=><div className="entity-row" key={s.id}><span>{s.name}<small>{s.short_label} · {`${s.actual_grade} 品${s.active ? '' : ' · 已停用'}`}</small></span>{!cycle?.archived && <>
+        <div className="entity-list source-list">{config.sources.map(s=><div className="entity-row" key={s.id}><span>{s.name}<small>{s.short_label} · {`${s.actual_grade} 品${s.active ? '' : ' · 已停用'}`}</small></span>{!cycle?.archived && <>
           <button disabled={disabled} onClick={()=>{if(sourceDirty&&!window.confirm('来源还没保存，重新编辑会丢弃当前输入。确定继续？'))return;setSource(s);setFields(sourceFields(s));setSourceOpen(true);}}>编辑来源</button>
-          <button className="danger" disabled={disabled || sourceOpen} onClick={() => removeSource(s)}>删除来源</button>
+          {s.referenced || !s.active ? <button disabled={disabled || sourceOpen || unsaved} onClick={() => {
+            void run(() => api(`/cycles/${config.cycle.id}/sources/${s.id}`, 'PUT', {
+              ...sourceFields(s), actual_grade: s.actual_grade, active: !s.active, expected_version: config.cycle.version,
+            }), s.active ? '来源已停用，已有装备不受影响' : '来源已恢复');
+          }}>{s.active ? '停用来源' : '恢复来源'}</button> : null}
+          {!s.referenced && <button className="danger" disabled={disabled || sourceOpen} onClick={() => removeSource(s)}>删除来源</button>}
         </>}</div>)}</div>
         {config.sources.length===0 && <p className="hint">还没有常用来源。例如“25 人普通”，表格中简称为“pt”。</p>}
         {!sourceOpen && !cycle?.archived && <button disabled={disabled} onClick={()=>{setSource(null);setFields(empty);setSourceOpen(true);}}>＋ 添加来源</button>}
         {sourceConflict && <p role="alert" className="message error">该来源已在别处修改或删除。当前输入已保留，请核对后重新编辑。</p>}
         {sourceOpen && !cycle?.archived && <form className="subform" onSubmit={e=>{e.preventDefault();if(sourceConflict)return;void run(async()=>{
           await api(`/cycles/${cycleId}/sources${source?`/${source.id}`:''}`,source?'PUT':'POST',{...fields,actual_grade:optionalInteger(fields.actual_grade),expected_version:cycle!.version,...(!source?{request_id:createId}:{})});setSourceOpen(false);
-        },'来源已保存');}}><fieldset disabled={disabled}><h3>{source?'编辑来源':'添加来源'}</h3><div className="form-grid"><label>来源名称<input aria-label="来源名称" required maxLength={100} placeholder="例如：25 人普通" value={fields.name} onChange={e=>setFields({...fields,name:e.target.value})}/></label><label>表格简称<input aria-label="来源简称" required maxLength={12} placeholder="例如：pt" value={fields.short_label} onChange={e=>setFields({...fields,short_label:e.target.value})}/></label><label>真实品级<input aria-label="来源真实品级" required type="number" min="1" max="2147483647" value={fields.actual_grade} onChange={e=>setFields({...fields,actual_grade:e.target.value})}/></label>{source && <label className="check"><input type="checkbox" checked={fields.active} onChange={e => setFields({ ...fields, active: e.target.checked })}/>可用于录入新装备</label>}</div><div className="dialog-actions"><button type="button" onClick={()=>setSourceOpen(false)}>取消</button><button className="primary" disabled={!!sourceConflict}>保存来源</button></div></fieldset></form>}
+        },'来源已保存');}}><fieldset disabled={disabled}><h3>{source?'编辑来源':'添加来源'}</h3><div className="form-grid"><label>来源名称<input aria-label="来源名称" required maxLength={100} placeholder="例如：25 人普通" value={fields.name} onChange={e=>setFields({...fields,name:e.target.value})}/></label><label>表格简称<input aria-label="来源简称" required maxLength={12} placeholder="例如：pt" value={fields.short_label} onChange={e=>setFields({...fields,short_label:e.target.value})}/></label><label>{source?.referenced ? '品级已锁定' : '真实品级'}<input aria-label="来源真实品级" readOnly={source?.referenced} required type="number" min="1" max="2147483647" value={fields.actual_grade} onChange={e=>setFields({...fields,actual_grade:e.target.value})}/></label>{source && <label className="check"><input type="checkbox" checked={fields.active} onChange={e => setFields({ ...fields, active: e.target.checked })}/>可用于录入新装备</label>}</div><div className="dialog-actions"><button type="button" onClick={()=>setSourceOpen(false)}>取消</button><button className="primary" disabled={!!sourceConflict}>保存来源</button></div></fieldset></form>}
       </div>
       <div hidden={section!=='data'}><CycleDataEditor key={`${cycleId}:${editorEpoch}`} data={config} run={run} pending={disabled} applied={applied} onDirty={setDirty}/></div>
     </div>}

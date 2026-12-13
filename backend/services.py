@@ -97,7 +97,7 @@ def template_snapshot(template, default_constitution, exemptions):
             'has_constitution_socket': socket_applicable(template.equipment_type) and template.has_constitution_socket}
 
 
-def create_config(session, template, choices: EquipmentChoices | None = None):
+def config_fields(template, choices: EquipmentChoices | None = None):
     choices = choices or EquipmentChoices()
     if template.equipment_type != 'weapon' and choices.rainbow.state != 'unknown':
         raise HTTPException(422, '只有武器可以记录五彩石')
@@ -109,6 +109,11 @@ def create_config(session, template, choices: EquipmentChoices | None = None):
     if template.equipment_type != 'weapon':
         values['rainbow_state'] = 'not_applicable'
     key = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+    return key, values
+
+
+def create_config(session, template, choices: EquipmentChoices | None = None):
+    key, values = config_fields(template, choices)
     config = session.scalar(select(EquipmentConfig).where(EquipmentConfig.config_key == key))
     if config is None:
         config = EquipmentConfig(id=new_id(), config_key=key, **values)

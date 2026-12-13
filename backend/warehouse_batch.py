@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 from .database import backup_database
 from .equipment_batch import signature
 from .inventory import finish_operation, start_operation
-from .models import Cycle, DataChangePreview, EquipmentConfig, Template, WarehouseStack
+from .models import Cycle, DataChangePreview, EquipmentConfig, Source, Template, WarehouseStack
 from .schemas import BatchEquipmentApply, WarehouseBatchInput
-from .services import active_account, choices_for, create_config, create_template, dump, equipment_details, new_id, require
+from .services import active_account, choices_for, config_fields, template_fields, dump, equipment_details, new_id, require
 
 
 def config_snapshot(session, config, template=None):
@@ -24,7 +24,59 @@ def config_snapshot(session, config, template=None):
     return {'equipment': equipment, 'choices': choices_for(config)}
 
 
-def prepare(session, account_id, payload):
+def resolve_rows(session, payload, by_id, persist):
+    """Resolve the whole batch in memory. Only an apply may persist missing objects."""
+    old_ids = {by_id[r.item_id].config_id for r in payload.rows if r.item_id in by_id}
+    old_rows = {config.id: (config, template) for config, template in session.execute(
+        select(EquipmentConfig, Template).join(Template, Template.id == EquipmentConfig.template_id)
+        .where(EquipmentConfig.id.in_(old_ids)))} if old_ids else {}
+    source_ids = {row.equipment.source_id for row in payload.rows}
+    sources = {s.id: s for s in session.scalars(select(Source).where(Source.id.in_(source_ids)))}
+    versions = dict(session.execute(select(Cycle.id, Cycle.version).where(
+        Cycle.id.in_({s.cycle_id for s in sources.values()}))).all())
+    types = {row.equipment.equipment_type for row in payload.rows}
+    templates = {}
+    for template in session.scalars(select(Template).where(
+            Template.source_id.in_(source_ids), Template.equipment_type.in_(types)).order_by(Template.id)):
+        values = dump(template)
+        values.pop('id')
+        templates.setdefault(tuple(sorted(values.items())), template)
+    resolved, new_templates = [], []
+    for index, row in enumerate(payload.rows, 1):
+        old = by_id.get(row.item_id)
+        if row.item_id is not None and (old is None or old.version != row.expected_version or old.quantity < row.quantity):
+            raise HTTPException(409, f'第 {index} 行库存或件数已变化，请读取最新库存')
+        old_config, prior = old_rows[old.config_id] if old else (None, None)
+        try:
+            values, source = template_fields(session, row.equipment, prior.source_id if prior else None)
+            identity = tuple(sorted(values.items()))
+            template = templates.get(identity)
+            if template is None:
+                template = Template(id=new_id(), source=source, **values)
+                templates[identity] = template
+                new_templates.append(template)
+            key, fields = config_fields(template, row.choices)
+        except HTTPException as error:
+            raise HTTPException(error.status_code, f'第 {index} 行：{error.detail}') from error
+        resolved.append((row, old, old_config, prior, template, key, fields))
+    configs = {c.config_key: c for c in session.scalars(select(EquipmentConfig).where(
+        EquipmentConfig.config_key.in_({row[-2] for row in resolved})))}
+    if persist and new_templates:
+        session.add_all(new_templates)
+        session.flush()
+    result = []
+    for row, old, old_config, prior, template, key, fields in resolved:
+        if key not in configs:
+            configs[key] = EquipmentConfig(id=new_id(), config_key=key, **fields)
+            if persist:
+                session.add(configs[key])
+        result.append((row, old, old_config, prior, template, configs[key]))
+    if persist:
+        session.flush()
+    return result, versions
+
+
+def prepare(session, account_id, payload, *, persist=False):
     active_account(session, account_id)
     stacks = list(session.scalars(select(WarehouseStack).where(WarehouseStack.account_id == account_id)))
     by_id = {stack.id: stack for stack in stacks}
@@ -33,20 +85,10 @@ def prepare(session, account_id, payload):
     if payload.all_stock is not None and visible != payload.all_stock:
         raise HTTPException(409, '仓库范围或数量已变化，请读取最新库存并重新选择全仓')
 
-    changes, deltas, touched, destinations, cycles = [], Counter(), set(), set(), {}
+    changes, deltas, touched, destinations = [], Counter(), set(), set()
+    rows, cycles = resolve_rows(session, payload, by_id, persist)
     added = 0
-    for index, row in enumerate(payload.rows, start=1):
-        old = by_id.get(row.item_id)
-        if row.item_id is not None and (old is None or old.version != row.expected_version or old.quantity < row.quantity):
-            raise HTTPException(409, f'第 {index} 行库存或件数已变化，请读取最新库存')
-        old_config = require(session, EquipmentConfig, old.config_id) if old is not None else None
-        prior_template = require(session, Template, old_config.template_id) if old_config else None
-        try:
-            template = create_template(session, row.equipment, prior_template.source_id if prior_template else None)
-            config = create_config(session, template, row.choices)
-        except HTTPException as error:
-            raise HTTPException(error.status_code, f'第 {index} 行：{error.detail}') from error
-        cycles[template.cycle_origin_id] = require(session, Cycle, template.cycle_origin_id).version
+    for index, (row, old, old_config, prior_template, template, config) in enumerate(rows, start=1):
         touched.add(config.id)
         previous = None
         if old is not None:
@@ -62,6 +104,7 @@ def prepare(session, account_id, payload):
         deltas[config.id] += row.quantity
         changes.append({'row': index, 'quantity': row.quantity, 'before': previous,
                         'remaining': old.quantity - row.quantity if old is not None else None,
+                        'origin': old.config_id if old else None,
                         'after': config_snapshot(session, config, template), 'destination': config.id,
                         'merged': config.id in destinations or bool(by_config.get(config.id) and by_config[config.id].quantity)})
         destinations.add(config.id)
@@ -75,6 +118,8 @@ def prepare(session, account_id, payload):
             raise HTTPException(422, f'第 {related} 行的合并目标库存数量超出范围')
         final[config_id] = quantity
     for change in changes:
+        origin = change.pop('origin')
+        change['origin_final'] = final[origin] if origin else None
         change['final_quantity'] = final[change.pop('destination')]
     state = signature({'stocks': [dump(by_config[key]) for key in sorted(touched & by_config.keys())],
                        'cycles': cycles, 'changes': changes})
@@ -91,10 +136,7 @@ def make_warehouse_batch_router(engine):
 
     @router.post('/preview')
     def preview(account_id: str, payload: WarehouseBatchInput, session: Session = Depends(database)):
-        # The normal configuration resolver can create rows. Keep only the preview token.
-        with session.begin_nested() as draft:
-            changes, _, _, state, added = prepare(session, account_id, payload)
-            draft.rollback()
+        changes, _, _, state, added = prepare(session, account_id, payload)
         if not changes:
             return {'unchanged': True, 'changes': [], 'added': 0}
         now = datetime.now(timezone.utc)
@@ -121,7 +163,7 @@ def make_warehouse_batch_router(engine):
             return json.loads(token.result_json)
         if datetime.now(timezone.utc) - datetime.fromisoformat(token.created_at) > timedelta(minutes=30):
             raise HTTPException(409, '批量预览已过期，请返回重新预览')
-        changes, final, by_config, state, added = prepare(session, account_id, WarehouseBatchInput.model_validate(data['input']))
+        changes, final, by_config, state, added = prepare(session, account_id, WarehouseBatchInput.model_validate(data['input']), persist=True)
         if state != token.expected_fingerprint:
             raise HTTPException(409, '库存、来源或周期规则已变化，请核对后重新预览')
         try:

@@ -2,7 +2,7 @@ export type Account = { id: string; name: string; sort_order: number; archived: 
 export type RaidDifficulty = '10' | '25pt' | '25yx';
 export type Character = { id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
 export type Cycle = { id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };
-export type Source = { id: string; cycle_id: string; source_type: string; name: string; short_label: string; actual_grade: number; active: boolean };
+export type Source = { id: string; cycle_id: string; source_type: string; name: string; short_label: string; actual_grade: number; active: boolean; referenced?: boolean };
 export type Template = {
   id: string; cycle_origin_id: string; source_id: string; source_type: string;
   source_name: string; short_label: string; equipment_type: string; actual_grade: number;

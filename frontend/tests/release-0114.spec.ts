@@ -55,7 +55,9 @@ test('换周期后批量可继续用旧声望来源，单行换源时品级随�
   } })).ok()).toBeTruthy();
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   const weapon = page.getByRole('button', { name: '编辑武器共享仓库配置1' });
-  await expect(weapon).toContainText('1200 · ×1');
+  await expect(weapon).toContainText('×1');
+  await expect(weapon).not.toContainText('1200');
+  await expect(weapon).toHaveAccessibleDescription(/1200 品/);
   await expect(weapon).not.toContainText(/附魔|五彩石/);
   await page.getByRole('button', { name: '共享仓库', exact: true }).click();
   const list = page.getByRole('region', { name: '装备明细' });

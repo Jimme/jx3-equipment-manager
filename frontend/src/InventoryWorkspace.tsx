@@ -40,7 +40,7 @@ export function InventoryWorkspace({ data, run, pending, error, selection, setSe
   const [historyLoading, setHistoryLoading] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [selectedDrops, setSelectedDrops] = useState<Record<string, number>>({});
-  const [gapResult, setGapResult] = useState<{ snapshot: DailyData; data?: DailyData; error?: string } | null>(null);
+  const [gapResult, setGapResult] = useState<{ snapshot: DailyData; data?: Pick<DailyData, 'gaps' | 'warehouse'>; error?: string } | null>(null);
   const [gapRetry, setGapRetry] = useState(0);
   useEffect(() => setSelectedDrops({}), [tab, equipmentType]);
   const daily = data.daily!;
@@ -52,7 +52,7 @@ export function InventoryWorkspace({ data, run, pending, error, selection, setSe
       return;
     }
     let active = true;
-    api<DailyData>(`${path}/daily?skip_unconfigured_gaps=true`).then(result => {
+    api<Pick<DailyData, 'gaps' | 'warehouse'>>(`${path}/daily?skip_unconfigured_gaps=true&gaps_only=true`).then(result => {
       if (active) setGapResult({ snapshot: daily, data: result });
     }).catch(e => {
       if (active) setGapResult({ snapshot: daily, error: e.message });

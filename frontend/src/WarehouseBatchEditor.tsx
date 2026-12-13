@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api, optionalInteger } from './api';
-import { availableSources, equipmentInput, fieldsFor, socketApplicable, sourceLabel, type Fields } from './batchFields';
+import { availableSources, equipmentInput, fieldsFor, focusBatchDetail, invalidDetail, rowSourcesFor, socketApplicable, sourceLabel, type Fields } from './batchFields';
 import { ChoicesFields, choiceSummary, draftChoices, serializeChoices, type ChoicesDraft } from './ChoicesFields';
 import { requestId } from './requestId';
 import type { DailyData, Data, EquipmentChoices, InventoryItem, Template, Run, Source, Workspace } from './types';
@@ -12,7 +12,7 @@ type Row = {
 type Configuration = { equipment: Template; choices: EquipmentChoices };
 type Preview = { preview_id: string; unchanged: boolean; added: number; changes: {
   row: number; quantity: number; remaining: number | null; before: Configuration | null; after: Configuration;
-  final_quantity: number; merged: boolean;
+  final_quantity: number; origin_final: number | null; merged: boolean;
 }[] };
 
 function stockRow(item: InventoryItem): Row {
@@ -46,6 +46,10 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
   const visible = ordered.filter(row => !row.original || ((!filterType || row.type === filterType) && (!filterGrade || String(row.original.equipment.actual_grade) === filterGrade)));
   const selected = ordered.filter(row => row.selected);
   const changes = selected.filter(row => row.changed);
+  const invalidQuantity = changes.find(row => {
+    const n = Number(row.quantity);
+    return !Number.isSafeInteger(n) || n < 1 || n > (latest.get(row.id)?.quantity ?? row.original?.quantity ?? 2147483647);
+  });
   const hidden = selected.length - visible.filter(row => row.selected).length;
   const dirty = rows.some(row => row.changed);
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
@@ -97,10 +101,11 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
       <small>名称 {item.name || '未填'} · 基础体质覆盖 {item.base_constitution_override ?? '按周期默认'}{item.note && ` · ${item.note}`}</small></>;
   }
   if (preview) return <section aria-label="仓库批量预览">
-    {preview.unchanged ? <p>内容与当前库存相同，无需保存。</p> : <div className="batch-scroll"><table className="daily-table">
+    {preview.unchanged ? <p>内容与当前库存相同，无需保存。这里的件数指更正几件。要修改总数，请在仓库明细点击数量。</p> : <div className="batch-scroll"><table className="daily-table">
       <thead><tr><th>当前配置</th><th>更改为</th><th>件数变化</th></tr></thead>
       <tbody>{preview.changes.map(change => <tr key={change.row}><td>{describe(change.before)}</td><td>{describe(change.after)}</td>
         <td>{change.before ? `更正 ${change.quantity} 件，原配置剩 ${change.remaining} 件` : `新增 ${change.quantity} 件`}
+          {change.before && change.remaining !== change.origin_final && <small>含其他行转入，原配置最终 {change.origin_final} 件</small>}
           <small>{change.merged ? '合并计算后' : '保存后'}目标配置 {change.final_quantity} 件</small></td></tr>)}</tbody>
     </table></div>}
     <p>处理 {preview.changes.length} 行，新增 {preview.added} 件</p>
@@ -109,9 +114,28 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
       <button className="primary" disabled={pending || preview.unchanged} onClick={() => void run(() => api(endpoint + '/apply', 'POST', { request_id: operation, preview_id: preview.preview_id }), '仓库已整批保存', savedClose)}>确认整批保存并备份</button></div>
   </section>;
 
-  return <form onSubmit={event => {
+  return <form className="batch-editor" noValidate onSubmit={event => {
     event.preventDefault();
+    if (invalidQuantity) {
+      setFilterType(''); setFilterGrade('');
+      requestAnimationFrame(() => document.getElementById('qty-' + invalidQuantity.id)?.focus());
+      return;
+    }
+    const missingSource = changes.find(row => !row.fields.source_id);
+    if (missingSource) {
+      setFilterType(''); setFilterGrade('');
+      requestAnimationFrame(() => (document.getElementById('source-' + missingSource.id) as HTMLSelectElement | null)?.reportValidity());
+      return;
+    }
     void run(async () => {
+      for (const row of changes) {
+        const message = invalidDetail(row.fields, row.choices, row.type === 'weapon');
+        if (message) {
+          setFilterType(''); setFilterGrade(''); setDetails(row.id);
+          focusBatchDetail();
+          throw new Error(names.get(row.type) + '：' + message);
+        }
+      }
       const next = await api<Preview>(endpoint + '/preview', 'POST', { all_stock: whole ? allStock : null, rows: changes.map(row => ({
         item_id: row.original?.id ?? null, expected_version: row.original?.version ?? null, quantity: optionalInteger(row.quantity),
         equipment: equipmentInput(row.fields, row.type, sourceById.get(row.fields.source_id)?.actual_grade), choices: serializeChoices(row.choices),
@@ -137,7 +161,7 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
         <button type="button" onClick={() => selectStock(new Set())}>取消选择库存</button>
         <button type="button" onClick={() => void run(reread, '已读取最新库存，请核对草稿', undefined, false)}>读取最新库存</button>
       </div></details>}
-      <p className="hint">已选 {selected.length} 行，共 {selected.reduce((total, row) => total + (optionalInteger(row.quantity) ?? 0), 0)} 件{hidden > 0 && `，含 ${hidden} 个筛选隐藏项`}{whole && !allStock && '。已读取最新记录，请重新选择全仓。'}</p>
+      <p className="hint">已选 {selected.length} 行，{invalidQuantity ? <span role="alert" className="error">{names.get(invalidQuantity.type)}件数待校验，请填写范围内的正整数</span> : `共 ${selected.reduce((total, row) => total + Number(row.quantity), 0)} 件`}{hidden > 0 && `，含 ${hidden} 个筛选隐藏项`}{whole && !allStock && '。已读取最新记录，请重新选择全仓。'}</p>
       <div className="batch-scroll"><table className="daily-table batch-table warehouse-batch-table">
         <colgroup><col className="batch-part-col"/><col/><col className="batch-grade-col"/><col className="batch-quantity-col"/><col className="batch-check-col"/><col className="batch-check-col"/></colgroup>
         <thead><tr><th>部位／装备</th><th>来源</th><th>品级</th><th>件数</th><th>有体质孔</th><th>绿字达标</th></tr></thead>
@@ -147,8 +171,8 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
           const conflict = row.original && item?.version !== row.original.version;
           const required = row.selected && row.changed;
           const source = sourceById.get(row.fields.source_id);
-          const rowSources = availableSources(working, row.original?.equipment.source_id);
-          return <Fragment key={row.id}><tr className={conflict ? 'batch-conflict' : undefined}>
+          const rowSources = rowSourcesFor(activeSources, row.original && sourceById.get(row.original.equipment.source_id));
+          return <Fragment key={row.id}><tr className={conflict ? 'batch-conflict' : required ? 'batch-changed' : undefined}>
             <th><div className="batch-inline"><label className="check batch-part"><input type="checkbox" checked={row.selected} onChange={e => {
               const checked = e.target.checked;
               if (row.original) { setWhole(false); setAllStock(null); }
@@ -157,14 +181,14 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
               : <button type="button" className="quiet-button batch-more" onClick={() => setRows(old => old.filter(item => item.id !== row.id))}>移除</button>}</div>
               {conflict && <small>{item ? `最新 ${item.quantity} 件` : '库存已耗尽或移除'} {item && <button type="button" onClick={() => update(row, { original: item }, false)}>核对后采用最新件数上限</button>}</small>}
             </th>
-            <td><div className="batch-inline batch-source"><select aria-label={`${name}仓库来源`} required={required} value={row.fields.source_id} onChange={e => {
+            <td><div className="batch-inline batch-source"><select id={'source-' + row.id} aria-label={`${name}仓库来源`} required={required} value={row.fields.source_id} onChange={e => {
               update(row, { sourceOverride: true, fields: { ...row.fields, source_id: e.target.value } });
             }}><option value="">请选择来源</option>{rowSources.map(item => <option key={item.id} value={item.id}>{sourceLabel(working, item)}</option>)}</select>
               <button className="quiet-button batch-more" type="button" aria-label={`${name}更多属性`} aria-expanded={details === row.id} onClick={() => setDetails(open => open === row.id ? null : row.id)}>更多</button>
             </div></td>
             <td><div className="batch-inline"><span aria-label={`${name}仓库品级`}>{source?.actual_grade ?? '—'}</span>
               {row.sourceOverride && commonSource && <button type="button" className="quiet-button" onClick={() => update(row, adoptCommon({ ...row, sourceOverride: false, selected: true }, commonSource))}>恢复统一</button>}</div></td>
-            <td><div className="batch-inline"><input aria-label={`${name}仓库件数`} required={required} type="number" min="1" max={item?.quantity ?? row.original?.quantity ?? 2147483647} value={row.quantity} onChange={e => update(row, { quantity: e.target.value })}/>{row.original && <small className="batch-current">/ {row.original.quantity}</small>}</div></td>
+            <td><div className="batch-inline"><input id={'qty-' + row.id} aria-invalid={invalidQuantity?.id === row.id} aria-label={`${name}仓库件数`} required={required} type="number" min="1" max={item?.quantity ?? row.original?.quantity ?? 2147483647} value={row.quantity} onChange={e => update(row, { quantity: e.target.value })}/>{row.original && <small className="batch-current">/ {row.original.quantity}</small>}</div></td>
             <td className="batch-check">{socketApplicable(row.type) ? <input aria-label={`${name}仓库体质孔`} type="checkbox" checked={row.fields.has_constitution_socket === 'true'} onChange={e => field(row, { has_constitution_socket: String(e.target.checked) })}/> : <small>不适用</small>}</td>
             <td className="batch-check"><input aria-label={`${name}仓库绿字`} type="checkbox" checked={row.fields.green_stats_ok === 'true'} onChange={e => field(row, { green_stats_ok: String(e.target.checked) })}/></td>
           </tr>{details === row.id && <tr className="batch-expanded"><td colSpan={6}><div className="form-grid">
@@ -175,7 +199,7 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
         })}</tbody>
       </table></div>
     </fieldset>
-    <div className="dialog-actions"><button type="button" disabled={pending} onClick={close}>取消</button>
+    <div className="dialog-actions"><small className="batch-count">{changes.length ? `待预览 ${changes.length} 行 · 件数为本次更正或新增数量` : '尚未修改'}</small><button type="button" disabled={pending} onClick={close}>取消</button>
       <button className="primary" disabled={pending || !changes.length || (whole && !allStock)} >预览整批更改</button></div>
   </form>;
 }

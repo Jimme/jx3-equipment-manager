@@ -125,15 +125,17 @@ def make_inventory_router(engine, read_database):
     WRITE = Depends(write_database)
 
     @router.get('/daily')
-    def daily(account_id: str, skip_unconfigured_gaps: bool = False, include_gaps: bool = True, session: Session = DB):
+    def daily(account_id: str, skip_unconfigured_gaps: bool = False, include_gaps: bool = True, gaps_only: bool = False, session: Session = DB):
         account = active_account(session, account_id)
         warehouse = [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
             inventory_rows(WarehouseStack).where(WarehouseStack.account_id == account_id, WarehouseStack.quantity > 0).order_by(WarehouseStack.id))]
-        drops = [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
+        drops = [] if gaps_only else [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
             inventory_rows(RaidDrop).where(RaidDrop.account_id == account_id).order_by(RaidDrop.created_at, RaidDrop.id))]
-        state = session.get(RaidMemoState, account_id)
+        state = None if gaps_only else session.get(RaidMemoState, account_id)
         gaps = []
         result = {'warehouse': warehouse, 'drops': drops, 'drop_version': state.version if state else 0, 'gaps': gaps}
+        if gaps_only:
+            result = {'warehouse': [], 'gaps': gaps}
         if not include_gaps or (skip_unconfigured_gaps and account.target_grade is None):
             return result
         characters = list(session.scalars(select(Character).where(Character.account_id == account_id, Character.archived.is_(False)).order_by(Character.sort_order, Character.name, Character.id)))
@@ -170,6 +172,9 @@ def make_inventory_router(engine, read_database):
                              'current_label': label(template.short_label, template.has_constitution_socket, template.green_stats_ok, applicable) if template else '未装备',
                              'actual_grade': template.actual_grade if template else None, 'expected_version': record.version,
                              'target_grade': account.target_grade, **comparison, 'candidate_ids': candidates})
+        if gaps_only:
+            ids = {key for gap in gaps for key in gap['candidate_ids']}
+            result['warehouse'] = [item for item in warehouse if item['id'] in ids]
         return result
 
     @router.post('/warehouse')

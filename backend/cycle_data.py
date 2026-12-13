@@ -216,7 +216,10 @@ def make_cycle_data_router(engine, read_database):
     @router.get('/{cycle_id}/data')
     def cycle_data(cycle_id: str, session: Session = READ):
         cycle = require(session, Cycle, cycle_id)
-        return {'cycle': dump(cycle), 'sources': [dump(s) for s in session.scalars(select(Source).where(Source.cycle_id == cycle_id).order_by(Source.name, Source.id))], 'tables': {kind: rows_for(session, cycle_id, kind) for kind in SPECS}}
+        referenced = select(Template.id).where(Template.source_id == Source.id).exists()
+        rows = session.execute(select(Source, referenced).where(Source.cycle_id == cycle_id).order_by(Source.name, Source.id))
+        return {'cycle': dump(cycle), 'sources': [{**dump(s), 'referenced': used} for s, used in rows],
+                'tables': {kind: rows_for(session, cycle_id, kind) for kind in SPECS}}
 
     @router.get('/{cycle_id}/base-stat')
     def base_stat(cycle_id: str, actual_grade: int = Query(gt=0, le=2147483647), equipment_type: str = Query(), session: Session = READ):

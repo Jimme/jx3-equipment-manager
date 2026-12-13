@@ -23,6 +23,7 @@ from .growth import make_growth_router, growth_reports, load_growth_slots
 from .data_management import make_data_router
 from .creation import begin_creation, finish_creation
 from .management import edit_entity, make_management_router
+from . import raid_cd
 from .raid_cd import make_raid_router, raid_state, reconcile, sync_raid_cd
 from .schemas import AccountPreferences, AccountPreferencesPatch, ActiveCycle, CycleInput, EquipInput, ManagementPatch, MutationInput, NamedInput, RaidCheckInput, SourceInput, TemplateInput
 
@@ -54,7 +55,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.16", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.17", lifespan=lifespan)
     app.state.engine = engine
 
     def database():
@@ -84,13 +85,14 @@ def create_app(data_dir: Path | None = None):
 
     @app.get("/api/workspace")
     def workspace(session: Session = DB):
-        sync_raid_cd(engine)
+        now = raid_cd.utc_now()
+        sync_raid_cd(engine, now)
         return {
             "active_cycle_id": session.get(Workspace, 1).active_cycle_id,
             "cycles": [dump(c) for c in session.scalars(select(Cycle).order_by(Cycle.name, Cycle.id))],
             "accounts": [dump(a) for a in session.scalars(select(Account).order_by(Account.sort_order, Account.name, Account.id))],
             "slots": [{"key": key, "name": name} for key, name in SLOTS],
-            "raid_cd": raid_state(session),
+            "raid_cd": raid_state(session, now=now),
         }
 
     @app.put("/api/workspace/active-cycle")
@@ -214,23 +216,25 @@ def create_app(data_dir: Path | None = None):
     @app.get("/api/accounts/{account_id}/raid-progress")
     def get_raid_progress(account_id: str, session: Session = WRITE):
         require(session, Account, account_id)
-        setting = reconcile(session)
+        now = raid_cd.utc_now()
+        setting = reconcile(session, now)
         rows = session.execute(
             select(Character.id, Character.raid_version, Character.raid_10, Character.raid_25pt, Character.raid_25yx)
             .where(Character.account_id == account_id)
         ).mappings()
-        result = {'raid_cd': raid_state(session, setting), 'characters': [dict(row) for row in rows]}
+        result = {'raid_cd': raid_state(session, setting, now), 'characters': [dict(row) for row in rows]}
         session.commit()
         return result
 
     @app.put("/api/accounts/{account_id}/characters/{character_id}/raid-checks/{difficulty}")
     def set_raid_check(account_id: str, character_id: str, difficulty: Literal['10', '25pt', '25yx'],
                        payload: RaidCheckInput, session: Session = WRITE):
-        setting = reconcile(session)
+        now = raid_cd.utc_now()
+        setting = reconcile(session, now)
         account, character = account_character(session, account_id, character_id)
         if account.archived or character.archived:
             raise HTTPException(409, "请先恢复账号和角色")
-        state = raid_state(session, setting)
+        state = raid_state(session, setting, now)
         if state['clock_warning']:
             raise HTTPException(409, '服务时间异常，请先核对服务器时钟，进度未修改')
         period = state['period_10' if difficulty == '10' else 'period_25']

@@ -93,7 +93,7 @@ h1,h2,h3,p {
   margin:0
 }
 main {
-  max-width:1480px;
+  max-width:1920px;
   margin:auto;
   padding:8px 14px 12px
 }
@@ -108,7 +108,8 @@ main {
   padding-bottom:6px;
   border-bottom:1px solid var(--line)
 }
-h1 { font-size:20px; margin:4px 0 }
+h1 { display:flex; align-items:center; gap:8px; font-size:21px; color:var(--ink); margin:4px 0 }
+h1 svg { width:24px; height:27px }
 .app-notice { color:var(--accent); font-size:12px }
 .header-actions button,.toolbar button,.toolbar input,.toolbar select {
   padding-inline:8px
@@ -120,7 +121,10 @@ h1 { font-size:20px; margin:4px 0 }
 .section-heading { padding:5px 8px }
 .section-heading h2 { font-size:14px; overflow-wrap:anywhere }
 .section-heading h2 span { margin-left:6px; font-size:11px; font-weight:400; color:var(--muted) }
-.section-heading > .check { margin-left:auto }
+.matrix-controls,.matrix-jumps { margin-left:auto; display:flex; gap:14px; align-items:center }
+.matrix-controls b,.matrix .cell-actions .upgrade { color:#007760; font-size:17px; font-weight:700 }
+.matrix-jumps { gap:4px }
+.matrix-jumps button { padding:2px 6px; min-height:26px; font-size:12px }
 .check {
   display:flex;
   flex-direction:row;
@@ -132,7 +136,7 @@ h1 { font-size:20px; margin:4px 0 }
   accent-color:var(--accent)
 }
 .matrix-section {
-  width:fit-content;
+  width:100%;
   max-width:100%;
   min-width:min(100%, 460px);
   border:1px solid var(--line);
@@ -165,11 +169,14 @@ h1 { font-size:20px; margin:4px 0 }
   background:#91a99c
 }
 .matrix-scroll {
+  position:relative;
   max-height:70vh;
   overflow:auto;
   scrollbar-color:#bdcfc1 #f5f7f3
 }
 .matrix {
+  position:relative;
+  min-width:100%;
   border-collapse:separate;
   border-spacing:0;
   width:max-content;
@@ -180,10 +187,12 @@ h1 { font-size:20px; margin:4px 0 }
   border-right:1px solid #e3e9e2;
   border-bottom:1px solid #e3e9e2
 }
-.matrix thead th {
+.matrix thead {
   position:sticky;
   top:0;
   z-index:2;
+}
+.matrix thead th {
   min-width:113px;
   max-width:220px;
   padding:4px 6px;
@@ -202,7 +211,12 @@ h1 { font-size:20px; margin:4px 0 }
   font-size:12px
 }
 .matrix thead tr:first-child > th:first-child { z-index:3; background:#edf2ed }
-.matrix tbody th { font-weight:500 }
+.matrix tbody th { font-weight:600 }
+.matrix tr:not(.stock-grade-headings) > th:first-child { width:76px }
+.matrix tbody tr:hover > th { background:#dfede6 }
+.cell-actions { display:flex; align-items:center }
+.cell-actions .upgrade { flex:none; align-self:stretch; min-height:27px; padding:0 6px; border:0; border-radius:0; background:transparent }
+.cell-actions .upgrade:hover,.cell-actions .upgrade:focus-visible { background:#d7f4e7 }
 .matrix td { padding:0 }
 .equipment-cell {
   display:flex;
@@ -221,10 +235,10 @@ h1 { font-size:20px; margin:4px 0 }
 .equipment-cell:hover { background:#edf2e9; box-shadow:inset 0 0 0 1px #9db5a2 }
 .equipment-cell:focus-visible { outline-offset:-2px }
 .equipment-cell strong { min-width:0; max-width:11ch; overflow:hidden; text-overflow:ellipsis }
-.cell-grade { margin-left:auto; font-size:10px; font-variant-numeric:tabular-nums }
-.character-heading { display:flex; align-items:center; flex-wrap:wrap; gap:0 5px; width:134px }
+.cell-grade { margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums }
+.character-heading { display:flex; align-items:center; flex-wrap:wrap; gap:2px 7px; width:144px; margin:auto }
 .raid-checks { display:flex; flex-wrap:wrap; gap:2px 5px }
-.raid-checks label { gap:2px; min-height:20px; font-size:10px; cursor:pointer }
+.raid-checks label { gap:2px; min-height:20px; font-size:11px; cursor:pointer }
 .raid-checks input { margin:0 }
 .cell-gap,.cell-missing { background:#fbf5e9 }
 .cell-gap button,.cell-missing button { color:#85491e }
@@ -238,16 +252,20 @@ h1 { font-size:20px; margin:4px 0 }
 .mode-combined .cell-gap,.mode-combined .cell-missing { background:#fbece9 }
 .mode-combined .cell-gap button,.mode-combined .cell-missing button { color:#92352e }
 .cell-unset button { color:#526f60 }
-.matrix .stock-column { min-width:150px; background:#e5eee9; border-left:2px solid #cbd9d0 }
+.matrix .stock-column { min-width:150px; text-align:center; background:#e5eee9; border-left:2px solid #cbd9d0 }
 .stock-heading-button { min-height:26px; border:0; padding:2px 4px; background:transparent; font-size:12px; font-weight:600; color:var(--accent); text-decoration:underline }
 .stock-add { font-size:11px; min-height:26px; padding:2px 5px }
 .matrix .stock-cell { background:#f5f8f5; min-width:150px }
-.matrix .warehouse-cell { min-width:96px }
-.matrix .stock-grade { position:relative; z-index:1; padding:2px 6px; background:#edf4ef; border-left:2px solid #cbd9d0 }
+.matrix .warehouse-cell { min-width:84px }
+.matrix .stock-grade { text-align:center; min-width:84px; padding:2px 6px; background:#edf4ef; border-left:2px solid #cbd9d0 }
+.warehouse-cell .stock-entry { justify-content:center; flex-direction:column; gap:0 }
+.warehouse-cell .stock-main { font-size:13px }
 .matrix .stock-grade-start { border-left:2px solid #cbd9d0 }
-.matrix .stock-new-column { min-width:50px; width:50px; text-align:center }
-.stock-empty-grade { color:transparent }
-.stock-empty-grade:hover,.stock-empty-grade:focus-visible { color:var(--accent) }
+.matrix .stock-new-column { min-width:40px; width:40px; text-align:center }
+.matrix th.stock-new-column { white-space:nowrap; padding-inline:3px }
+.stock-new-column .stock-entry { justify-content:center }
+.matrix .stock-empty-grade { color:transparent }
+.matrix .stock-empty-grade:hover,.matrix .stock-empty-grade:focus-visible { color:var(--accent) }
 .stock-entry {
   display:flex;
   align-items:center;
@@ -395,6 +413,7 @@ h3 {
   font-size:var(--detail-size)
 }
 .entity-row > :is(button,.button-link) { flex:none }
+.source-list .entity-row { max-width:600px; flex-wrap:wrap }
 .subform {
   border-top:1px solid var(--line);
   margin-top:20px;
@@ -537,7 +556,7 @@ dialog .menu-tabs { margin-bottom:8px; border-bottom:1px solid var(--line) }
   .header-actions button { padding:4px 6px }
   .toolbar { gap:5px 8px }
   .toolbar select { max-width:13ch }
-  .section-heading > .check { margin-left:0 }
+  .matrix-controls { margin-left:0; gap:8px; font-size:12px }
   .matrix thead th { min-width:108px }
   .character-heading { width:108px }
   .matrix th:first-child { min-width:58px }
@@ -572,7 +591,26 @@ dialog .menu-tabs { margin-bottom:8px; border-bottom:1px solid var(--line) }
 .batch-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:6px 0; }
 .batch-toolbar label { flex-direction:row; align-items:center; gap:5px; white-space:nowrap; }
 .batch-toolbar input[type=number] { width:90px; }
-.batch-scroll { overflow:auto; max-height:65vh; }
+.batch-scroll { overflow:auto; min-height:0; max-height:65vh; scroll-padding-top:32px }
+.wide-dialog[open]:has(.batch-editor) { display:flex; flex-direction:column; max-height:94dvh }
+.batch-editor { display:flex; flex-direction:column; min-height:0 }
+.batch-editor > fieldset { display:contents }
+.batch-editor > .dialog-actions { flex:none }
+.batch-editor .batch-scroll { min-height:90px; max-height:none }
+.batch-table thead { position:sticky; top:0; z-index:2 }
+.batch-table tr:not(.batch-expanded) > th:first-child { position:sticky; left:0; z-index:1 }
+.batch-table input[aria-invalid=true] { border-color:#b34937; background:#fff3ee }
+.batch-table input[type=checkbox] { accent-color:var(--accent) }
+@media(min-width:1600px) {
+  .matrix :is(.equipment-cell,.stock-entry) { min-height:34px; font-size:14px; padding-inline:10px }
+  .matrix .stock-cell .stock-quick { top:6px }
+  .matrix tbody th,.matrix .growth-entry,.matrix .stock-heading-button { font-size:14px }
+  .matrix .raid-checks label { font-size:12px }
+  .matrix .stock-cell:not(.warehouse-cell,.stock-new-column) { width:208px }
+  .matrix .stock-cell .stock-entry small { font-size:11px }
+  .matrix .cell-grade,.matrix .stock-grade,.legend { font-size:13px }
+  .character-heading { width:158px }
+}
 .batch-table { min-width:650px; width:100%; table-layout:fixed; }
 .batch-table :is(th,td) { padding:2px 5px; vertical-align:middle; }
 .batch-table .batch-part-col { width:155px }
@@ -599,6 +637,17 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .batch-table .optional-fields > summary { min-height:22px; padding:2px 0; }
 .warehouse-batch-table th:first-child { min-width:110px; }
 .batch-conflict { background:#fff1d6; }
+.batch-count { margin-right:auto; align-self:center; font-size:12px; color:var(--muted) }
+.batch-changed,.batch-changed th:first-child { background:#eaf7ef }
+.batch-changed th:first-child { box-shadow:inset 3px 0 var(--accent) }
+@media(max-width:540px) {
+  .batch-table .batch-part-col { width:92px }
+  .batch-table .batch-action-col { width:96px }
+  .batch-table .batch-check-col { width:58px }
+  .batch-table .batch-grade-col { width:80px }
+  .batch-table { min-width:574px }
+  .batch-editor .batch-count { font-size:11px }
+}
 .quantity-conflict { color:#93452e; }
 .equipment-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; font-size: 12px; }
 .equipment-copy details[open] { flex-basis: 100%; }

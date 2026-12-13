@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
-import { availableSources, equipmentInput, fieldsFor, socketApplicable, sourceLabel, type Fields } from './batchFields';
+import { availableSources, equipmentInput, fieldsFor, focusBatchDetail, invalidDetail, rowSourcesFor, socketApplicable, sourceLabel, type Fields } from './batchFields';
 import { ChoicesFields, choiceSummary, draftChoices, serializeChoices, type ChoicesDraft } from './ChoicesFields';
 import { requestId } from './requestId';
 import type { Character, DailyData, Data, Matrix, Run, Source, Template, Workspace } from './types';
@@ -14,8 +14,8 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
 }) {
   const [working, setWorking] = useState(data);
   const currentCell = (slot: string) => working.matrix!.cells[character.id][slot];
-  const initialRow = (slot: string): Row => {
-    const cell = currentCell(slot);
+  const initialRow = (slot: string, matrix = working.matrix!): Row => {
+    const cell = matrix.cells[character.id][slot];
     return { slot, selected: false, action: 'keep', version: cell.version, fields: fieldsFor(cell.equipment),
       sourceOverride: false, choices: draftChoices(cell.choices), warehouseId: '', stockVersion: 0 };
   };
@@ -88,14 +88,18 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
       window.alert('统一设置用于手动录入或纠错，请取消勾选仓库穿戴和清除行。'); return;
     }
     const copied = rows.find(row => row.slot === copySlot);
-    if (copy && !copied) return;
+    if (copy && (!copied || copied.action === 'clear' || !sourceById.get(copied.fields.source_id)?.active ||
+        (copied.action === 'warehouse' && warehouse.get(copied.warehouseId)?.version !== copied.stockVersion))) {
+      window.alert('请选择来源有效的装备行，空行、清除行、停用来源或失效库存不能复制。');
+      return;
+    }
     setRows(old => old.map(original => {
       if (!original.selected) return original;
       const row = manualRow(original);
       const fields = { ...row.fields };
       if (copy && copied) {
         fields.source_id = copied.fields.source_id;
-        fields.has_constitution_socket = copied.fields.has_constitution_socket;
+        if (hasSocket(copied) && hasSocket(row)) fields.has_constitution_socket = copied.fields.has_constitution_socket;
         fields.green_stats_ok = copied.fields.green_stats_ok;
       } else {
         if (uniform.socket) fields.has_constitution_socket = uniform.socket;
@@ -111,6 +115,8 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
     ]);
     if (!matrix.characters.some(item => item.id === character.id)) throw new Error('角色已移除，请保留草稿并返回核对');
     setWorking(old => ({ ...old, matrix, daily, workspace, sources }));
+    setRows(old => old.map(row => row.action === 'keep'
+      ? { ...initialRow(row.slot, matrix), selected: row.selected } : row));
     setPreview(null);
   }
   function buildRows() {
@@ -143,9 +149,20 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
         `/accounts/${working.accountId}/characters/${character.id}/equipment-batch/apply`, 'POST', { request_id: operationId, preview_id: preview.preview_id },
       ), '角色装备已整批保存', savedClose)}>确认整批保存并备份</button></div>
   </section>;
-  return <form onSubmit={event => {
+  return <form className="batch-editor" noValidate onSubmit={event => {
     event.preventDefault();
+    const invalid = event.currentTarget.querySelector<HTMLSelectElement>('select:invalid');
+    if (invalid) { invalid.reportValidity(); return; }
     void run(async () => {
+      for (const row of chosen) {
+        if (row.action === 'keep' || row.action === 'clear') continue;
+        const message = invalidDetail(row.action === 'warehouse' ? null : row.fields, row.choices, row.slot === 'weapon');
+        if (message) {
+          setExpanded(row.slot);
+          focusBatchDetail();
+          throw new Error(working.workspace.slots.find(s => s.key === row.slot)!.name + '：' + message);
+        }
+      }
       const result = await api<Preview>(`/accounts/${working.accountId}/characters/${character.id}/equipment-batch/preview`, 'POST', { rows: buildRows() });
       setOperationId(requestId()); setPreview(result);
     }, '', undefined, false);
@@ -179,9 +196,9 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
         const required = row.selected && row.action !== 'keep';
         const stock = warehouse.get(row.warehouseId);
         const source = sourceById.get(row.fields.source_id);
-        const rowSources = availableSources(working, row.action !== 'new' ? cell.equipment?.source_id : undefined);
+        const rowSources = rowSourcesFor(activeSources, row.action !== 'new' && cell.equipment ? sourceById.get(cell.equipment.source_id) : undefined);
         const conflict = row.action !== 'keep' && (cell.version !== row.version || (row.action === 'warehouse' && (!stock || stock.version !== row.stockVersion)));
-        return <Fragment key={row.slot}><tr className={conflict ? 'batch-conflict' : undefined}>
+        return <Fragment key={row.slot}><tr className={conflict ? 'batch-conflict' : required ? 'batch-changed' : undefined}>
           <th><div className="batch-inline"><label className="check batch-part"><input aria-label={`勾选${name}`} type="checkbox" checked={row.selected} onChange={e => update(row.slot, selectRow(row, e.target.checked))}/>{name}</label>
             {cell.equipment && <small className="batch-current">{cell.label} · {cell.equipment.actual_grade}</small>}</div></th>
           <td><select aria-label={`${name}批量操作`} value={row.action} onChange={e => {
@@ -218,6 +235,6 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
         </td></tr>}</Fragment>;
       })}</tbody>
     </table></div></fieldset>
-    <div className="dialog-actions"><button type="button" disabled={pending} onClick={close}>取消</button><button className="primary" disabled={pending || !hasChanges}>预览整批更改</button></div>
+    <div className="dialog-actions"><small className="batch-count">已选 {chosen.length} · {hasChanges ? `待预览 ${chosen.filter(r => r.action !== 'keep').length} 行 · 拟扣库存 ${chosen.filter(r => r.action === 'warehouse' && r.warehouseId).length} 件` : '尚未修改'}</small><button type="button" disabled={pending} onClick={close}>取消</button><button className="primary" disabled={pending || !hasChanges}>预览整批更改</button></div>
   </form>;
 }

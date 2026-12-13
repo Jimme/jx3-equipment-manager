@@ -55,9 +55,9 @@ def reconcile(session, now=None):
     return setting
 
 
-def sync_raid_cd(engine):
+def sync_raid_cd(engine, now=None):
     with Session(engine.execution_options(sqlite_immediate=True)) as session:
-        reconcile(session)
+        reconcile(session, now)
         session.commit()
 
 
@@ -83,26 +83,27 @@ def make_raid_router(engine):
 
     @router.get('')
     def get_state(session: Session = Depends(database)):
-        setting = reconcile(session)
-        result = raid_state(session, setting)
+        now = utc_now()
+        setting = reconcile(session, now)
+        result = raid_state(session, setting, now)
         session.commit()
         return result
 
     @router.put('')
     def configure(payload: RaidCDInput, session: Session = Depends(database)):
-        setting = reconcile(session)
+        now = utc_now()
+        setting = reconcile(session, now)
         if setting.version != payload.expected_version:
             raise HTTPException(409, '自动重置设置已变化，请读取最新状态后核对')
         if setting.enabled != payload.enabled:
             before = dump(setting)
-            now = utc_now()
             setting.enabled = payload.enabled
             setting.version += 1
             setting.cursor_10 = period_boundaries(now, True)[0]
             setting.cursor_25 = period_boundaries(now, False)[0]
             setting.changed_at = now.isoformat()
             audit(session, 'raid_cd_configure', '1', before, dump(setting))
-        result = raid_state(session, setting)
+        result = raid_state(session, setting, now)
         session.commit()
         return result
 
