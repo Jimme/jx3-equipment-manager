@@ -5,6 +5,7 @@ import { choiceSummary } from './ChoicesFields';
 import { WarehouseEquip } from './WarehouseEquip';
 import { InventoryQuantity } from './InventoryQuantity';
 import { EquipmentForm } from './EquipmentForm';
+import { Wishlist } from './WishlistPanel';
 import { Modal } from './Modal';
 import type { DailyData, Data, HistoryItem, InventoryItem, Run } from './types';
 
@@ -26,11 +27,12 @@ export function quickTransferDrop(item: InventoryItem, run: Run, close?: () => v
   }), `已入库 ${item.quantity} 件`, close);
 }
 
-export function InventoryWorkspace({ data, run, pending, error, selection, setSelection, dialog, setDialog }: {
-  data: Data; run: Run; pending: boolean; error: string;
+export function InventoryWorkspace({ data, refresh, run, pending, error, selection, setSelection, dialog, setDialog }: {
+  data: Data; refresh: () => Promise<boolean>; run: Run; pending: boolean; error: string;
   selection: InventorySelection | null; setSelection: (selection: InventorySelection | null) => void;
   dialog: InventoryDialog | null; setDialog: (dialog: InventoryDialog | null) => void;
 }) {
+  const [wishlist, setWishlist] = useState(false);
   const tab = selection?.tab;
   const equipmentType = selection?.equipmentType;
   const [improvementsOnly, setImprovementsOnly] = useState(true);
@@ -131,7 +133,9 @@ export function InventoryWorkspace({ data, run, pending, error, selection, setSe
             {stockTab === 'warehouse' && <button className="danger" disabled={pending || !daily.warehouse.length} onClick={clearWarehouse}>清空共享仓库</button>}
             {stockTab === 'drops' && !equipmentType && daily.drops.length > 0 && <button className="danger" disabled={pending} onClick={() => { if (window.confirm('清空本账号的本次掉落备忘？共享仓库和角色装备不会改变。')) void run(() => api(`${path}/drops/clear`, 'POST', { request_id: newRequestId(), expected_version: daily.drop_version }), '已清空掉落备忘，仓库未改变'); }}>清空本次掉落</button>}
       </div>}
-      <div className="menu-tabs" aria-label="辅助信息">{([['gaps', '缺口明细'], ['history', '操作记录']] as const).map(([key, label]) => <button key={key} aria-pressed={tab === key} aria-controls="daily-panel" disabled={pending} onClick={() => setSelection(tab === key ? null : { tab: key })}>{label}</button>)}</div>
+      <div className="menu-tabs" aria-label="辅助信息">
+        <button disabled={pending || !data.matrix!.characters.length} onClick={async () => { if (await refresh()) setWishlist(true); }}>需求清单</button>
+        {([['gaps', '缺口明细'], ['history', '操作记录']] as const).map(([key, label]) => <button key={key} aria-pressed={tab === key} aria-controls="daily-panel" disabled={pending} onClick={() => setSelection(tab === key ? null : { tab: key })}>{label}</button>)}</div>
       {stockTab && <button className="quiet-button" disabled={pending} onClick={() => setSelection(null)}>收起明细</button>}
     </div>
     <div className="daily-content" id="daily-panel" role="region" aria-label="装备明细" hidden={!tab}>
@@ -183,6 +187,9 @@ export function InventoryWorkspace({ data, run, pending, error, selection, setSe
       </>}
       {tab === 'history' && <>{historyError && <p role="alert" className="message error">{historyError}</p>}{historyLoading ? <p className="small-empty">正在读取操作记录…</p> : history.length === 0 ? <p className="small-empty">还没有装备、仓库或掉落操作记录。</p> : <ol className="history-list">{history.map(item => <li key={item.id}><div><strong>{item.title}</strong><time>{new Date(item.created_at).toLocaleString('zh-CN')}</time></div><p>{item.summary}</p></li>)}</ol>}</>}
     </div>
+    {wishlist && <Modal title="装备需求清单" wide busy={pending} close={() => setWishlist(false)}>
+      <Wishlist data={data} refresh={refresh} pending={pending} error={error}/>
+    </Modal>}
     {dialog && <Modal title={modalTitle} close={close} busy={pending} compact>{error && <p role="alert" className="message error">{error}</p>}
       {dialog.kind === 'add' && <AddInventory key={dialog.requestId} data={data} target={dialog.target} equipmentType={dialog.equipmentType} grade={dialog.grade} requestId={dialog.requestId} run={run} pending={pending} close={close} savedClose={dismiss} onDirty={setDirty}/>}
       {dialog.kind === 'edit' && <EditInventory key={dialog.requestId} data={data} target={dialog.target} item={dialog.item} requestId={dialog.requestId} run={run} pending={pending} close={close} savedClose={dismiss} onDirty={setDirty} actions={<>

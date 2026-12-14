@@ -1,0 +1,99 @@
+import type { Data, InventoryItem, Source, Template } from './types';
+
+export type Rule = { source: string; grade: number; socket: boolean; green: boolean };
+export type Need = Rule & {
+  id: string; character: string; name: string; slot: string; label: string; type: string;
+  showSocket: boolean;
+};
+export type Supply = { item: InventoryItem; from: string };
+export type Format = '角色' | '部位' | '合并';
+
+export function matches(rule: Rule, e: Template | null, waive: boolean) {
+  if (!e || e.actual_grade < rule.grade) return false;
+  if (waive && e.actual_grade > rule.grade) return true;
+  return (!rule.green || e.green_stats_ok) &&
+    (!rule.socket || e.equipment_type === 'ring' || e.socket_applicable === false || e.has_constitution_socket);
+}
+
+export function characterLabels(data: Data) {
+  const names = new Set<string>();
+  return data.matrix!.characters.map(c => {
+    let name = c.name;
+    for (let i = 2; names.has(name); i++) name = c.name + '（' + i + '）';
+    names.add(name);
+    return { id: c.id, name };
+  });
+}
+
+export function requirements(data: Data, rules: Record<string, Rule>, sources: Map<string, Source>, waive: boolean) {
+  const needs: Need[] = [];
+  for (const { id, name } of characterLabels(data)) {
+    const rule = rules[id];
+    if (!rule) continue;
+    const cycle = data.workspace.cycles.find(c => c.id === sources.get(rule.source)?.cycle_id);
+    for (const slot of data.workspace.slots) {
+      const e = data.matrix!.cells[id][slot.key].equipment;
+      if (matches(rule, e, waive)) continue;
+      const type = slot.key.startsWith('ring') ? 'ring' : slot.key;
+      needs.push({ ...rule, id: id + '/' + slot.key, character: id, name, type, slot: slot.name,
+        label: type === 'ring' ? '戒指' : slot.name,
+        showSocket: rule.socket && type !== 'ring' && !cycle?.socket_exempt_types.split(',').includes(type) });
+    }
+  }
+  return needs;
+}
+
+// Capacitated matching. Reassign an earlier match only if it gets a replacement.
+// Never expand a stack into individual units, even for very large quantities.
+export function allocate(needs: Need[], supplies: Supply[], waive: boolean) {
+  const byType = new Map<string, Supply[]>();
+  for (const supply of supplies) {
+    const type = supply.item.equipment.equipment_type;
+    if (!byType.has(type)) byType.set(type, []);
+    byType.get(type)!.push(supply);
+  }
+  const choices = new Map(needs.map(n => [n, (byType.get(n.type) ?? []).filter(s => matches(n, s.item.equipment, waive))]));
+  const occupants = new Map<Supply, Need[]>(supplies.map(s => [s, []]));
+  function place(n: Need, seen: Set<Supply>): boolean {
+    const options = choices.get(n)!;
+    const free = options.find(s => !seen.has(s) && occupants.get(s)!.length < s.item.quantity);
+    if (free) {
+      occupants.get(free)!.push(n);
+      return true;
+    }
+    for (const s of options) {
+      if (seen.has(s)) continue;
+      seen.add(s);
+      const list = occupants.get(s)!;
+      const i = list.findIndex(previous => place(previous, seen));
+      if (i >= 0) {
+        list[i] = n;
+        return true;
+      }
+    }
+    return false;
+  }
+  const strict = (n: Need) => Number(n.showSocket) + Number(n.green);
+  const order = [...needs].sort((a,b) => b.grade - a.grade || strict(b) - strict(a) ||
+    choices.get(a)!.length - choices.get(b)!.length);
+  for (const n of order) place(n, new Set());
+  const result = new Map<string, Supply>();
+  for (const [s, list] of occupants) for (const n of list) result.set(n.id, s);
+  return result;
+}
+
+export function shareText(needs: Need[], format: Format, short: boolean, waive: boolean) {
+  const groups = new Map<string, Map<string, number>>();
+  for (const n of needs) {
+    const conditions = [n.showSocket && '体质孔', n.green && '双防加速'].filter(Boolean).join('+');
+    const rule = '≥' + n.grade + (conditions ? (waive ? ' 同品需' : ' 需') + conditions : '');
+    const prefix = format === '角色' ? n.name : format === '部位' ? n.label : '';
+    const key = [prefix, (!short || format === '合并') && rule].filter(Boolean).join(' ');
+    if (!groups.has(key)) groups.set(key, new Map());
+    const counts = groups.get(key)!;
+    const item = format === '部位' ? n.name : n.label;
+    counts.set(item, (counts.get(item) ?? 0) + 1);
+  }
+  return Array.from(groups, ([key, counts]) => key + '：' + Array.from(counts, ([item, qty]) =>
+    item + (qty > 1 ? '×' + qty : '')).join('、')).join(short ? '；' : '\n');
+}

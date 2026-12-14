@@ -55,7 +55,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.17", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.18", lifespan=lifespan)
     app.state.engine = engine
 
     def database():
