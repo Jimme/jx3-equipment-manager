@@ -83,17 +83,18 @@ export function allocate(needs: Need[], supplies: Supply[], waive: boolean) {
 }
 
 export function shareText(needs: Need[], format: Format, short: boolean, waive: boolean) {
+  const sharedSocket = new Set(format === '角色' && !short ? needs.filter(n => n.showSocket).map(n => n.character) : []);
   const groups = new Map<string, Map<string, number>>();
   for (const n of needs) {
-    const conditions = [n.showSocket && '体质孔', n.green && '双防加速'].filter(Boolean).join('+');
+    const conditions = [(n.showSocket || sharedSocket.has(n.character)) && '体质孔', n.green && '双防加速'].filter(Boolean).join('+');
     const rule = '≥' + n.grade + (conditions ? (waive ? ' 同品需' : ' 需') + conditions : '');
     const prefix = format === '角色' ? n.name : format === '部位' ? n.label : '';
     const key = [prefix, (!short || format === '合并') && rule].filter(Boolean).join(' ');
     if (!groups.has(key)) groups.set(key, new Map());
     const counts = groups.get(key)!;
-    const item = format === '部位' ? n.name : n.label;
+    const item = format === '部位' ? n.name : n.label + (!n.showSocket && sharedSocket.has(n.character) ? '（免孔）' : '');
     counts.set(item, (counts.get(item) ?? 0) + 1);
   }
   return Array.from(groups, ([key, counts]) => key + '：' + Array.from(counts, ([item, qty]) =>
-    item + (qty > 1 ? '×' + qty : '')).join('、')).join(short ? '；' : '\n');
+    item.replace(/（免孔）$/, '') + (qty > 1 ? '×' + qty : '') + (item.endsWith('（免孔）') ? '（免孔）' : '')).join('、')).join(short ? '；' : '\n');
 }

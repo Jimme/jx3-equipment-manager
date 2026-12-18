@@ -113,6 +113,66 @@ def finish_operation(session, account_id, operation, entity_id, payload, fingerp
     return result
 
 
+def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=True, gaps_only=False):
+    account = active_account(session, account_id)
+    warehouse = [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
+        inventory_rows(WarehouseStack).where(WarehouseStack.account_id == account_id, WarehouseStack.quantity > 0).order_by(WarehouseStack.id))]
+    drops = [] if gaps_only else [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
+        inventory_rows(RaidDrop).where(RaidDrop.account_id == account_id).order_by(RaidDrop.created_at, RaidDrop.id))]
+    state = None if gaps_only else session.get(RaidMemoState, account_id)
+    gaps = []
+    result = {'warehouse': warehouse, 'drops': drops, 'drop_version': state.version if state else 0, 'gaps': gaps}
+    if gaps_only:
+        result = {'warehouse': [], 'gaps': gaps}
+    if not include_gaps or (skip_unconfigured_gaps and account.target_grade is None):
+        return result
+    characters = list(session.scalars(select(Character).where(Character.account_id == account_id, Character.archived.is_(False)).order_by(Character.sort_order, Character.name, Character.id)))
+    worn = {(row.character_id, row.slot): (row, template, available) for row, template, available in session.execute(
+        select(WornEquipment, Template, Cycle.socket_exempt_types).select_from(WornEquipment)
+        .join(Character, Character.id == WornEquipment.character_id)
+        .outerjoin(EquipmentConfig, EquipmentConfig.id == WornEquipment.config_id)
+        .outerjoin(Template, Template.id == EquipmentConfig.template_id)
+        .outerjoin(Source, Source.id == Template.source_id)
+        .outerjoin(Cycle, Cycle.id == Source.cycle_id)
+        .where(Character.account_id == account_id, Character.archived.is_(False)))}
+
+    def rank(grade, socket=False, green=False):
+        return (grade,) if account.comparison_mode == 'grade' else (grade, socket, green)
+
+    candidates_by_type = defaultdict(list)
+    for item in warehouse:
+        equipment = item['equipment']
+        candidates_by_type[equipment['equipment_type']].append((
+            item['id'], rank(equipment['actual_grade'], equipment['has_constitution_socket'] or not equipment['socket_applicable'], equipment['green_stats_ok']),
+        ))
+
+    names = set()
+    for character in characters:
+        display = character.name
+        suffix = 2
+        while display in names:
+            display = f'{character.name}（{suffix}）'
+            suffix += 1
+        names.add(display)
+        for slot, slot_name in SLOTS:
+            record, template, available = worn[(character.id, slot)]
+            applicable = socket_required(slot, available)
+            comparison = compare(template.actual_grade if template else None, template.has_constitution_socket if template else False,
+                             template.green_stats_ok if template else False, account.target_grade, account.comparison_mode, applicable)
+            if comparison['status'] == 'met':
+                continue
+            current_rank = rank(template.actual_grade, template.has_constitution_socket or not applicable, template.green_stats_ok) if template else rank(-1)
+            candidates = [item_id for item_id, candidate_rank in candidates_by_type[equipment_type(slot)] if candidate_rank > current_rank]
+            gaps.append({'character_id': character.id, 'character_name': display, 'slot': slot, 'slot_name': slot_name,
+                         'current_label': label(template.short_label, template.has_constitution_socket, template.green_stats_ok, applicable) if template else '未装备',
+                         'actual_grade': template.actual_grade if template else None, 'expected_version': record.version,
+                         'target_grade': account.target_grade, **comparison, 'candidate_ids': candidates})
+    if gaps_only:
+        ids = {key for gap in gaps for key in gap['candidate_ids']}
+        result['warehouse'] = [item for item in warehouse if item['id'] in ids]
+    return result
+
+
 def make_inventory_router(engine, read_database):
     router = APIRouter(prefix='/api/accounts/{account_id}')
 
@@ -126,56 +186,7 @@ def make_inventory_router(engine, read_database):
 
     @router.get('/daily')
     def daily(account_id: str, skip_unconfigured_gaps: bool = False, include_gaps: bool = True, gaps_only: bool = False, session: Session = DB):
-        account = active_account(session, account_id)
-        warehouse = [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
-            inventory_rows(WarehouseStack).where(WarehouseStack.account_id == account_id, WarehouseStack.quantity > 0).order_by(WarehouseStack.id))]
-        drops = [] if gaps_only else [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
-            inventory_rows(RaidDrop).where(RaidDrop.account_id == account_id).order_by(RaidDrop.created_at, RaidDrop.id))]
-        state = None if gaps_only else session.get(RaidMemoState, account_id)
-        gaps = []
-        result = {'warehouse': warehouse, 'drops': drops, 'drop_version': state.version if state else 0, 'gaps': gaps}
-        if gaps_only:
-            result = {'warehouse': [], 'gaps': gaps}
-        if not include_gaps or (skip_unconfigured_gaps and account.target_grade is None):
-            return result
-        characters = list(session.scalars(select(Character).where(Character.account_id == account_id, Character.archived.is_(False)).order_by(Character.sort_order, Character.name, Character.id)))
-        worn = {(row.character_id, row.slot): (row, template, available) for row, template, available in session.execute(
-            select(WornEquipment, Template, Cycle.socket_exempt_types).select_from(WornEquipment)
-            .join(Character, Character.id == WornEquipment.character_id)
-            .outerjoin(EquipmentConfig, EquipmentConfig.id == WornEquipment.config_id)
-            .outerjoin(Template, Template.id == EquipmentConfig.template_id)
-            .outerjoin(Source, Source.id == Template.source_id)
-            .outerjoin(Cycle, Cycle.id == Source.cycle_id)
-            .where(Character.account_id == account_id, Character.archived.is_(False)))}
-
-        def rank(grade, socket=False, green=False):
-            return (grade,) if account.comparison_mode == 'grade' else (grade, socket, green)
-
-        candidates_by_type = defaultdict(list)
-        for item in warehouse:
-            equipment = item['equipment']
-            candidates_by_type[equipment['equipment_type']].append((
-                item['id'], rank(equipment['actual_grade'], equipment['has_constitution_socket'] or not equipment['socket_applicable'], equipment['green_stats_ok']),
-            ))
-
-        for character in characters:
-            for slot, slot_name in SLOTS:
-                record, template, available = worn[(character.id, slot)]
-                applicable = socket_required(slot, available)
-                comparison = compare(template.actual_grade if template else None, template.has_constitution_socket if template else False,
-                                 template.green_stats_ok if template else False, account.target_grade, account.comparison_mode, applicable)
-                if comparison['status'] == 'met':
-                    continue
-                current_rank = rank(template.actual_grade, template.has_constitution_socket or not applicable, template.green_stats_ok) if template else rank(-1)
-                candidates = [item_id for item_id, candidate_rank in candidates_by_type[equipment_type(slot)] if candidate_rank > current_rank]
-                gaps.append({'character_id': character.id, 'character_name': character.name, 'slot': slot, 'slot_name': slot_name,
-                             'current_label': label(template.short_label, template.has_constitution_socket, template.green_stats_ok, applicable) if template else '未装备',
-                             'actual_grade': template.actual_grade if template else None, 'expected_version': record.version,
-                             'target_grade': account.target_grade, **comparison, 'candidate_ids': candidates})
-        if gaps_only:
-            ids = {key for gap in gaps for key in gap['candidate_ids']}
-            result['warehouse'] = [item for item in warehouse if item['id'] in ids]
-        return result
+        return read_daily(session, account_id, skip_unconfigured_gaps, include_gaps, gaps_only)
 
     @router.post('/warehouse')
     def warehouse_add(account_id: str, payload: InventoryAdd, session: Session = WRITE):

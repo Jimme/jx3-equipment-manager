@@ -43,6 +43,7 @@ test('戒指共享容量，格式保留不同条件，免孔与重名', () => {
   const left = need('甲',true,true,'ring'), right = { ...left, id:'右' };
   expect(allocate([left,right],[stock(false,true,1,'ring')],true).size).toBe(1);
   expect(shareText([left,right],'角色',false,true)).toBe('甲 ≥100 同品需双防加速：戒指×2');
+  expect(shareText([need('甲'),left,right],'角色',false,true)).toBe('甲 ≥100 同品需体质孔+双防加速：帽子、戒指×2（免孔）');
   expect(shareText([left,right],'部位',true,true)).toBe('戒指：甲×2');
   expect(shareText([need('甲'),need('乙',false,false)],'合并',false,false).split('\n')).toHaveLength(2);
   const data = { matrix:{ characters:[{ name:'甲' },{ name:'甲' }] } } as Data;

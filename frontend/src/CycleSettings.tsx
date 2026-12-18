@@ -125,7 +125,11 @@ export function CycleSettings({ data, run, pending, onDirty }: { data: Data; run
       {socketDraft && <div className="button-row">
         <button disabled={disabled} type="button" onClick={() => setSocketDraft(null)}>取消比较规则修改</button>
         <button disabled={disabled || cycle.archived || dirty || sourceDirty} type="button" className="primary" onClick={() => void run(async () => {
-          const saved = await api<Cycle>(`/cycles/${socketDraft.cycleId}`, 'PUT', { name: cycle.name, expected_version: socketDraft.version, socket_exempt_types: socketDraft.types.join(',') });
+          const prior = cycle.socket_exempt_types.split(',').filter(Boolean);
+          const changed = [...prior.filter(t => !socketDraft.types.includes(t)), ...socketDraft.types.filter(t => !prior.includes(t))];
+          const impact = await api<{scope:string; worn:number; warehouse:number; drops:number}>(`/cycles/${socketDraft.cycleId}/socket-impact?types=${changed.join(',')}`);
+          if ((impact.worn || impact.warehouse || impact.drops) && !window.confirm(`影响穿戴 ${impact.worn} 格、仓库 ${impact.warehouse} 件、掉落 ${impact.drops} 件。确认调整比较规则？`)) throw new Error('已取消，比较规则草稿已保留');
+          const saved = await api<Cycle>(`/cycles/${socketDraft.cycleId}`, 'PUT', { name: cycle.name, expected_scope: impact.scope, expected_version: socketDraft.version, socket_exempt_types: socketDraft.types.join(',') });
           setConfig(old => old?.cycle.id === saved.id ? { ...old, cycle: saved } : old);
           setSocketDraft(null);
         }, '已更新周期体质孔规则')}>保存比较规则</button>

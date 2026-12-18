@@ -98,8 +98,8 @@ export function Wishlist({ data, refresh, pending, error }: {
         <button title="应用到已选角色" disabled={!valid(uniform) || !selected.length}
           onClick={() => save({ ...saved, ...Object.fromEntries(selected.map(p => [p.id, uniform])) })}>应用</button></div>}
       {people.map(({ id, name }) => <div key={id} className="wish-row" data-invalid={ids.includes(id) && !valid(rule(id))}>
-        <label className="check"><input type="checkbox" checked={ids.includes(id)}
-          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label>
+        <div><label className="check"><input type="checkbox" checked={ids.includes(id)}
+          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}</div>
         {fields(name, rule(id), r => save({ ...saved, [id]:r }))}
         <strong>{!blocked && rules[id] ? remaining.filter(n => n.character === id).length : '—'}</strong>
       </div>)}

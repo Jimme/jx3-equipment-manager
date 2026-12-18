@@ -108,6 +108,21 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
       return { ...row, fields, sourceOverride: copy || row.sourceOverride };
     }));
   }
+  const remaining = rows.filter(row => !row.selected && row.action !== 'keep').length;
+  const [partial, setPartial] = useState(false);
+  function finish() {
+    if (!remaining) return savedClose();
+    setPartial(true);
+    setPreview(null);
+  }
+  useEffect(() => {
+    if (!partial) return;
+    setPartial(false);
+    const fresh = data;
+    setWorking(fresh);
+    if (fresh.matrix?.cells[character.id])
+      setRows(old => old.map(row => row.selected ? initialRow(row.slot, fresh.matrix!) : row));
+  }, [partial]);
   async function reread() {
     const base = `/accounts/${working.accountId}`;
     const [matrix, daily, workspace, sources] = await Promise.all([
@@ -130,6 +145,7 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
     });
   }
   if (preview) return <section aria-label="角色批量预览">
+    {remaining > 0 && <p className="replacement-note">另有 {remaining} 行未选草稿，保存后保留在此窗口。</p>}
     <p className="hint">仅应用下列改动。保存前备份，任一冲突则整批不保存。</p>
     {preview.unchanged ? <p>内容与当前记录相同，无需保存。</p> : <div className="config-scroll"><table className="daily-table">
       <thead><tr><th>部位</th><th>操作</th><th>当前</th><th>更改为</th></tr></thead>
@@ -147,7 +163,7 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
       <button disabled={pending} onClick={() => void run(reread, '最新状态已读取，草稿保留，请核对后重新预览', undefined, false)}>读取最新状态核对</button>
       <button className="primary" disabled={pending || preview.unchanged} onClick={() => void run(() => api(
         `/accounts/${working.accountId}/characters/${character.id}/equipment-batch/apply`, 'POST', { request_id: operationId, preview_id: preview.preview_id },
-      ), '角色装备已整批保存', savedClose)}>确认整批保存并备份</button></div>
+      ), '角色装备已整批保存', finish)}>确认整批保存并备份</button></div>
   </section>;
   return <form className="batch-editor" noValidate onSubmit={event => {
     event.preventDefault();

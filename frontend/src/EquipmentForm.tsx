@@ -123,7 +123,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
         <p className="hint">体质留空表示未知。附魔和五彩石属于本次记录，切换来源时会保留。</p>
       </details>
-      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button><button className="primary" disabled={!selectedSource || !changed}>{pending ? '正在保存…' : submitLabel}</button></div>
+      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button><button className="primary" disabled={!selectedSource || !changed}>{submitLabel}</button></div>
     </fieldset>
   </form>;
 }

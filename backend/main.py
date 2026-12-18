@@ -15,10 +15,12 @@ from .database import ROOT, get_data_dir, make_engine, migrate
 from .domain import SLOT_KEYS, SLOTS, compare, equipment_type, label
 from .models import Account, AuditEvent, Character, CharacterCalculation, Cycle, CycleBaseStat, EquipmentConfig, RaidDrop, SlotSetting, Source, Template, WarehouseStack, Workspace, WornEquipment
 from .services import BASE_STAT_MATCH, new_id, dump, require, audit, create_template, create_config, choices_for, template_snapshot, template_view
-from .inventory import make_inventory_router
+from .inventory import make_inventory_router, read_daily
+from .models import CreationReceipt, MutationReceipt
+import json
 from .equipment_batch import make_batch_router
 from .warehouse_batch import make_warehouse_batch_router
-from .cycle_data import make_cycle_data_router
+from .cycle_data import make_cycle_data_router, socket_scope
 from .growth import make_growth_router, growth_reports, load_growth_slots
 from .data_management import make_data_router
 from .creation import begin_creation, finish_creation
@@ -55,7 +57,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.18", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.19", lifespan=lifespan)
     app.state.engine = engine
 
     def database():
@@ -87,6 +89,9 @@ def create_app(data_dir: Path | None = None):
     def workspace(session: Session = DB):
         now = raid_cd.utc_now()
         sync_raid_cd(engine, now)
+        return read_workspace(session, now)
+
+    def read_workspace(session, now):
         return {
             "active_cycle_id": session.get(Workspace, 1).active_cycle_id,
             "cycles": [dump(c) for c in session.scalars(select(Cycle).order_by(Cycle.name, Cycle.id))],
@@ -132,6 +137,9 @@ def create_app(data_dir: Path | None = None):
         before = dump(cycle)
         cycle.name = payload.name
         if payload.socket_exempt_types is not None:
+            changed = set(cycle.socket_exempt_types.split(',')) ^ set(payload.socket_exempt_types.split(','))
+            if payload.expected_scope and socket_scope(session, cycle_id, changed)['scope'] != payload.expected_scope:
+                raise HTTPException(409, '免孔规则影响范围已变化，请重新核对')
             cycle.socket_exempt_types = payload.socket_exempt_types
         cycle.version += 1
         operation = "edit_cycle_socket_rules" if payload.socket_exempt_types is not None else "rename_cycle"
@@ -158,14 +166,21 @@ def create_app(data_dir: Path | None = None):
         return edit_entity(session, account, ManagementPatch.model_validate(payload.model_dump(exclude={'request_id'})), account.id)
 
     @app.put("/api/accounts/{account_id}/preferences")
-    def preferences(account_id: str, payload: AccountPreferences, session: Session = DB):
+    def preferences(account_id: str, payload: AccountPreferences, session: Session = WRITE):
         return save_preferences(account_id, payload.model_dump(), session)
 
     @app.patch("/api/accounts/{account_id}/preferences")
-    def patch_preferences(account_id: str, payload: AccountPreferencesPatch, session: Session = DB):
+    def patch_preferences(account_id: str, payload: AccountPreferencesPatch, session: Session = WRITE):
         return save_preferences(account_id, payload.model_dump(exclude_unset=True), session)
 
     def save_preferences(account_id, values, session):
+        current = require(session, Account, account_id)
+        if current.archived or values.pop("expected_version", current.version) != current.version:
+            raise HTTPException(409, "账号已变化，请刷新核对后再保存")
+        for field in ("target_grade", "comparison_mode"):
+            actual = getattr(current, field)
+            if values.pop("expected_" + field, actual) != actual:
+                raise HTTPException(409, f"该设置已被修改，最新值为 {actual if actual is not None else '未设置'}，请核对后重新提交")
         if not values:
             return dump(require(session, Account, account_id))
         account = session.scalar(update(Account).where(Account.id == account_id).values(**values).returning(Account))
@@ -214,10 +229,11 @@ def create_app(data_dir: Path | None = None):
         return edit_entity(session, character, ManagementPatch.model_validate(payload.model_dump(exclude={'request_id'})), account_id)
 
     @app.get("/api/accounts/{account_id}/raid-progress")
-    def get_raid_progress(account_id: str, session: Session = WRITE):
-        require(session, Account, account_id)
+    def get_raid_progress(account_id: str, session: Session = DB):
         now = raid_cd.utc_now()
-        setting = reconcile(session, now)
+        sync_raid_cd(engine, now)
+        require(session, Account, account_id)
+        setting = None
         rows = session.execute(
             select(Character.id, Character.raid_version, Character.raid_10, Character.raid_25pt, Character.raid_25yx)
             .where(Character.account_id == account_id)
@@ -340,6 +356,25 @@ def create_app(data_dir: Path | None = None):
     @app.get("/api/accounts/{account_id}/matrix")
     def matrix(account_id: str, include_archived: bool = False, session: Session = DB):
         sync_raid_cd(engine)
+        return read_matrix(session, account_id, include_archived)
+
+    @app.get("/api/accounts/{account_id}/snapshot")
+    def snapshot(account_id: str, gaps: bool = False, session: Session = DB):
+        # SQLite BEGIN covers all matching inputs. This endpoint never runs CD writes.
+        return {"workspace": read_workspace(session, raid_cd.utc_now()),
+                "daily": read_daily(session, account_id, include_gaps=gaps),
+                "matrix": read_matrix(session, account_id, True),
+                "sources": all_sources(session)}
+
+    @app.get("/api/receipts/{request_id}")
+    def receipt(request_id: str, account_id: str | None = None, session: Session = DB):
+        row = (session.get(MutationReceipt, (account_id, request_id)) if account_id
+               else session.get(CreationReceipt, request_id))
+        if not row:
+            return {"status": "unknown"}
+        return {"status": "invalid" if json.loads(row.result).get("_restored_request") else "saved"}
+
+    def read_matrix(session, account_id, include_archived):
         account = require(session, Account, account_id)
         query = select(Character).where(Character.account_id == account_id).order_by(Character.sort_order, Character.name, Character.id)
         if not include_archived:

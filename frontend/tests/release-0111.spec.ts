@@ -91,7 +91,7 @@ test('账号创建响应丢失后核对不重复，误建空角色及空账号�
   await expect(dialog.getByRole('alert')).toContainText('操作结果待核对');
   page.once('dialog', prompt => prompt.accept());
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
-  await page.getByRole('button', { name: '核对上一笔操作 · 账号创建', exact: true }).click();
+  await page.getByRole('button', { name: '核对上一笔操作 · 账号创建', exact: false }).click();
   await expect(page.getByLabel('待核对操作')).toHaveCount(0);
   let accounts = (await (await request.get('/api/workspace')).json()).accounts;
   expect(accounts.filter((item: {name: string}) => item.name === '0111创建丢失示意账号')).toHaveLength(1);
@@ -134,7 +134,7 @@ test('未知结果取消后仍可独立核对；单格冲突保留输入采用�
   await expect(page.getByRole('alert')).toContainText('操作结果待核对');
   await page.getByRole('button', { name: '取消修改数量', exact: true }).click();
   await expect(page.getByLabel('实际数量')).toHaveCount(0);
-  await page.getByRole('button', { name: '核对上一笔操作 · 数量修改', exact: true }).click();
+  await page.getByRole('button', { name: '核对上一笔操作 · 数量修改', exact: false }).click();
   await expect(page.getByLabel('待核对操作')).toHaveCount(0);
   expect((await (await request.get(base + '/daily')).json()).warehouse[0].quantity).toBe(3);
   const url = base + `/characters/${character.id}/equipment/chest`;

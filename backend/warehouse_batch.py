@@ -2,6 +2,7 @@
 import json
 import sqlite3
 from collections import Counter
+from .previews import prune_previews
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -109,6 +110,8 @@ def prepare(session, account_id, payload, *, persist=False):
                         'merged': config.id in destinations or bool(by_config.get(config.id) and by_config[config.id].quantity)})
         destinations.add(config.id)
 
+    if not any(deltas.values()):
+        changes.clear()
     final = {}
     for config_id, delta in deltas.items():
         old = by_config.get(config_id)
@@ -140,9 +143,7 @@ def make_warehouse_batch_router(engine):
         if not changes:
             return {'unchanged': True, 'changes': [], 'added': 0}
         now = datetime.now(timezone.utc)
-        for token in session.scalars(select(DataChangePreview).where(DataChangePreview.kind == kind)):
-            if now - datetime.fromisoformat(token.created_at) > timedelta(minutes=30):
-                session.delete(token)
+        prune_previews(session, DataChangePreview)
         token = DataChangePreview(id=new_id(), kind=kind, expected_fingerprint=state,
                                   payload_json=json.dumps({'account_id': account_id, 'input': payload.model_dump()}, ensure_ascii=False),
                                   created_at=now.isoformat(), result_json=None)
@@ -156,8 +157,10 @@ def make_warehouse_batch_router(engine):
         if replay is not None:
             return replay
         token = require(session, DataChangePreview, payload.preview_id)
+        if token.kind != kind:
+            raise HTTPException(404, '预览类型不匹配')
         data = json.loads(token.payload_json)
-        if token.kind != kind or data.get('account_id') != account_id:
+        if data.get('account_id') != account_id:
             raise HTTPException(404, '批量预览不属于此仓库')
         if token.result_json:
             return json.loads(token.result_json)
@@ -184,6 +187,7 @@ def make_warehouse_batch_router(engine):
                 continue
             after.append(dump(stack))
         result = {'changed': True, 'rows': len(changes), 'added': added, 'backup': backup.name}
+        token.payload_json = json.dumps({k: v for k, v in data.items() if k != 'input'})
         token.result_json = json.dumps(result)
         return finish_operation(session, account_id, kind, account_id, payload, fingerprint,
                                 {'stacks': before}, {'stacks': after, 'changes': changes, 'backup': backup.name},

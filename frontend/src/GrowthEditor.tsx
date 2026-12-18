@@ -56,7 +56,7 @@ export function GrowthEditor({ accountId, characterId, run, pending, onDirty }: 
         {report.buff_message&&<p className="hint">{report.buff_message}</p>}
         {report.buffs.map(buff=><p key={buff.skill}>{buff.skill}：{buff.stacks===null?`未计算（${buff.message}）`:`${buff.stacks} 层${buff.next_stacks===null?`；${buff.message}`:`；下一层 ${buff.next_stacks} 层需 ${buff.next_threshold}，还差 ${buff.difference}`}`}</p>)}
       </details>
-      <div className="dialog-actions"><button className="primary" disabled={!dirty||report.character.archived}>{pending?'正在保存…':'保存角色养成'}</button></div>
+      <div className="dialog-actions"><button className="primary" disabled={!dirty||report.character.archived}>保存角色养成</button></div>
     </fieldset>
   </form>;
 }

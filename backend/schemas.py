@@ -41,6 +41,7 @@ class RaidCheckInput(Input):
 
 
 class CycleInput(Input):
+    expected_scope: str | None = None
     name: Name
     expected_version: Nonnegative | None = None
     socket_exempt_types: Annotated[str, StringConstraints(max_length=80)] | None = None
@@ -68,6 +69,9 @@ class AccountPreferences(Input):
 
 
 class AccountPreferencesPatch(AccountPreferences):
+    expected_version: Nonnegative | None = None
+    expected_target_grade: Grade | None = None
+    expected_comparison_mode: Literal["strict", "grade", "combined"] | None = None
     target_grade: Grade | None = None
     comparison_mode: Literal["strict", "grade", "combined"] = "strict"
 

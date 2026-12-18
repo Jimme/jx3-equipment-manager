@@ -56,6 +56,12 @@ def reconcile(session, now=None):
 
 
 def sync_raid_cd(engine, now=None):
+    now = now or utc_now()
+    with Session(engine) as reader:
+        setting = require(reader, RaidCDSetting, 1)
+        if not setting.enabled or (setting.cursor_10 == period_boundaries(now, True)[0]
+                                   and setting.cursor_25 == period_boundaries(now, False)[0]):
+            return
     with Session(engine.execution_options(sqlite_immediate=True)) as session:
         reconcile(session, now)
         session.commit()
@@ -82,12 +88,11 @@ def make_raid_router(engine):
             yield session
 
     @router.get('')
-    def get_state(session: Session = Depends(database)):
+    def get_state():
         now = utc_now()
-        setting = reconcile(session, now)
-        result = raid_state(session, setting, now)
-        session.commit()
-        return result
+        sync_raid_cd(engine, now)
+        with Session(engine) as session:
+            return raid_state(session, now=now)
 
     @router.put('')
     def configure(payload: RaidCDInput, session: Session = Depends(database)):

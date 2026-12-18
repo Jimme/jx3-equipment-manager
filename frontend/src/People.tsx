@@ -36,12 +36,12 @@ export function People({ data, run, selectAccount, onDirty, addCharacter }: { da
   }
   function archive(value: Account | Character, target: 'account' | 'character') {
     if (!discard()) return;
-    if (!value.archived && !window.confirm(target === 'account' ? `归档「${value.name}」？角色、装备和仓库会保留，可恢复。` : `移除角色「${value.name}」？将从装备表隐藏，装备和养成记录会保留，可在“已移除角色”中恢复。`)) return;
+    if (!value.archived && !window.confirm(target === 'account' ? `归档「${display(value)}」？角色、装备和仓库会保留，可恢复。` : `移除角色「${display(value)}」？将从装备表隐藏，装备和养成记录会保留，可在“已移除角色”中恢复。`)) return;
     const path = target === 'account' ? `/accounts/${value.id}` : `/accounts/${data.accountId}/characters/${value.id}`;
     void run(async () => { await api(path, 'PATCH', { request_id: requestId(), expected_version: value.version, archived: !value.archived }); setFormOpen(false); }, value.archived ? '已恢复' : target === 'account' ? '已归档账号' : '已移除角色，记录已保留');
   }
   function removeEmpty(value: Account | Character, target: 'account' | 'character') {
-    if (!discard() || !window.confirm(`永久删除误建空${target === 'account' ? '账号' : '角色'}「${value.name}」？有业务或不完整历史的记录会被拒绝，可改用归档/移除。`)) return;
+    if (!discard() || !window.confirm(`永久删除误建空${target === 'account' ? '账号' : '角色'}「${display(value)}」？有业务或不完整历史的记录会被拒绝，可改用归档/移除。`)) return;
     const path = target === 'account' ? `/accounts/${value.id}` : `/accounts/${data.accountId}/characters/${value.id}`;
     void run(() => api(`${path}?expected_version=${value.version}`, 'DELETE', { request_id: requestId() }), '空记录已删除');
   }
@@ -50,7 +50,10 @@ export function People({ data, run, selectAccount, onDirty, addCharacter }: { da
   const characters = data.characters.filter(c => !c.archived);
   const removed = data.characters.filter(c => c.archived);
   const accountRow = (a: Account) => <div className="entity-row" key={a.id}><span>{a.name}{a.id === data.accountId && <small>当前账号</small>}</span><button onClick={() => edit('account', a)}>编辑</button><button onClick={() => archive(a, 'account')}>{a.archived ? '恢复' : '归档'}</button><button className="danger" onClick={() => removeEmpty(a, 'account')}>删除空账号</button></div>;
-  const characterRow = (c: Character) => <div className="entity-row" key={c.id}><span>{c.name}</span><button onClick={() => edit('character', c)}>编辑</button><button className={c.archived ? undefined : 'danger'} onClick={() => archive(c, 'character')}>{c.archived ? '恢复角色' : '移除角色'}</button><button className="danger" onClick={() => removeEmpty(c, 'character')}>删除空角色</button></div>;
+  function display(value: Account | Character) {
+    return data.matrix?.characters.find(c => c.id === value.id)?.name ?? value.name;
+  }
+  const characterRow = (c: Character) => <div className="entity-row" key={c.id}><span>{display(c)}</span><button onClick={() => edit('character', c)}>编辑</button><button className={c.archived ? undefined : 'danger'} onClick={() => archive(c, 'character')}>{c.archived ? '恢复角色' : '移除角色'}</button><button className="danger" onClick={() => removeEmpty(c, 'character')}>删除空角色</button></div>;
   return <>
     <RaidCDSettings value={data.workspace.raid_cd} pending={false} run={run}/>
     <div className="people-heading"><h3>游戏账号</h3><button onClick={() => edit('account', null)}>＋ 添加账号</button></div>

@@ -4,7 +4,7 @@ import { asDraft, payloadRows, rowFingerprint, STAT_LABELS, STAT_TYPES, VALUE_FI
 import { CyclePreviewPanel } from './CyclePreviewPanel';
 import type { CycleData, CyclePreview, Run, StatKind, StatRow } from './types';
 
-type Draft = { rows: StatRow[]; base: string; fingerprint: string };
+type Draft = { rows: StatRow[]; base: string; fingerprint: string; structure?: StatRow[]; delta: Map<string, number> };
 const matrixKey = (grade: number, type: string, refine?: number) => `${grade}:${type}:${refine ?? ''}`;
 
 export function CycleDataEditor({ data, run, pending, applied, onDirty }: { data: CycleData; run: Run; pending: boolean; applied: (id: string) => void; onDirty: (dirty: boolean) => void }) {
@@ -31,31 +31,57 @@ export function CycleDataEditor({ data, run, pending, applied, onDirty }: { data
   useEffect(() => { onDirty(dirty); }, [dirty,onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const readonly = pending || data.cycle.archived;
+  const structure = draft?.structure ?? rows;
   const matrixIndexes = useMemo(() => {
     const indexes = new Map<string, number>();
     if (kind === 'base' || kind === 'refine') {
-      rows.forEach((row, index) => {
+      structure.forEach((row, index) => {
         const key = matrixKey(Number(row.actual_grade), String(row.equipment_type), kind === 'refine' ? Number(row.refine_level) : undefined);
         if (!indexes.has(key)) indexes.set(key, index);
       });
     }
     return indexes;
-  }, [kind, rows]);
+  }, [kind, structure]);
   const setRows = (next: StatRow[]) => {
     const fingerprint = rowFingerprint(next);
+    const delta = new Map<string, number>();
+    const adjust = (row: StatRow, diff: number) => {
+      const token = rowFingerprint([row]);
+      const count = (delta.get(token) ?? 0) + diff;
+      if (count) delta.set(token, count);
+      else delta.delete(token);
+    };
+    saved.rows.forEach(row => adjust(row, -1));
+    next.forEach(row => adjust(row, 1));
     setDrafts(old => {
       const updated = { ...old };
       if (fingerprint === saved.fingerprint) delete updated[kind];
       else {
         const previous = old[kind];
         const base = previous && previous.fingerprint !== saved.fingerprint ? previous.base : saved.fingerprint;
-        updated[kind] = { rows: next, base, fingerprint };
+        updated[kind] = { rows: next, base, fingerprint, delta };
       }
       return updated;
     });
   };
   const valueField = VALUE_FIELD(kind);
-  function change(index: number, key: string, value: string) { setRows(rows.map((row,i) => i === index ? {...row,[key]:value} : row)); }
+  function change(index: number, key: string, value: string) {
+    const next = rows.slice();
+    next[index] = { ...rows[index], [key]: value };
+    const delta = new Map(draft?.delta);
+    for (const [row, diff] of [[rows[index], -1], [next[index], 1]] as const) {
+      const token = rowFingerprint([row]);
+      const count = (delta.get(token) ?? 0) + diff;
+      if (count) delta.set(token, count);
+      else delta.delete(token);
+    }
+    setDrafts(old => {
+      const updated = { ...old };
+      if (!delta.size) delete updated[kind];
+      else updated[kind] = { rows: next, structure, delta, base: draft?.base ?? saved.fingerprint, fingerprint: 'modified' };
+      return updated;
+    });
+  }
   function matrixValue(actualGrade: number, type: string, refine?: number) {
     const index = matrixIndexes.get(matrixKey(actualGrade, type, refine));
     return index === undefined ? '' : rows[index].constitution ?? '';
@@ -67,7 +93,14 @@ export function CycleDataEditor({ data, run, pending, applied, onDirty }: { data
   }
   function numberInput(value: string | number | null, label: string, update: (value: string) => void) { return <input type="number" min="0" max="2147483647" step="1" aria-label={label} placeholder="未录入" value={value ?? ''} onChange={e => update(e.target.value)}/>; }
   function afterApply(id: string) { setDrafts(old => { const next = {...old}; delete next[kind]; return next; }); setPreview(null); applied(id); }
-  const grades = [...new Set(rows.map(r => Number(r.actual_grade)))].sort((a,b) => a-b);
+  const grades = useMemo(() => [...new Set(structure.map(r => Number(r.actual_grade)))].sort((a,b) => a-b), [structure]);
+  const [pages, setPages] = useState<Partial<Record<StatKind, number>>>({});
+  const matrix = kind === 'base' || kind === 'refine';
+  const size = matrix ? (kind === 'base' ? 20 : 5) : 50;
+  const last = Math.max(0, Math.ceil((matrix ? grades.length : rows.length) / size) - 1);
+  const page = Math.min(last, pages[kind] ?? 0);
+  const go = (index: number) => setPages(old => ({ ...old, [kind]: index }));
+  const visibleGrades = grades.slice(page * size, (page + 1) * size);
   if (preview) return <CyclePreviewPanel key={preview.preview_id} cycleId={data.cycle.id} preview={preview} run={run} pending={pending} cancel={() => setPreview(null)} applied={afterApply}/>;
   return <section aria-label="周期数值表">
     {conflict && <p role="alert" className="message error">本表的已保存数据已变化。请核对草稿，放弃本表草稿后再编辑最新数据。</p>}
@@ -78,17 +111,19 @@ export function CycleDataEditor({ data, run, pending, applied, onDirty }: { data
         const value=optionalInteger(grade); if (!value || value < 1) throw new Error('请填写真实品级正整数');
         if (grades.includes(value)) throw new Error('这个品级已在表中');
         const next:StatRow[]=[]; for (const [type] of STAT_TYPES) for (const level of kind === 'refine' ? [0,4,6,8] : [null]) next.push({actual_grade:String(value),equipment_type:type,...(level === null ? {} : {refine_level:String(level)}),constitution:''});
-        setRows([...rows,...next]); setGrade('');
+        go(Math.floor([...grades,value].sort((a,b) => a-b).indexOf(value) / size)); setRows([...rows,...next]); setGrade('');
       },'已添加空白品级行，请填写后预览保存',undefined,false); }}><label>添加真实品级<input aria-label="添加真实品级" type="number" min="1" max="2147483647" required value={grade} onChange={e => setGrade(e.target.value)}/></label><button>添加品级行</button></form>}
       {(kind === 'base' || kind === 'refine') && grades.length === 0 && <p className="small-empty">还没有配置品级。添加实际品级后即可逐格填写，不必一次填完。</p>}
+      {last > 0 && <div className="button-row"><button disabled={!page} onClick={() => go(page-1)}>上一页</button>
+        <span>第 {page+1} / {last+1} 页 · 预览包含整表</span><button disabled={page === last} onClick={() => go(page+1)}>下一页</button></div>}
       <div className="config-scroll"><table className="config-table"><thead><tr>{kind === 'base' ? <><th>真实品级</th>{STAT_TYPES.map(([key,name]) => <th key={key}>{name}</th>)}<th>草稿操作</th></> : kind === 'refine' ? <><th>真实品级</th><th>部位</th>{[0,4,6,8].map(level => <th key={level}>精炼 {level}</th>)}<th>草稿操作</th></> : kind === 'stone' ? <><th>等级</th><th>体质贡献</th></> : <>{kind === 'enchant' && <th>部位</th>}<th>{kind === 'buff' ? '技能名称' : '名称 / 档位'}</th>{kind === 'buff' && <th>层数</th>}<th>{kind === 'buff' ? '体质阈值' : '体质贡献'}</th><th>草稿操作</th></>}</tr></thead><tbody>
-        {kind === 'base' && grades.map(g => <tr key={g}><th>{g}</th>{STAT_TYPES.map(([type,name]) => <td key={type}>{numberInput(matrixValue(g,type),`${g}品${name}基础体质`,value => matrixChange(g,type,value))}</td>)}<td><button type="button" onClick={() => setRows(rows.filter(r => Number(r.actual_grade) !== g))}>移除此品级</button></td></tr>)}
-        {kind === 'refine' && grades.flatMap(g => STAT_TYPES.map(([type,name],i) => <tr key={`${g}:${type}`}><th>{g}</th><th>{name}</th>{[0,4,6,8].map(level => <td key={level}>{numberInput(matrixValue(g,type,level),`${g}品${name}精炼${level}`,value => matrixChange(g,type,value,level))}</td>)}<td>{i === 0 && <button type="button" onClick={() => setRows(rows.filter(r => Number(r.actual_grade) !== g))}>移除此品级</button>}</td></tr>))}
+        {kind === 'base' && visibleGrades.map(g => <tr key={g}><th>{g}</th>{STAT_TYPES.map(([type,name]) => <td key={type}>{numberInput(matrixValue(g,type),`${g}品${name}基础体质`,value => matrixChange(g,type,value))}</td>)}<td><button type="button" onClick={() => setRows(rows.filter(r => Number(r.actual_grade) !== g))}>移除此品级</button></td></tr>)}
+        {kind === 'refine' && visibleGrades.flatMap(g => STAT_TYPES.map(([type,name],i) => <tr key={`${g}:${type}`}><th>{g}</th><th>{name}</th>{[0,4,6,8].map(level => <td key={level}>{numberInput(matrixValue(g,type,level),`${g}品${name}精炼${level}`,value => matrixChange(g,type,value,level))}</td>)}<td>{i === 0 && <button type="button" onClick={() => setRows(rows.filter(r => Number(r.actual_grade) !== g))}>移除此品级</button>}</td></tr>))}
         {kind === 'stone' && rows.map((row,i) => <tr key={i}><th>{row.stone_level} 级</th><td>{numberInput(row.constitution,`五行石${row.stone_level}级体质`,value => change(i,'constitution',value))}</td></tr>)}
-        {['enchant','rainbow','buff'].includes(kind) && rows.map((row,i) => <tr key={i}>{kind === 'enchant' && <td><select aria-label={`第${i+1}行部位`} value={String(row.equipment_type)} onChange={e => change(i,'equipment_type',e.target.value)}>{STAT_TYPES.map(([type,name]) => <option key={type} value={type}>{name}</option>)}</select></td>}<td><input aria-label={`第${i+1}行${kind === 'buff' ? '技能名称' : '名称'}`} maxLength={100} value={String(row[kind === 'buff' ? 'skill' : 'name'] ?? '')} onChange={e => change(i,kind === 'buff' ? 'skill' : 'name',e.target.value)}/></td>{kind === 'buff' && <td>{numberInput(row.stacks,`第${i+1}行层数`,value => change(i,'stacks',value))}</td>}<td>{numberInput(row[valueField],`第${i+1}行${kind === 'buff' ? '阈值' : '体质'}`,value => change(i,valueField,value))}</td><td><button type="button" onClick={() => setRows(rows.filter((_,j) => j !== i))}>移除此行</button></td></tr>)}
+        {['enchant','rainbow','buff'].includes(kind) && rows.slice(page*size,(page+1)*size).map((row,index) => ({row,i:index+page*size})).map(({row,i}) => <tr key={i}>{kind === 'enchant' && <td><select aria-label={`第${i+1}行部位`} value={String(row.equipment_type)} onChange={e => change(i,'equipment_type',e.target.value)}>{STAT_TYPES.map(([type,name]) => <option key={type} value={type}>{name}</option>)}</select></td>}<td><input aria-label={`第${i+1}行${kind === 'buff' ? '技能名称' : '名称'}`} maxLength={100} value={String(row[kind === 'buff' ? 'skill' : 'name'] ?? '')} onChange={e => change(i,kind === 'buff' ? 'skill' : 'name',e.target.value)}/></td>{kind === 'buff' && <td>{numberInput(row.stacks,`第${i+1}行层数`,value => change(i,'stacks',value))}</td>}<td>{numberInput(row[valueField],`第${i+1}行${kind === 'buff' ? '阈值' : '体质'}`,value => change(i,valueField,value))}</td><td><button type="button" onClick={() => setRows(rows.filter((_,j) => j !== i))}>移除此行</button></td></tr>)}
       </tbody></table></div>
-      {['enchant','rainbow','buff'].includes(kind) && <button type="button" onClick={() => setRows([...rows,kind === 'buff' ? {skill:'',stacks:'',threshold:''} : { ...(kind === 'enchant' ? {equipment_type:'hat'} : {}),name:'',constitution:''}])}>添加一行</button>}
-      <div className="dialog-actions"><button disabled={!currentDirty} onClick={() => setDrafts(old => {const next={...old};delete next[kind];return next;})}>放弃本表草稿</button><button className="primary" disabled={!currentDirty || conflict} onClick={() => { void run(async () => setPreview(await api<CyclePreview>(`/cycles/${data.cycle.id}/data/${kind}/preview`,'POST',{expected_version:data.cycle.version,rows:payloadRows(rows)})),'已生成变更预览',undefined,false); }}>预览更改</button></div>
+      {['enchant','rainbow','buff'].includes(kind) && <button type="button" onClick={() => { go(Math.floor(rows.length / size)); setRows([...rows,kind === 'buff' ? {skill:'',stacks:'',threshold:''} : { ...(kind === 'enchant' ? {equipment_type:'hat'} : {}),name:'',constitution:''}]); }}>添加一行</button>}
+      <div className="dialog-actions"><button disabled={!currentDirty} onClick={() => setDrafts(old => {const next={...old};delete next[kind];return next;})}>放弃本表草稿</button><button className="primary" disabled={!currentDirty || conflict} onClick={() => { if (rowFingerprint(rows) === saved.fingerprint) { setRows(rows); return; } void run(async () => setPreview(await api<CyclePreview>(`/cycles/${data.cycle.id}/data/${kind}/preview`,'POST',{expected_version:data.cycle.version,rows:payloadRows(rows)})),'已生成变更预览',undefined,false); }}>预览更改</button></div>
     </fieldset>
     {data.cycle.archived && <p className="hint">归档周期只读，可以导出或复制。</p>}
   </section>;

@@ -150,6 +150,6 @@ def replace_worn(session, worn, config_id, expected_version):
     if result.rowcount != 1:
         raise HTTPException(409, '此格装备已在其他页面修改，请关闭编辑并刷新后重试')
     session.expire(worn)
-    return before, dump(worn)
+    return before, {**before, "config_id": config_id, "version": expected_version + 1}
 
 

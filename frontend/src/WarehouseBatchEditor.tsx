@@ -78,6 +78,23 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
       fields: fieldsFor(null), choices: draftChoices(), quantity: '1', sourceOverride: false,
     }, commonSource))]);
   }
+  const remaining = rows.filter(row => !row.selected && row.changed).length;
+  const [partial, setPartial] = useState(false);
+  function finish() {
+    if (!remaining) return savedClose();
+    setPartial(true);
+    setPreview(null);
+  }
+  useEffect(() => {
+    if (!partial) return;
+    setPartial(false);
+    const fresh = data;
+    setWorking(fresh);
+    const kept = rows.filter(row => !row.selected && row.changed);
+    const ids = new Set(kept.map(row => row.id));
+    setRows([...fresh.daily!.warehouse.filter(item => !ids.has(item.id)).map(stockRow), ...kept]);
+    setAllStock(null);
+  }, [partial]);
   async function reread() {
     const [daily, workspace, sources] = await Promise.all([api<DailyData>(`/accounts/${data.accountId}/daily?include_gaps=false`), api<Workspace>('/workspace'), api<Source[]>('/sources')]);
     if (!workspace.accounts.some(account => account.id === data.accountId && !account.archived)) throw new Error('账号已移除或归档，请保留草稿并返回核对');
@@ -101,6 +118,7 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
       <small>名称 {item.name || '未填'} · 基础体质覆盖 {item.base_constitution_override ?? '按周期默认'}{item.note && ` · ${item.note}`}</small></>;
   }
   if (preview) return <section aria-label="仓库批量预览">
+    {remaining > 0 && <p className="replacement-note">另有 {remaining} 行未选草稿，保存后保留在此窗口。</p>}
     {preview.unchanged ? <p>内容与当前库存相同，无需保存。这里的件数指更正几件。要修改总数，请在仓库明细点击数量。</p> : <div className="batch-scroll"><table className="daily-table">
       <thead><tr><th>当前配置</th><th>更改为</th><th>件数变化</th></tr></thead>
       <tbody>{preview.changes.map(change => <tr key={change.row}><td>{describe(change.before)}</td><td>{describe(change.after)}</td>
@@ -111,7 +129,7 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
     <p>处理 {preview.changes.length} 行，新增 {preview.added} 件</p>
     <div className="dialog-actions"><button disabled={pending} onClick={() => setPreview(null)}>返回修改</button>
       <button disabled={pending} onClick={() => void run(reread, '已读取最新库存，请核对后重新预览', undefined, false)}>读取最新库存</button>
-      <button className="primary" disabled={pending || preview.unchanged} onClick={() => void run(() => api(endpoint + '/apply', 'POST', { request_id: operation, preview_id: preview.preview_id }), '仓库已整批保存', savedClose)}>确认整批保存并备份</button></div>
+      <button className="primary" disabled={pending || preview.unchanged} onClick={() => void run(() => api(endpoint + '/apply', 'POST', { request_id: operation, preview_id: preview.preview_id }), '仓库已整批保存', finish)}>确认整批保存并备份</button></div>
   </section>;
 
   return <form className="batch-editor" noValidate onSubmit={event => {

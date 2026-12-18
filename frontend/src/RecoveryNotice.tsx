@@ -1,10 +1,12 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
-import { mutationSnapshot, recoverOperation, subscribeMutations, uncertainOperations } from './api';
+import { mutationSnapshot, recoverOperation, retryOperation, subscribeMutations, uncertainOperations } from './api';
 import type { Run } from './types';
 
 export const RunContext = createContext<Run | null>(null);
 
 function operationName(path: string, method: string) {
+  if (path.endsWith('/equip')) return '仓库穿戴';
+  if (path.endsWith('/drops/clear')) return '清空掉落';
   if (method === 'DELETE') return '删除记录';
   if (method === 'PATCH') return '管理信息修改';
   if (path.includes('equipment-batch')) return '角色批量保存';
@@ -26,8 +28,15 @@ export function RecoveryNotice() {
   if (!operations.length || !run) return null;
   return <aside className="replacement-note recovery-notice" aria-label="待核对操作">
     <span>上一笔响应未确认。可离开表单，但请先核对再做同类操作。</span>
-    {operations.map(([key, value]) => <button key={key} type="button" onClick={() => void run(() => recoverOperation(key), '上一笔结果已核对，请查看最新记录')}>
-      核对上一笔操作 · {operationName(value.path, value.method)}
-    </button>)}
+    {operations.map(([key, value]) => {
+      const title = [operationName(value.path, value.method), value.detail].filter(Boolean).join(' · ');
+      return <span key={key}>
+        <button type="button" onClick={() => void run(() => recoverOperation(key), '上一笔结果已核对，请查看最新记录')}>核对上一笔操作 · {title}</button>
+        <button type="button" className="danger" onClick={() => {
+          if (window.confirm(`重试原操作「${title}」？若上次未送达，将按原内容实际执行，清空或删除不会自动撤销。`))
+            void run(() => retryOperation(key), '原操作已重试，请核对最新记录');
+        }}>重试原操作</button>
+      </span>;
+    })}
   </aside>;
 }

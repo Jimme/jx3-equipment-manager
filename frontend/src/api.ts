@@ -4,7 +4,31 @@ export class ApiError extends Error {
   constructor(message: string, public status: number, public refreshRequired = false) { super(message); }
 }
 
-type Mutation = { path: string; method: string; input: string; sent: Record<string, unknown>; state: 'sending' | 'unknown' | 'saved' };
+import type { Data } from './types';
+
+let context: Data | null = null;
+export function setOperationContext(data: Data) { context = data; }
+
+function describe(path: string, input: Record<string, unknown>) {
+  const [, , accountId, area, id, , slot] = path.split('?')[0].split('/');
+  const data = context;
+  const account = data?.workspace.accounts.find(a => a.id === accountId)?.name;
+  const personId = input.character_id ?? id;
+  const person = data?.matrix?.characters.find(c => c.id === personId) ?? data?.characters.find(c => c.id === personId);
+  const items = (area === 'warehouse' ? data?.daily?.warehouse : data?.daily?.drops) ?? [];
+  const item = id ? items.find(i => i.id === id) : undefined;
+  const selected = Array.isArray(input.rows) ? input.rows.map(r => r.id) : [];
+  const affected = id === 'clear' ? items : selected.length ? items.filter(i => selected.includes(i.id)) : [];
+  const count = affected.reduce((n, i) => n + i.quantity, 0);
+  const part = data?.workspace.slots.find(s => s.key === (input.slot ?? slot))?.name;
+  return [account, person?.name, part, item && item.label + ' · ' + item.equipment.actual_grade + '品',
+    input.name, slot && person ? '1 件，原穿戴不回库' : path.includes('/transfer') ? input.quantity + ' 件，扣减掉落并入库'
+      : id === 'clear' || selected.length ? count + (selected.length ? ' 件，扣减掉落并入库' : ' 件') : path.endsWith('/equip') ? '1 件，替换原穿戴并扣库存'
+      : input.quantity === 0 ? '移除全部 ' + item?.quantity + ' 件' : input.quantity != null ? input.quantity + ' 件' : '']
+    .filter(Boolean).join(' · ');
+}
+
+type Mutation = { detail: string; path: string; method: string; input: string; sent: Record<string, unknown>; state: 'sending' | 'unknown' | 'saved' };
 const mutations = new Map<string, Mutation>();
 const listeners = new Set<() => void>();
 let mutationRevision = 0;
@@ -14,7 +38,21 @@ export const subscribeMutations = (listener: () => void) => { listeners.add(list
 export const uncertainOperations = () => [...mutations].filter(([, item]) => item.state === 'unknown');
 export async function recoverOperation(key: string) {
   const mutation = mutations.get(key);
-  if (!mutation || mutation.state === 'saved') return;
+  if (!mutation || mutation.state !== 'unknown') return;
+  const account = mutation.path.match(/^[/]accounts[/]([^/]+)[/](warehouse|drops|warehouse-batch|characters[/][^/]+[/]equipment-batch)(?:[/]|$)/)?.[1];
+  const query = account ? '?account_id=' + encodeURIComponent(account) : '';
+  const result = await request<{status:string}>('/receipts/' + encodeURIComponent(String(mutation.sent.request_id)) + query, 'GET');
+  if (result.status !== 'saved' && result.status !== 'invalid')
+    throw new ApiError('尚未查到回执，操作仍未确认。可稍后核对，或确认后重试原操作。', 0);
+  mutation.state = 'saved';
+  changed();
+  if (result.status === 'invalid') throw new ApiError('恢复或删除后原回执已失效，请核对最新记录', 409, true);
+  return result;
+}
+
+export async function retryOperation(key: string) {
+  const mutation = mutations.get(key);
+  if (!mutation || mutation.state !== 'unknown') return;
   try { return await sendMutation(mutation); }
   catch (error) {
     if ((mutation as Mutation).state === 'saved') throw new ApiError(`${error instanceof Error ? error.message : '请求被拒绝'} 上一笔已明确未再次执行，请核对最新状态。`, 409, true);
@@ -34,6 +72,7 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
+      cache: 'no-store',
       method,
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -64,7 +103,7 @@ async function sendMutation<T>(mutation: Mutation): Promise<T> {
     const uncertain = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
     mutation.state = uncertain ? 'unknown' : 'saved';
     changed();
-    if (uncertain) throw new ApiError(`${error instanceof Error ? error.message : '响应读取失败'} 操作结果待核对，可原样重试；修改输入后会先核对上一笔。`, 0);
+    if (uncertain) throw new ApiError(`${error instanceof Error ? error.message : '响应读取失败'} 操作结果待核对，请先核对回执。如需原样重试，请点「重试原操作」。`, 0);
     throw error;
   }
 }
@@ -80,12 +119,12 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     throw new ApiError('此项还有结果待核对的上一笔操作，请先使用「核对上一笔操作」', 409);
   }
   if (previous?.state === 'sending') throw new ApiError('上一笔操作正在提交，请稍候', 409);
-  if (previous?.state === 'unknown' && previous.input !== input) {
-    await sendMutation(previous);
+  if (previous?.state === 'unknown') {
+    await recoverOperation(key);
     throw new ApiError('前一次操作已核对为保存成功。本次新输入尚未提交，请核对最新状态后再保存。', 409, true);
   }
   if (previous?.input === input) return sendMutation<T>(previous);
-  const mutation: Mutation = { path, method, input, sent: JSON.parse(JSON.stringify({ ...object, request_id: previous ? requestId() : key })), state: 'sending' };
+  const mutation: Mutation = { detail: describe(path, object), path, method, input, sent: JSON.parse(JSON.stringify({ ...object, request_id: previous ? requestId() : key })), state: 'sending' };
   mutations.set(key, mutation);
   changed();
   if (mutations.size > 100) {

@@ -80,7 +80,23 @@ function mergeProgress(previous: Data | null, accountId: string, result: Progres
     matrix: { ...previous.matrix, characters: previous.matrix.characters.map(update) } };
 }
 
+import { setOperationContext } from './api';
+import { characterLabels } from './wishlist';
+import type { Gap } from './types';
+
+function labelMatrix(data: Data) {
+  if (data.matrix) {
+    const labels = characterLabels(data);
+    data.matrix.characters = data.matrix.characters.map((c, i) => ({ ...c, name: labels[i].name }));
+  }
+  setOperationContext(data);
+  return data;
+}
+
 function App() {
+  const [progressError, setProgressError] = useState('');
+  const [snapshotError, setSnapshotError] = useState('');
+  const [invalidDraft, setInvalidDraft] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -95,7 +111,7 @@ function App() {
   const [batchCharacter, setBatchCharacter] = useState<Character | null>(null);
   const [batchWarehouse, setBatchWarehouse] = useState<Data | null>(null);
   const [batchDirty, setBatchDirty] = useState(false);
-  const [targetDraft, setTargetDraft] = useState<{ accountId: string; value: string } | null>(null);
+  const [targetDraft, setTargetDraft] = useState<{ accountId: string; value: string; grade: number | null; version: number } | null>(null);
   const [lastEquipment, setLastEquipment] = useState<Template | null>(null);
   const [gapsOnly, setGapsOnly] = useState(false);
   const [showImprovements, setShowImprovements] = useState(true);
@@ -140,6 +156,14 @@ function App() {
   const pendingRef = useRef(false);
   const selectedAccount = useRef('');
 
+  const editorOpen = !!(editing || batchCharacter || growthCharacter || batchWarehouse || inventoryDialog);
+  useEffect(() => {
+    if (!editorOpen && invalidDraft) {
+      setInvalidDraft(false);
+      void load().catch(e => setError(e.message));
+    }
+  }, [editorOpen, invalidDraft]);
+
   async function load(accountId?: string) {
     const version = ++loadVersion.current;
     const workspace = await api<Workspace>('/workspace');
@@ -153,13 +177,21 @@ function App() {
     ]);
     if (version !== loadVersion.current) return;
     const nextAccount = activeAccount?.id ?? '';
+    const target = editing?.character ?? batchCharacter ?? growthCharacter;
+    const targetId = target?.id ?? (inventoryDialog?.kind === 'equip' ? inventoryDialog.characterId : undefined);
+    if (editorOpen && (nextAccount !== selectedAccount.current ||
+        (targetId && !matrix?.characters.some(c => c.id === targetId)))) {
+      setInvalidDraft(true);
+      return;
+    }
+    setProgressError('');
     if (selectedAccount.current !== nextAccount) {
       setInventorySelection(null);
       setInventoryDialog(null);
     }
     selectedAccount.current = nextAccount;
     try { window.localStorage.setItem('jx3-selected-account', selectedAccount.current); } catch { /* Storage-disabled browsers still work without remembered selection. */ }
-    setData({ workspace, matrix, characters: matrix?.all_characters ?? [], sources, templates: [], daily, accountId: activeAccount?.id ?? '', cycleId: selectedCycle });
+    setData(labelMatrix({ workspace, matrix, characters: matrix?.all_characters ?? [], sources, templates: [], daily, accountId: activeAccount?.id ?? '', cycleId: selectedCycle }));
     setTargetDraft(draft => draft?.accountId === activeAccount?.id ? draft : null);
   }
 
@@ -179,9 +211,10 @@ function App() {
       try {
         const result = await api<ProgressResult>(`/accounts/${accountId}/raid-progress`);
         if (!isCurrent()) return;
+        setProgressError('');
         setData(previous => isCurrent() ? mergeProgress(previous, accountId, result) : previous);
       } catch (e) {
-        if (isCurrent()) setError(e instanceof Error ? e.message : '读取副本进度失败');
+        if (isCurrent()) setProgressError(e instanceof Error ? e.message : '读取副本进度失败');
       } finally {
         reading = false;
       }
@@ -208,7 +241,7 @@ function App() {
   }, [cycleDirty,growthDirty,peopleDirty,equipmentDirty,batchDirty]);
 
   const run: Run = async (action, success = '已保存', close, reload = true) => {
-    if (pendingRef.current) return false;
+    if (pendingRef.current || invalidDraft) return false;
     mutationVersion.current++;
     pendingRef.current = true;
     setPending(true); setError(''); setNotice('');
@@ -233,6 +266,25 @@ function App() {
       return false;
     } finally { pendingRef.current = false; setPending(false); }
   };
+
+  const refreshSnapshot = (gap?: Gap, item?: InventoryItem) => run(async () => {
+    if (!data) throw new Error('请先选择账号');
+    const id = data.accountId;
+    const result = await api<{ workspace: Workspace; matrix: Matrix & { all_characters: Character[] }; daily: DailyData; sources: Source[] }>(
+      `/accounts/${id}/snapshot${gap ? '?gaps=true' : ''}`).catch(e => {
+        setSnapshotError(e.message);
+        throw e;
+      });
+    if (id !== selectedAccount.current || result.matrix.account.id !== id) throw new Error('账号已切换，请重新读取');
+    setData(labelMatrix({ ...data, ...result, characters: result.matrix.all_characters, cycleId: result.workspace.active_cycle_id ?? '' }));
+    setSnapshotError('');
+    if (gap && item) {
+      const next = result.daily.gaps.find(g => g.character_id === gap.character_id && g.slot === gap.slot);
+      if (!next || next.expected_version !== gap.expected_version || next.target_grade !== gap.target_grade ||
+          !next.candidate_ids.includes(item.id) || !result.daily.warehouse.some(w => w.id === item.id && w.version === item.version))
+        throw new Error('候选、穿戴或库存已变化，请从最新缺口重新选择');
+    }
+  }, '', undefined, false);
 
   const refresh = () => run(() => load(data?.accountId), '已刷新', undefined, false);
   const peoplePanel = panel === 'people' || panel === 'add-character';
@@ -289,6 +341,7 @@ function App() {
   if (!data) return <main className="loading"><h1>剑网三 · 坦克装备簿</h1>{error ? <><p role="alert">{error}</p><button onClick={() => { setError(''); void refresh(); }}>重试连接</button></> : <p>正在打开装备簿…</p>}</main>;
   const { workspace, matrix, accountId, cycleId } = data;
   const account = matrix?.account;
+  const draftWarning = invalidDraft ? <p role="alert" className="message error">原账号已归档、移除或角色已失效，已停止提交。请核对草稿后关闭窗口。</p> : null;
   const target = targetDraft?.accountId === accountId ? targetDraft.value : account?.target_grade?.toString() ?? '';
   const stockWidths = {
     warehouse: warehouse.reduce((sum, group) => sum + group.width, 1),
@@ -306,6 +359,7 @@ function App() {
       <div className="header-actions"><button onClick={refresh} disabled={pending}>刷新</button><button onClick={()=>{setError('');setPanel('data');}}>数据与备份</button><button onClick={() => setPanel('sources')}>周期与来源</button><button className="primary" onClick={() => setPanel('people')}>账号与角色</button></div>
     </header>
     {!panel && !editing && !growthCharacter && !batchCharacter && !inventoryDialog && <RecoveryNotice/>}
+    {progressError && <p role="alert" className="message error">副本进度未更新 · {progressError}</p>}
     {workspace.raid_cd.clock_warning && <p role="alert" className="message error">服务时间异常，自动重置与进度修改已暂停，请核对服务器时钟。</p>}
     {error && !panel && !editing && <div role="alert" className="message error">{error}</div>}
     <section className="toolbar" aria-label="装备比较设置">
@@ -316,13 +370,15 @@ function App() {
         {!cycleId && <option value="">请创建周期</option>}{workspace.cycles.filter(c => !c.archived).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select></label>
       <form className="target-form" onSubmit={e => { e.preventDefault(); if (account) void run(async () => {
-        await api(`/accounts/${accountId}/preferences`, 'PATCH', { target_grade: optionalInteger(target) });
+        if (targetDraft && (targetDraft.grade !== account.target_grade || targetDraft.version !== account.version)
+            && !window.confirm(`该账号设置已变化，最新目标为 ${account.target_grade ?? '未设置'}，仍要应用当前输入？`)) return;
+        await api(`/accounts/${accountId}/preferences`, 'PATCH', { target_grade: optionalInteger(target), expected_target_grade: account.target_grade, expected_version: account.version });
         setTargetDraft(null);
       }, '已更新目标'); }}>
-        <label>目标品级<input aria-label="目标真实品级" type="number" min="1" max="2147483647" step="1" list="configured-grades" placeholder="未设置" value={target} onChange={e => setTargetDraft({ accountId, value: e.target.value })} disabled={!account || pending}/></label>
+        <label>目标品级<input aria-label="目标真实品级" type="number" min="1" max="2147483647" step="1" list="configured-grades" placeholder="未设置" value={target} onChange={e => setTargetDraft({ accountId, value: e.target.value, grade: account!.target_grade, version: account!.version })} disabled={!account || pending}/></label>
         <datalist id="configured-grades">{grades.map(g => <option key={g} value={g}/>)}</datalist><button disabled={!account || pending || target === (account.target_grade?.toString() ?? '')}>应用</button>
       </form>
-      <label>比较模式<select aria-label="比较模式" value={account?.comparison_mode ?? 'strict'} disabled={!account || pending} onChange={e => { const mode = e.target.value; void run(() => api(`/accounts/${accountId}/preferences`, 'PATCH', { comparison_mode: mode }), ''); }}><option value="strict">严格达标</option><option value="grade">仅品级</option><option value="combined">综合达标</option></select></label>
+      <label>比较模式<select aria-label="比较模式" value={account?.comparison_mode ?? 'strict'} disabled={!account || pending} onChange={e => { const mode = e.target.value; void run(() => api(`/accounts/${accountId}/preferences`, 'PATCH', { comparison_mode: mode, expected_comparison_mode: account?.comparison_mode, expected_version: account?.version }), ''); }}><option value="strict">严格达标</option><option value="grade">仅品级</option><option value="combined">综合达标</option></select></label>
     </section>
     {!account ? <section className="empty"><h2>从第一个游戏账号开始</h2><p>添加账号和角色，即可建立你的 12 部位装备表。体质数据可以以后再补。</p><button className="primary" onClick={() => setPanel('people')}>添加账号与角色</button></section> : <section className="matrix-section">
       <div className="section-heading"><h2>{account.name}<span>装备矩阵</span></h2>
@@ -398,8 +454,8 @@ function App() {
         })}</tr>)}</tbody>
       </table></div>
     </section>}
-    {account && <InventoryWorkspace refresh={refresh} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
-    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.18</span></footer>
+    {account && <InventoryWorkspace invalidDraft={invalidDraft} refresh={refreshSnapshot} snapshotError={snapshotError} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
+    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.19</span></footer>
     {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '周期与来源'} close={closePanel} wide={panel === 'sources'} busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       <fieldset disabled={pending}>{peoplePanel ? <People data={data} run={run} selectAccount={load} onDirty={setPeopleDirty} addCharacter={panel === 'add-character'}/> : panel === 'data' ? <DataManager run={run} pending={pending} close={closePanel} replaced={()=>setLastEquipment(null)}/> : <CycleSettings data={data} run={run} pending={pending} onDirty={setCycleDirty}/>}</fieldset>
@@ -407,19 +463,23 @@ function App() {
     </Modal>}
     {batchCharacter && <Modal title={`${batchCharacter.name} · 批量录入装备`} close={closeBatch} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
-      <BatchEquipmentEditor data={data} character={batchCharacter} run={run} pending={pending} close={closeBatch} savedClose={dismissBatch} onDirty={setBatchDirty}/>
+      {draftWarning}
+      <BatchEquipmentEditor data={data} character={batchCharacter} run={run} pending={pending || invalidDraft} close={closeBatch} savedClose={dismissBatch} onDirty={setBatchDirty}/>
     </Modal>}
     {batchWarehouse && <Modal title={`${batchWarehouse.matrix?.account.name} · 批量更改仓库`} close={closeBatch} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
-      <WarehouseBatchEditor data={batchWarehouse} run={run} pending={pending} close={closeBatch} savedClose={dismissBatch} onDirty={setBatchDirty}/>
+      {draftWarning}
+      <WarehouseBatchEditor data={data} run={run} pending={pending || invalidDraft} close={closeBatch} savedClose={dismissBatch} onDirty={setBatchDirty}/>
     </Modal>}
     {growthCharacter && <Modal title={`${growthCharacter.name} · 养成与体质`} close={closeGrowth} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
-      <GrowthEditor accountId={accountId} characterId={growthCharacter.id} run={run} pending={pending} onDirty={setGrowthDirty}/>
+      {draftWarning}
+      <GrowthEditor accountId={accountId} characterId={growthCharacter.id} run={run} pending={pending || invalidDraft} onDirty={setGrowthDirty}/>
     </Modal>}
     {editing && <Modal title={`${editing.character.name} · ${editing.slotName}`} close={closeEquipment} busy={pending} compact>
       {error && <p role="alert" className="message error">{error}</p>}
-      <EquipmentEditor data={data} editing={editing} pending={pending} run={run} close={closeEquipment} savedClose={dismissEquipment} onDirty={setEquipmentDirty} lastEquipment={lastEquipment} saved={setLastEquipment}/>
+      {draftWarning}
+      <EquipmentEditor data={data} editing={editing} pending={pending || invalidDraft} run={run} close={closeEquipment} savedClose={dismissEquipment} onDirty={setEquipmentDirty} lastEquipment={lastEquipment} saved={setLastEquipment}/>
     </Modal>}
   </main></RunContext.Provider>;
 }
@@ -455,7 +515,7 @@ function EquipmentEditor({ data, editing, pending, run, close, savedClose, onDir
     }}
     actions={editingExisting && <button type="button" className="danger" onClick={() => { if (window.confirm('清除此格当前装备？旧装备不进入仓库。')) void run(() => api(`${path}?expected_version=${baseline.version}`, 'DELETE', { request_id: newRequestId() }), '已清除穿戴', savedClose); }}>清除穿戴</button>}/>;
   return <>
-    <LatestEquipment accountId={editing.character.account_id} characterId={editing.character.id} slot={editing.slot} run={run} pending={pending} accept={setBaseline}/>
+    {mode !== 'warehouse' && <LatestEquipment accountId={editing.character.account_id} characterId={editing.character.id} slot={editing.slot} run={run} pending={pending} accept={setBaseline}/>}
     {(stock.length > 0 || baseline.equipment) && <div className="menu-tabs"><button type="button" disabled={pending} aria-pressed={mode === 'record'} onClick={() => changeMode('record')}>{baseline.equipment ? '编辑当前记录' : '手动录入'}</button>{baseline.equipment && <button type="button" disabled={pending} aria-pressed={mode === 'new'} onClick={() => changeMode('new')}>手动换装</button>}{stock.length > 0 && <button type="button" disabled={pending} aria-pressed={mode === 'warehouse'} onClick={() => changeMode('warehouse')}>从仓库穿戴（{stock.length} 种）</button>}</div>}
     {mode !== 'warehouse' ? form : <>
       {editing.improvements && <p className="hint">{stock.length ? '仅列出优于当前穿戴的库存，提升后仍可能未达标。' : '当前没有可改善的库存。'}</p>}

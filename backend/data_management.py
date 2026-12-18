@@ -6,6 +6,7 @@ import re
 import sqlite3
 import tempfile
 from contextlib import closing
+from .previews import prune_previews
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -407,10 +408,7 @@ def make_data_router(engine, read_database):
     def make_preview(tables, kind):
         with Session(engine.execution_options(sqlite_immediate=True)) as session:
             current = snapshot(session)
-            for old in session.scalars(select(DataChangePreview)):
-                age = now() - datetime.fromisoformat(old.created_at)
-                if age > (timedelta(days=7) if old.result_json else timedelta(minutes=30)):
-                    session.delete(old)
+            prune_previews(session, DataChangePreview)
             token = DataChangePreview(id=new_id(), kind=kind, expected_fingerprint=fingerprint(current),
                                       payload_json=json.dumps(tables, ensure_ascii=False), created_at=now().isoformat(), result_json=None)
             session.add(token)

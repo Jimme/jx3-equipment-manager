@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 from collections import Counter
+from .previews import prune_previews
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -13,9 +14,9 @@ from sqlalchemy.orm import Session
 from .database import backup_database
 from .domain import SLOTS, equipment_type, label, socket_applicable, socket_required
 from .inventory import check_version, finish_operation, owned, start_operation
-from .models import Character, Cycle, DataChangePreview, EquipmentConfig, Template, WarehouseStack
+from .models import WornEquipment, Source, Character, Cycle, DataChangePreview, EquipmentConfig, Template, WarehouseStack
 from .schemas import BatchEquipmentApply, BatchEquipmentInput, EquipmentChoices
-from .services import active_account, choices_for, create_config, create_template, dump, equipment_details, template_fields, new_id, replace_worn, require, writable_slot
+from .services import active_account, choices_for, config_fields, dump, equipment_details, template_fields, new_id, replace_worn, require, writable_slot
 
 
 def signature(value):
@@ -31,6 +32,17 @@ def prepare(session, account_id, character_id, payload):
              'character': {'id': character.id, 'account_id': character.account_id, 'archived': character.archived},
              'worn': [], 'stock': {}, 'cycles': {}, 'sources': {}}
     rows, changes, needed = [], [], Counter()
+    # Keep scoped objects alive in the session identity map through validation.
+    slots = list(session.scalars(select(WornEquipment).where(WornEquipment.character_id == character_id)))
+    stock_ids = {r.warehouse_id for r in payload.rows if r.action == 'warehouse'}
+    stocks = list(session.scalars(select(WarehouseStack).where(WarehouseStack.account_id == account_id,
+                                                           WarehouseStack.id.in_(stock_ids)))) if stock_ids else []
+    ids = {r.config_id for r in slots + stocks if r.config_id}
+    existing = session.execute(select(EquipmentConfig, Template).join(Template, Template.id == EquipmentConfig.template_id)
+                               .where(EquipmentConfig.id.in_(ids))).all() if ids else []
+    source_ids = {r.equipment.source_id for r in payload.rows if r.equipment} | {t.source_id for _, t in existing}
+    sources = list(session.scalars(select(Source).where(Source.id.in_(source_ids))))
+    cycles = list(session.scalars(select(Cycle).where(Cycle.id.in_({s.cycle_id for s in sources}))))
     for entry in payload.rows:
         worn = writable_slot(session, account_id, character_id, entry.slot)
         if worn.version != entry.expected_version:
@@ -85,7 +97,7 @@ def prepare(session, account_id, character_id, payload):
             previous_values['has_constitution_socket'] = socket_applicable(previous.equipment_type) and previous.has_constitution_socket
             unchanged = all(previous_values[key] == value for key, value in values.items() if key != 'id') and choices.model_dump() == choices_for(config)
         if not unchanged:
-            rows.append((entry, worn, stock, choices, previous))
+            rows.append((entry, worn, stock, choices, template if stock else None, values, source))
             changes.append({'slot': entry.slot, 'name': dict(SLOTS)[entry.slot], 'action': entry.action,
                             'before': before_label, 'after': after_label, 'warehouse_id': stock.id if stock else None,
                             'before_equipment': equipment_details(dump(previous), previous.source) if previous else None,
@@ -96,6 +108,36 @@ def prepare(session, account_id, character_id, payload):
         if state['stock'][stock_id]['quantity'] < quantity:
             raise HTTPException(409, f'同一库存需要 {quantity} 件，当前不足；整批未保存')
     return rows, changes, dict(needed), signature(state)
+
+
+def resolve_configs(session, rows):
+    sources = {source.id for *_, source in rows if source}
+    templates = {}
+    for template in session.scalars(select(Template).where(Template.source_id.in_(sources),
+            Template.equipment_type.in_({equipment_type(row[0].slot) for row in rows})).order_by(Template.id)):
+        fields = dump(template)
+        fields.pop('id')
+        templates.setdefault(tuple(sorted(fields.items())), template)
+    pending = {}
+    for entry, _, _, choices, template, values, source in rows:
+        if not source:
+            continue
+        if template is None:
+            key = tuple(sorted(values.items()))
+            if key not in templates:
+                templates[key] = Template(id=new_id(), source=source, **values)
+                session.add(templates[key])
+            template = templates[key]
+        pending[entry.slot] = config_fields(template, choices)
+    session.flush()
+    configs = {c.config_key: c for c in session.scalars(select(EquipmentConfig).where(
+        EquipmentConfig.config_key.in_({key for key, _ in pending.values()})))}
+    for key, fields in pending.values():
+        if key not in configs:
+            configs[key] = EquipmentConfig(id=new_id(), config_key=key, **fields)
+            session.add(configs[key])
+    session.flush()
+    return {slot: configs[key].id for slot, (key, _) in pending.items()}
 
 
 def make_batch_router(engine):
@@ -111,9 +153,7 @@ def make_batch_router(engine):
         if not changes:
             return {'unchanged': True, 'changes': [], 'deductions': {}}
         now = datetime.now(timezone.utc)
-        for token in session.scalars(select(DataChangePreview).where(DataChangePreview.kind == 'equipment_batch')):
-            if now - datetime.fromisoformat(token.created_at) > timedelta(minutes=30):
-                session.delete(token)
+        prune_previews(session, DataChangePreview)
         token = DataChangePreview(id=new_id(), kind='equipment_batch', expected_fingerprint=fingerprint,
                                   payload_json=json.dumps({'account_id': account_id, 'character_id': character_id, 'input': payload.model_dump()}, ensure_ascii=False),
                                   created_at=now.isoformat(), result_json=None)
@@ -145,12 +185,9 @@ def make_batch_router(engine):
         except (OSError, sqlite3.Error, RuntimeError):
             raise HTTPException(503, '备份失败，整批未保存；请检查目录权限和空间')
         before, after = [], []
-        for entry, worn, stock, choices, previous in rows:
-            if entry.action == 'clear':
-                config_id = None
-            else:
-                template = require(session, Template, require(session, EquipmentConfig, stock.config_id).template_id) if stock else create_template(session, entry.equipment, previous.source_id if previous and entry.action == 'edit' else None)
-                config_id = create_config(session, template, choices).id
+        configs = resolve_configs(session, rows)
+        for entry, worn, *_ in rows:
+            config_id = configs.get(entry.slot)
             old, new = replace_worn(session, worn, config_id, entry.expected_version)
             before.append(old)
             after.append(new)
@@ -159,6 +196,7 @@ def make_batch_router(engine):
             stock.quantity -= quantity
             stock.version += 1
         result = {'changed': True, 'rows': len(changes), 'backup': backup.name}
+        token.payload_json = json.dumps({k: v for k, v in data.items() if k != 'input'})
         token.result_json = json.dumps(result)
         return finish_operation(session, account_id, 'equipment_batch', character_id, payload, fingerprint,
                                 {'worn': before}, {'worn': after, 'deductions': needed, 'backup': backup.name},

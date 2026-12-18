@@ -27,8 +27,8 @@ export function quickTransferDrop(item: InventoryItem, run: Run, close?: () => v
   }), `已入库 ${item.quantity} 件`, close);
 }
 
-export function InventoryWorkspace({ data, refresh, run, pending, error, selection, setSelection, dialog, setDialog }: {
-  data: Data; refresh: () => Promise<boolean>; run: Run; pending: boolean; error: string;
+export function InventoryWorkspace({ data, refresh, invalidDraft, snapshotError, run, pending, error, selection, setSelection, dialog, setDialog }: {
+  data: Data; refresh: (gap?: DailyData['gaps'][number], item?: InventoryItem) => Promise<boolean>; snapshotError: string; invalidDraft: boolean; run: Run; pending: boolean; error: string;
   selection: InventorySelection | null; setSelection: (selection: InventorySelection | null) => void;
   dialog: InventoryDialog | null; setDialog: (dialog: InventoryDialog | null) => void;
 }) {
@@ -180,7 +180,7 @@ export function InventoryWorkspace({ data, refresh, run, pending, error, selecti
             <td>{gap.reasons.join('；')}</td><td>{gap.candidate_ids.length === 0 ? <span className="hint">暂无匹配库存</span> : <div className="candidate-list">{gap.candidate_ids.map(id => {
               const item = warehouseById.get(id);
               if (!item) return null;
-              return <button key={id} disabled={pending} onClick={() => equip(item, gap.character_id, gap.slot)}>{item.label} · {item.equipment.actual_grade} 品 · 可用 {item.quantity} 件</button>;
+              return <button key={id} disabled={pending} onClick={async () => { if (await refresh(gap, item)) equip(item, gap.character_id, gap.slot); }}>{item.label} · {item.equipment.actual_grade} 品 · 可用 {item.quantity} 件</button>;
             })}</div>}</td>
           </tr>)}</tbody></table></div>}
         </>}
@@ -188,21 +188,21 @@ export function InventoryWorkspace({ data, refresh, run, pending, error, selecti
       {tab === 'history' && <>{historyError && <p role="alert" className="message error">{historyError}</p>}{historyLoading ? <p className="small-empty">正在读取操作记录…</p> : history.length === 0 ? <p className="small-empty">还没有装备、仓库或掉落操作记录。</p> : <ol className="history-list">{history.map(item => <li key={item.id}><div><strong>{item.title}</strong><time>{new Date(item.created_at).toLocaleString('zh-CN')}</time></div><p>{item.summary}</p></li>)}</ol>}</>}
     </div>
     {wishlist && <Modal title="装备需求清单" wide busy={pending} close={() => setWishlist(false)}>
-      <Wishlist data={data} refresh={refresh} pending={pending} error={error}/>
+      <Wishlist data={data} refresh={refresh} pending={pending} error={snapshotError}/>
     </Modal>}
-    {dialog && <Modal title={modalTitle} close={close} busy={pending} compact>{error && <p role="alert" className="message error">{error}</p>}
-      {dialog.kind === 'add' && <AddInventory key={dialog.requestId} data={data} target={dialog.target} equipmentType={dialog.equipmentType} grade={dialog.grade} requestId={dialog.requestId} run={run} pending={pending} close={close} savedClose={dismiss} onDirty={setDirty}/>}
-      {dialog.kind === 'edit' && <EditInventory key={dialog.requestId} data={data} target={dialog.target} item={dialog.item} requestId={dialog.requestId} run={run} pending={pending} close={close} savedClose={dismiss} onDirty={setDirty} actions={<>
-        <button type="button" className="danger" disabled={pending} onClick={() => deleteItem(dialog.item, dialog.target)}>{dialog.target === 'warehouse' ? '删除库存' : '删除掉落'}</button>
-        {dialog.target === 'drops' && <button type="button" disabled={pending} onClick={() => { if (!dirty || window.confirm('入库将放弃本次更正草稿，确认使用已保存配置入库？')) transferAll(dialog.item); }}>一键入库 · {dialog.item.quantity} 件</button>}
-        <button type="button" disabled={pending || (dialog.target === 'warehouse' && !data.matrix!.characters.length)} onClick={() => {
-        if (isMutationUncertain(dialog.requestId)) { window.alert('请先原样重试保存，核对上一笔结果后再切换操作。'); return; }
+    {dialog && <Modal title={modalTitle} close={close} busy={pending} compact>{invalidDraft && <p role="alert">原账号已失效，已停止提交。请核对草稿后关闭。</p>}{error && <p role="alert" className="message error">{error}</p>}
+      {dialog.kind === 'add' && <AddInventory key={dialog.requestId} data={data} target={dialog.target} equipmentType={dialog.equipmentType} grade={dialog.grade} requestId={dialog.requestId} run={run} pending={pending || invalidDraft} close={close} savedClose={dismiss} onDirty={setDirty}/>}
+      {dialog.kind === 'edit' && <EditInventory key={dialog.requestId} data={data} target={dialog.target} item={dialog.item} requestId={dialog.requestId} run={run} pending={pending || invalidDraft} close={close} savedClose={dismiss} onDirty={setDirty} actions={<>
+        <button type="button" className="danger" disabled={invalidDraft || pending} onClick={() => deleteItem(dialog.item, dialog.target)}>{dialog.target === 'warehouse' ? '删除库存' : '删除掉落'}</button>
+        {dialog.target === 'drops' && <button type="button" disabled={invalidDraft || pending} onClick={() => { if (!dirty || window.confirm('入库将放弃本次更正草稿，确认使用已保存配置入库？')) transferAll(dialog.item); }}>一键入库 · {dialog.item.quantity} 件</button>}
+        <button type="button" disabled={invalidDraft || pending || (dialog.target === 'warehouse' && !data.matrix!.characters.length)} onClick={() => {
+        if (isMutationUncertain(dialog.requestId)) { window.alert('请先核对上一笔结果，再切换操作。'); return; }
         if (dirty && !window.confirm('切换操作会丢弃当前更正输入，确定继续？')) return;
         setDirty(false);
         setDialog({ kind: dialog.target === 'warehouse' ? 'equip' : 'transfer', item: dialog.item, requestId: newRequestId() });
       }}>{dialog.target === 'warehouse' ? '给角色穿戴' : '转入部分…'}</button></>}/>}
-      {dialog.kind === 'equip' && <WarehouseEquip key={dialog.requestId} data={data} item={dialog.item} requestId={dialog.requestId} initialCharacter={dialog.characterId} initialSlot={dialog.slot} fixedTarget={!!dialog.characterId && !!dialog.slot} run={run} pending={pending} close={close} savedClose={dismiss} onDirty={setDirty}/>}
-      {dialog.kind === 'transfer' && <DropTransfer key={dialog.requestId} data={data} item={dialog.item} requestId={dialog.requestId} run={run} pending={pending} close={close} savedClose={dismiss} onDirty={setDirty}/>}
+      {dialog.kind === 'equip' && <WarehouseEquip key={dialog.requestId} data={data} item={dialog.item} requestId={dialog.requestId} initialCharacter={dialog.characterId} initialSlot={dialog.slot} fixedTarget={!!dialog.characterId && !!dialog.slot} run={run} pending={pending || invalidDraft} close={close} savedClose={dismiss} onDirty={setDirty}/>}
+      {dialog.kind === 'transfer' && <DropTransfer key={dialog.requestId} data={data} item={dialog.item} requestId={dialog.requestId} run={run} pending={pending || invalidDraft} close={close} savedClose={dismiss} onDirty={setDirty}/>}
     </Modal>}
   </section>;
 }

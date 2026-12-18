@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+from .previews import prune_previews
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -139,7 +140,8 @@ def differences(kind, before, after):
     return result
 
 
-def impact_for(session, cycle_id, kind, changes):
+def impact_for(session, cycle_id, kind, changes, references=None):
+    references = references if references is not None else []
     if kind != 'base':
         return {'worn': [], 'warehouse': [], 'drops': [], 'worn_count': 0, 'warehouse_count': 0, 'drop_count': 0, 'message': '阈值变更会使该周期的口径确认失效，需重新核实；其他数值变更会重新计算使用本周期配置的角色贡献。不改变角色等级、穿戴或库存。'}
     affected = {}
@@ -156,18 +158,43 @@ def impact_for(session, cycle_id, kind, changes):
         for item, character, config in records:
             template = templates[config.template_id]
             before, after = affected[(template.actual_grade, template.equipment_type)]
+            references.append(('worn', character.id, character.name, character.archived, item.slot, item.version, config.id))
             worn.append({'character': character.name, 'slot': dict(SLOTS)[item.slot], 'grade': template.actual_grade, 'before': before, 'after': after})
         records = session.execute(select(WarehouseStack, Account, EquipmentConfig).join(Account, Account.id == WarehouseStack.account_id).join(EquipmentConfig, EquipmentConfig.id == WarehouseStack.config_id).where(WarehouseStack.quantity > 0, EquipmentConfig.template_id.in_(templates))).all()
         for item, account, config in records:
             template = templates[config.template_id]
             before, after = affected[(template.actual_grade, template.equipment_type)]
+            references.append(('warehouse', item.id, account.id, account.name, account.archived, item.quantity, item.version, config.id))
             warehouse.append({'account': account.name, 'slot': TYPE_NAMES[template.equipment_type], 'grade': template.actual_grade, 'quantity': item.quantity, 'before': before, 'after': after})
         records = session.execute(select(RaidDrop, Account, EquipmentConfig).join(Account, Account.id == RaidDrop.account_id).join(EquipmentConfig, EquipmentConfig.id == RaidDrop.config_id).where(EquipmentConfig.template_id.in_(templates))).all()
         for item, account, config in records:
             template = templates[config.template_id]
             before, after = affected[(template.actual_grade, template.equipment_type)]
+            references.append(('drops', item.id, account.id, account.name, account.archived, item.quantity, item.version, config.id))
             drops.append({'account': account.name, 'slot': TYPE_NAMES[template.equipment_type], 'grade': template.actual_grade, 'quantity': item.quantity, 'before': before, 'after': after})
     return {'worn': worn[:30], 'warehouse': warehouse[:30], 'drops': drops[:30], 'worn_count': len(worn), 'warehouse_count': len(warehouse), 'drop_count': len(drops), 'message': '只改变同周期、同查询维度的默认基础体质，不改真实品级、模板、穿戴或数量；单件覆盖值优先。'}
+
+
+def scope_hash(references):
+    import hashlib
+    return hashlib.sha256(json.dumps(sorted(references)).encode()).hexdigest()
+
+
+def socket_scope(session, cycle_id, types):
+    refs = []
+    result = {}
+    for name, model in [('worn', WornEquipment), ('warehouse', WarehouseStack), ('drops', RaidDrop)]:
+        result[name] = 0
+        for item in session.scalars(select(model)
+                .join(EquipmentConfig, model.config_id == EquipmentConfig.id)
+                .join(Template, EquipmentConfig.template_id == Template.id)
+                .join(Source, Source.id == Template.source_id)
+                .where(Source.cycle_id == cycle_id, Template.equipment_type.in_(types))):
+            count = 1 if name == 'worn' else item.quantity
+            if count:
+                refs.append((name, json.dumps(dump(item), sort_keys=True)))
+                result[name] += count
+    return {**result, 'scope': scope_hash(refs)}
 
 
 def make_cycle_data_router(engine, read_database):
@@ -180,18 +207,10 @@ def make_cycle_data_router(engine, read_database):
     READ, WRITE = Depends(read_database), Depends(write_database)
 
     @router.get('/{cycle_id}/socket-impact')
-    def socket_impact(cycle_id: str, session: Session = READ):
+    def socket_impact(cycle_id: str, types: str | None = None, session: Session = READ):
         cycle = require(session, Cycle, cycle_id)
-        result = {'version': cycle.version}
-        for name, model in [('worn', WornEquipment), ('warehouse', WarehouseStack), ('drops', RaidDrop)]:
-            count = model.quantity if name != 'worn' else model.character_id
-            aggregate = func.sum(count) if name != 'worn' else func.count(count)
-            result[name] = session.scalar(select(aggregate).select_from(model)
-                .join(EquipmentConfig, model.config_id == EquipmentConfig.id)
-                .join(Template, EquipmentConfig.template_id == Template.id)
-                .join(Source, Source.id == Template.source_id)
-                .where(Source.cycle_id == cycle_id, Template.equipment_type != 'ring')) or 0
-        return result
+        keys = set(TYPE_NAMES) if types is None else set(types.split(','))
+        return {'version': cycle.version, **socket_scope(session, cycle_id, keys - {'ring'})}
 
     def editable(session, cycle_id):
         cycle = require(session, Cycle, cycle_id)
@@ -206,7 +225,11 @@ def make_cycle_data_router(engine, read_database):
     def preview(session, cycle, kind, rows):
         before = rows_for(session, cycle.id, kind)
         changes = differences(kind, before, rows)
-        impact = impact_for(session, cycle.id, kind, changes)
+        references = []
+        impact = impact_for(session, cycle.id, kind, changes, references)
+        if kind == 'base':
+            rows = {'rows': rows, 'scope': scope_hash(references)}
+        prune_previews(session, CycleChangePreview)
         token = CycleChangePreview(id=new_id(), cycle_id=cycle.id, expected_version=cycle.version, kind=kind, rows_json=json.dumps(rows, ensure_ascii=False), created_at=datetime.now(timezone.utc).isoformat(), result_json=None)
         session.add(token)
         session.commit()
@@ -261,6 +284,7 @@ def make_cycle_data_router(engine, read_database):
         allowed = set(session.scalars(select(Source.id).where(Source.cycle_id == cycle_id)))
         if not payload.source_ids <= allowed:
             raise HTTPException(422, '请选择该周期的来源')
+        prune_previews(session, CycleChangePreview)
         token = CycleChangePreview(id=new_id(), cycle_id=cycle_id, expected_version=cycle.version, kind='copy', rows_json=json.dumps({'name': payload.name, 'source_ids': sorted(payload.source_ids)}, ensure_ascii=False), created_at=datetime.now(timezone.utc).isoformat(), result_json=None)
         session.add(token)
         session.commit()
@@ -281,6 +305,15 @@ def make_cycle_data_router(engine, read_database):
             raise HTTPException(409, '此周期已归档，不能应用修改')
         rows = json.loads(token.rows_json)
         before = rows_for(session, cycle_id, token.kind) if token.kind != 'copy' else None
+        if token.kind == 'base':
+            if not isinstance(rows, dict):
+                raise HTTPException(409, '旧预览已失效，请重新预览')
+            references = []
+            impact_for(session, cycle_id, 'base', differences('base', before, rows['rows']), references)
+            if scope_hash(references) != rows['scope']:
+                raise HTTPException(409, '受影响的穿戴、仓库或掉落已变化，请返回重新预览并核对差异')
+            rows = rows['rows']
+        token.rows_json = ''
         if token.kind != 'copy' and before == rows:
             result = {'changed': False, 'cycle_id': cycle_id, 'version': cycle.version, 'backup': None}
             token.result_json = json.dumps(result)
