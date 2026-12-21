@@ -174,7 +174,7 @@ def test_history_query_count_is_bounded_and_templates_have_held_filter(client, s
     finally:
         event.remove(client.app.state.engine, 'before_cursor_execute', count)
     assert len(history) == 17 and len(queries) <= 5
-    assert '1016品' in history[0]['summary']
+    assert '1016+' in history[0]['summary'] and history[0]['summary'].count('1016') == 1
     assert len(client.get('/api/templates?equipment_type=hat').json()) == 17
     assert len(client.get('/api/templates?equipment_type=hat&include_history=false').json()) == 1
     assert client.get(f"/api/cycles/{setup['cycle']['id']}/socket-impact").json()['worn'] == 1

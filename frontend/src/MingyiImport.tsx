@@ -14,7 +14,7 @@ type Match = Pick<Fields,'cycle_origin_id'|'catalog_constitution'|'name'|'green_
 };
 type Draft = {
   item:Item; target:string; marked:boolean; action:'keep'|'edit'|'new'; version:number;
-  choices:ChoicesDraft; note:string; override:string; done?:boolean; unchanged?:boolean; cycle?:string;
+  choices:ChoicesDraft; note:string; override:string; manualTarget?:boolean; done?:boolean; unchanged?:boolean; cycle?:string;
 };
 type Props = {data:Data; character:Character; pending:boolean; run:Run; savedClose:()=>void; onDirty:(dirty:boolean)=>void; back:()=>void};
 const bool = (value:boolean|null|undefined) => value == null ? '' : String(value);
@@ -39,6 +39,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   const [rows,setRows] = useState<Draft[]>([]);
   const [info,setInfo] = useState<Record<string,Match>>({});
   const [templates,setTemplates] = useState<Record<string,Template[]>>({});
+  const [bulk,setBulk]=useState(false);
   const [showAll,setShowAll] = useState(false);
   const [open,setOpen] = useState('');
   const [uniform,setUniform] = useState({grade:'',has_constitution_socket:'',green_stats_ok:''});
@@ -47,7 +48,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   const generation = useRef(0);
   const base = '/accounts/'+data.accountId+'/characters/'+character.id+'/equipment-batch';
   const cells = data.matrix!.cells[character.id];
-  const dirty = !!code || rows.length>0 || busy;
+  const dirty = !!code || rows.some(r=>!r.done&&!r.unchanged) || busy;
   const openType = typeFor(open);
   useEffect(()=>{
     if (!openType || templates[openType]) return;
@@ -75,7 +76,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   function reset(exit:boolean) {
     if (dirty && !window.confirm('放弃本次导入草稿？已保存的装备不会改变。')) return;
     generation.current++;
-    setBusy(false); setCode(''); setRows([]); setInfo({}); setNotice(''); setOpen('');
+    setBulk(false); setBusy(false); setCode(''); setRows([]); setInfo({}); setNotice(''); setOpen('');
     setUniform({grade:'',has_constitution_socket:'',green_stats_ok:''});
     if (exit) back();
   }
@@ -114,26 +115,46 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
       setTemplates({}); setShowAll(false); setCode('');
       const dual = items.filter(i=>positions[i.nPos]==='weapon').length>1;
       const rings=items.filter(i=>positions[i.nPos]==='ring');
-      const equivalent=rings.length===2 && rings.every(i=>itemKey(i)===itemKey(rings[0]) &&
-        i.dwPermanentEnchantID===rings[0].dwPermanentEnchantID && i.dwTemporaryEnchantID===rings[0].dwTemporaryEnchantID &&
-        i.dwItemFEAEnchantID===rings[0].dwItemFEAEnchantID);
+      const remaining=['ring1','ring2'];
+      const paired=new Map<Item,string>();
+      function pair(item:Item,index:number) {
+        paired.set(item,remaining.splice(index,1)[0]);
+      }
+      // Reserve every known match before filling holes, even if a new item came first.
+      for(const item of rings) {
+        const m=found[itemKey(item)];
+        if(!m.detail||!m.name)continue;
+        const index=remaining.findIndex(key=>{
+          const old=cells[key].equipment;
+          return old?.name===m.name && old.actual_grade===m.grade;
+        });
+        if(index>=0)pair(item,index);
+      }
+      const pendingRings=rings.filter(item=>!paired.has(item));
+      const ambiguous=remaining.length===2 && remaining.every(key=>cells[key].equipment) &&
+        (pendingRings.length===1 || pendingRings.some(item=>!found[itemKey(item)].detail));
+      if(ambiguous)notes.push('无法确定要替换哪枚戒指。请在原戒指旁选新件，未选的保留。');
+      else {
+        // Prefer the empty slot for a known candidate when the other one needs manual input.
+        pendingRings.sort((a,b)=>Number(!!found[itemKey(b)].detail)-Number(!!found[itemKey(a)].detail));
+        for(const item of pendingRings)pair(item,Math.max(0,remaining.findIndex(key=>!cells[key].equipment)));
+      }
       const drafts = items.map((item):Draft=>{
         const slot = positions[item.nPos];
-        const target=slot==='ring'?(equivalent?'ring'+(rings.indexOf(item)+1):''):(slot==='weapon'&&dual?'':slot);
+        const target=slot==='ring'?(paired.get(item)??''):(slot==='weapon'&&dual?'':slot);
         const m=found[itemKey(item)], old=cells[target]?.equipment;
-        const same=old && old.name===m.name && old.actual_grade===m.grade;
+        const same=old && !!m.name && old.name===m.name && old.actual_grade===m.grade;
         const candidates=origins.filter(t=>t.name===m.name && t.actual_grade===m.grade && t.equipment_type===slot);
         if(!same && candidates.length===1) m.cycle_origin_id=candidates[0].cycle_origin_id;
         if(!same && candidates.length>1) m.conflict='同款有多个原周期，请选择后核对';
         if(same && old.catalog_constitution!=null && m.catalog_constitution!=null && old.catalog_constitution!==m.catalog_constitution)
           m.conflict='已存基础体质 '+old.catalog_constitution+' 与魔盒不同，请核对是否更正';
-        if(old && !old.name && old.actual_grade===m.grade && m.detail)
-          m.conflict='原装备未命名，请核对是纠正同件还是换新件';
+        const unnamed=old && !old.name && old.actual_grade===m.grade;
         const complete=target && m.detail && !m.conflict && m.has_constitution_socket && m.green_stats_ok;
         const changed=same && (String(old.has_constitution_socket)!==m.has_constitution_socket ||
           String(old.green_stats_ok)!==m.green_stats_ok || (m.catalog_constitution!=null && old.catalog_constitution!==m.catalog_constitution));
-        const action=!complete?'keep':!same?'new':changed?'edit':'keep';
-        return {item,target,version:cells[target]?.version??0,action,marked:false,cycle:same?old.cycle_origin_id:undefined,unchanged:!!(same&&complete&&!changed),
+        const action=!complete||unnamed?'keep':!same?'new':changed?'edit':'keep';
+        return {item,target,manualTarget:slot==='ring'&&ambiguous,version:cells[target]?.version??0,action,marked:false,cycle:same?old.cycle_origin_id:undefined,unchanged:!!(same&&complete&&!changed),
           choices:draftChoices(same?cells[target].choices:null),note:same?old.note:'',override:same?old.base_constitution_override?.toString()??'':''};
       });
       if (dual) notes.push('两个武器位置有效，请指定一件并手动核对');
@@ -147,7 +168,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   }
   function amend(r:Draft,p:Partial<Match>) {
     const key=itemKey(r.item);
-    if(r.unchanged)patch(r,{unchanged:false});
+    setRows(old=>old.map(x=>x.done||itemKey(x.item)!==key?x:{...x,unchanged:false}));
     setInfo(old=>({...old,[key]:{...old[key],...p}}));
   }
   function resetMatch(r:Draft) {
@@ -163,7 +184,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   function selectAction(r:Draft,action:Draft['action']) {
     const cell=cells[r.target];
     const old=action==='edit'?cell.equipment:null;
-    patch(r,{action,unchanged:false,cycle:old?.cycle_origin_id??r.cycle,choices:draftChoices(old?cell.choices:null),note:old?.note??'',
+    patch(r,{action,unchanged:false,cycle:old?.cycle_origin_id??(r.action==='edit'?undefined:r.cycle),choices:draftChoices(old?cell.choices:null),note:old?.note??'',
       override:old?.base_constitution_override?.toString()??'',version:cell.version});
   }
   function chooseTemplate(r:Draft,t:Template) {
@@ -180,7 +201,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
       green_stats_ok:String(t.green_stats_ok),has_constitution_socket:String(t.has_constitution_socket),
       origin:m.detail?'魔盒＋个人':'个人模板'});
   }
-  const marked=rows.filter(r=>r.marked&&!r.done);
+  const marked=rows.filter(r=>r.marked&&!r.done&&r.target&&!r.unchanged);
   const selected=rows.filter(r=>r.action!=='keep'&&!r.done);
   function applyUniform() {
     const next={...info};
@@ -199,12 +220,46 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
     if (!r.target) return '待选位置';
     if (cells[r.target].version!==r.version) return '记录已变动';
     if (m.conflict) return '待核对';
+    const old=cells[r.target].equipment;
+    if(r.action==='keep' && !old?.name && old?.actual_grade===m.grade && old && m.detail) return '选同件或换新';
     if(!m.grade||!Number.isInteger(m.grade)||m.grade<1||m.grade>2147483647)return '待填品级';
     if(!(r.cycle??m.cycle_origin_id))return '待选周期';
     if (!m.has_constitution_socket || !m.green_stats_ok) return '待补属性';
     return '';
   }
-  const ready=rows.filter(r=>!r.done && !problem(r));
+  const todo=rows.filter(r=>!r.done && r.target && (!!problem(r) || (!r.unchanged && r.action==='keep')));
+  const saved=rows.filter(r=>r.done);
+  const available=(r:Draft)=>data.workspace.slots.find(s=>typeFor(s.key)===positions[r.item.nPos] && !rows.some(x=>x.target===s.key))?.key;
+  const unresolved=rows.filter(r=>!r.done&&!r.target&&available(r));
+  function locate(r:Draft) {
+    const slot=r.target || available(r);
+    if(!slot)return;
+    if(r.target && ['待核对','待选周期','记录已变动'].includes(problem(r)))setOpen(slot);
+    requestAnimationFrame(()=>{
+      const row=document.getElementById('import-'+slot);
+      row?.scrollIntoView({block:'center'});
+      const control=row?.querySelector<HTMLElement>(':invalid')??row?.querySelector<HTMLElement>('.my-action select')??row?.querySelector<HTMLElement>('select');
+      control?.focus({preventScroll:true});
+    });
+  }
+  function assign(slot:string,position:string) {
+    const old=rows.find(x=>x.target===slot);
+    if(old?.done || rows.some(x=>String(x.item.nPos)===position && x.target))return;
+    if(old && !window.confirm('重新分配会清除该格的处理方式与附加配置草稿，继续？'))return;
+    const cell=cells[slot];
+    setOpen('');
+    setRows(rows.map((x):Draft=>{
+      if(x===old)return {item:x.item,manualTarget:x.manualTarget,target:'',version:0,action:'keep',choices:draftChoices(),note:'',override:'',marked:false};
+      if(String(x.item.nPos)!==position)return x;
+      const m=info[itemKey(x.item)], prev=cell.equipment;
+      const check=prev && prev.actual_grade===m.grade && (!prev.name||prev.name===m.name);
+      const action=m.detail&&!m.conflict&&m.has_constitution_socket&&m.green_stats_ok&&!check?'new':'keep';
+      return {item:x.item,manualTarget:x.manualTarget,target:slot,version:cell.version,action,choices:draftChoices(),note:'',override:'',marked:false};
+    }));
+  }
+  function finishLater(){
+    if(!dirty || window.confirm('放弃尚未保存的草稿并返回装备表？已保存的装备会保留。'))savedClose();
+  }
   function fields(r:Draft) {
     const m=info[itemKey(r.item)];
     const old=cells[r.target].equipment;
@@ -214,11 +269,9 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   }
   function review() {
     void run(async()=>{
-      if (mappings.some(r=>positions[r.item.nPos]==='weapon') && !rows.some(r=>r.target==='weapon'))
-        throw new Error('有两件武器，请先指定要核对的武器位置，仍可选择保留原穿戴。');
       const changes=selected.map(r=>{
         const msg=problem(r)||invalidDetail(fields(r),r.choices,r.target==='weapon');
-        if(msg) { setOpen(r.target);throw new Error(data.workspace.slots.find(s=>s.key===r.target)?.name+'：'+msg); }
+        if(msg) { setOpen(r.target);locate(r);throw new Error(data.workspace.slots.find(s=>s.key===r.target)?.name+'：'+msg); }
         return {slot:r.target,action:r.action,expected_version:r.version,choices:serializeChoices(r.choices),
           equipment:equipmentInput(fields(r),typeFor(r.target))};
       });
@@ -227,22 +280,29 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
     },'',undefined,false);
   }
   function finish() {
-    if (!rows.some(r=>!r.done && r.action==='keep' && !r.unchanged && (r.target || positions[r.item.nPos]==='ring'))) {savedClose();return;}
+    if (!todo.length && !unresolved.length) {savedClose();return;}
+    setBulk(false);
     setRows(old=>old.map(r=>r.action==='keep'?r:{...r,done:true,action:'keep',marked:false}));
-    setPreview(null);setOpen('');setNotice('已保存所选行，未选草稿仍保留。');
+    setPreview(null);setOpen('');setNotice('已保存所选部位，可继续处理剩余装备。');
   }
-  const title=<strong>{data.matrix!.account.name} · {character.name}</strong>;
-  if (preview) return <section aria-label="茗伊导入预览">
-    {title} · 修改 {preview.changes.length} 个部位，保留 {12-preview.changes.length} 个部位
-    <p>仅更新穿戴，仓库和掉落不变，旧装备不回仓。若实际领用库存，请返回并改用「从仓库穿戴」。</p>
-    <p className="hint">保留原样：{data.workspace.slots.filter(s=>!preview.changes.some(c=>c.slot===s.key)).map(s=>s.name).join('、')||'无'}。精炼和五行石不变，换件不继承附魔或五彩石。</p>
-    <BatchChanges preview={preview} working={data}/>
+  const title=<strong className="my-target">{data.matrix!.account.name} · {character.name}</strong>;
+  const lower=preview?.changes.filter(c=>c.before_equipment && c.after_equipment && c.before_equipment.actual_grade>c.after_equipment.actual_grade)??[];
+  const retained=preview?data.workspace.slots.filter(s=>!preview.changes.some(c=>c.name===s.name)):[];
+  if (preview) return <section className="batch-editor my-preview" aria-label="茗伊导入预览">
+    <div className="my-bar">{title}<strong>③ 确认保存</strong>修改 {preview.changes.length} 个部位，保留 {12-preview.changes.length} 个部位</div>
+    {lower.length>0&&<div className="my-warning" role="alert"><strong>有 {lower.length} 件品级降低，请核对目标角色和套装页。</strong>
+      {lower.map(c=>c.name+' '+c.before_equipment!.actual_grade+' → '+c.after_equipment!.actual_grade).join('、')}</div>}
+    <p className="hint">只改穿戴，旧件不回库，新件不继承附魔和五彩石。仓库、掉落和部位养成不变。</p>
+    <div className="batch-scroll">
+    {retained.length>0&&<p className="hint">本次不改动 · {retained.map(s=>s.name).join('、')}</p>}
+    <BatchChanges preview={preview} working={data}/></div>
     <div className="dialog-actions"><button disabled={pending} onClick={()=>setPreview(null)}>返回修改</button>
       <button className="primary" disabled={pending||preview.unchanged} onClick={()=>void run(()=>api(base+'/apply','POST',
         {request_id:id,preview_id:preview.preview_id}),'茗伊穿戴已保存',finish)}>确认整批保存并备份</button></div>
   </section>;
   if (!rows.length) return <section className="my-paste">
-    {title} · 请核对茗伊「角色统计 → 装备统计」的套装页后导出。配装码不含角色名。
+    <div className="my-bar">{title}<strong>① 粘贴配装码</strong></div>
+    <p>配装码不含角色名。请确认茗伊「角色统计 → 装备统计」的角色和套装页与这里一致。</p>
     <textarea autoFocus aria-label="茗伊配装码" placeholder="粘贴完整配装码，在本机解码" rows={3} autoComplete="off" spellCheck={false}
       disabled={busy} value={code} onChange={e=>{setNotice('');setCode(e.target.value.slice(0,16385));}}/>
     {allowed ? <label className="check"><input type="checkbox" checked={online} onChange={e=>changeOnline(e.target.checked)}/>
@@ -252,61 +312,69 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
     <div className="dialog-actions"><button onClick={()=>reset(true)}>返回手动录入</button>
       <button className="primary" disabled={busy||pending||allowed===null||!code.trim()} onClick={()=>void parse()}>{busy?'正在匹配…':'解析配装码'}</button></div>
   </section>;
-  const mappings = rows.filter(r=>!r.target);
   const targets = (kind:string) => rows.filter(r=>positions[r.item.nPos]===kind);
   return <section className="batch-editor my-import" aria-label="茗伊装备导入">
-    <div className="batch-toolbar">{title} · {data.workspace.cycles.find(c=>c.id===data.cycleId)?.name}
-      {rows.some(r=>r.unchanged)&&<button onClick={()=>setShowAll(!showAll)}>{showAll?'只看变化':'展开未变化项'}</button>}
-      {rows.every(r=>r.unchanged)&&<strong>穿戴无变化，无需保存</strong>}
-      <span className="hint">{notice}</span>
-      <button disabled={pending} onClick={()=>reset(false)}>换码</button><button disabled={pending} onClick={()=>reset(true)}>返回手动录入</button></div>
+    <div className="my-bar">{title}<strong>② 核对装备</strong>
+      {rows.some(r=>r.unchanged)&&<button disabled={pending} onClick={()=>setShowAll(!showAll)}>{showAll?'只看变化':'展开未变化项'}</button>}
+      <button disabled={pending} onClick={()=>reset(false)}>换码</button>
+      <button disabled={pending} onClick={()=>reset(true)}>返回手动录入</button>
+    </div>
+    {notice&&<div className="hint" role="status">{notice}</div>}
+    {rows.every(r=>r.unchanged)&&<strong>穿戴无变化，无需保存</strong>}
     <fieldset disabled={pending}>
-    <div className="batch-toolbar">
-      {data.workspace.cycles.length>1 && <label>新件周期<Origin data={data} label="导入新件周期" value={rows.find(r=>r.action==='new')?.cycle??data.cycleId}
-        change={cycle=>setRows(rows.map(r=>r.action==='new'?{...r,cycle}:r))}/></label>}
+    <div className="my-bar my-summary">
+      {saved.length>0&&<strong>已保存 {saved.length} 格</strong>}
+      {todo.length>0&&<button className="my-warning" onClick={()=>locate(todo[0])}>定位待处理 · {todo.length}</button>}
+      {unresolved.length>0&&<button onClick={()=>locate(unresolved[0])}>待选位置 {unresolved.length}</button>}
+      <small>仅保存「新增、换新件、纠正同件」的行</small>
+      <button aria-expanded={bulk} onClick={()=>setBulk(!bulk)}>{bulk?'收起批量工具':'批量补缺'}</button>
+    </div>
+    {bulk&&<div className="batch-toolbar my-tools">
+      {data.workspace.cycles.length>1&&<label>指定新件周期<select aria-label="导入新件周期" value="" onChange={e=>{
+        const cycle=e.target.value;
+        if(cycle)setRows(rows.map(r=>r.action==='new'?{...r,cycle}:r));
+      }}><option value="">应用到新件</option>{data.workspace.cycles.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
       <select aria-label="选择填值范围" value="" onChange={e=>{
         const value=e.target.value;
-        setRows(rows.map(r=>({...r,marked:!!r.target&&!r.done&&value==='all'})));
+        setRows(rows.map(r=>({...r,marked:!!r.target&&!r.done&&!r.unchanged&&value==='all'})));
       }}><option value="">勾选范围</option><option value="all">全部可选行</option><option value="none">取消勾选</option>
       </select>
       <input type="number" min="1" placeholder="补缺品级" aria-label="导入统一品级" value={uniform.grade} onChange={e=>setUniform({...uniform,grade:e.target.value})}/>
       <Flags m={uniform} set={p=>setUniform({...uniform,...p})} name="统一" ring={false}/>
       <button disabled={!marked.length||!Object.values(uniform).some(Boolean)} onClick={applyUniform}>填入勾选行 ({marked.length})</button>
-      <small>只补空项，同款共享静态属性。填值不换装。</small>
-    </div>
+      <small>勾选只补空项，不改变保存方式。</small>
+    </div>}
     <div className="batch-scroll"><table className="daily-table my-table">
-    <thead><tr><th>填值</th><th>部位</th><th>当前 → 候选</th><th>真实品级</th><th>体质孔</th><th>绿字</th><th>处理</th></tr></thead>
+    <thead><tr>{bulk&&<th>补缺</th>}<th>部位</th><th>当前 → 候选</th><th>真实品级</th><th>体质孔</th><th>绿字</th><th>保存方式</th></tr></thead>
     <tbody>{data.workspace.slots.map(({key,name})=>{
       const kind=typeFor(key), options=targets(kind), cell=cells[key];
       const r=rows.find(x=>x.target===key);
       if(r?.unchanged && !showAll && !problem(r)) return null;
-      const picker=(kind==='ring'||options.length>1)&&options.length>0 &&
-        <select aria-label={name+'对应位置'} value={r?.item.nPos??''} disabled={r?.done} onChange={e=>{
-          const next=e.target.value;
-          if(r && r.action!=='keep' && !window.confirm('更换对应位置会重置该格的换装操作和附加属性，继续？')) return;
-          setRows(rows.map(x=>x===r?{...x,target:'',marked:false,action:'keep',choices:draftChoices(),note:'',override:''}:
-            String(x.item.nPos)===next?{...x,target:key,version:cell.version,action:'keep'}:x));
-        }}><option value="">跳过</option>{options.map(o=><option key={o.item.nPos} disabled={!!o.target&&o!==r} value={o.item.nPos}>
-          位{o.item.nPos} · {info[itemKey(o.item)].name||o.item.dwTabIndex}</option>)}</select>;
+      const picker=(kind==='ring'?options.some(o=>o.manualTarget&&(!o.target||o===r)):options.length>1) &&
+        <select aria-label={name+'对应位置'} value={r?.item.nPos??''} disabled={r?.done} onChange={e=>assign(key,e.target.value)}>
+          <option value="">选择对应装备</option>{options.map(o=><option key={o.item.nPos} disabled={!!o.target&&o!==r} value={o.item.nPos}>
+          {kind==='ring'?'':'位'+o.item.nPos+' · '}{info[itemKey(o.item)].name||'#'+o.item.dwTabIndex}</option>)}</select>;
       const current=cell.equipment?.name||cell.label;
-      if(!r||r.done) return <tr key={key}><td/><th>{name}</th><td>{current}</td><td colSpan={4}>{r?.done?'已处理':picker||'保留'}</td></tr>;
+      if(!r||r.done) return !r&&!picker&&!showAll?null:<tr id={'import-'+key} className="my-inactive" key={key}>{bulk&&<td/>}<th>{name}</th><td>{current}</td><td colSpan={4}>{r?.done?'已处理':picker||'保留'}</td></tr>;
       const m=info[itemKey(r.item)], issue=problem(r), item=r.item;
       const templatesForSlot=open===key?(templates[kind]??[]):[];
-      return <Fragment key={key}><tr className={r.action!=='keep'?'batch-changed':''}>
-        <td><input type="checkbox" aria-label={name+'填值'} checked={r.marked} onChange={e=>patch(r,{marked:e.target.checked})}/></td>
-        <th>{name}{picker}</th><td><button className="quiet-button" aria-expanded={open===key} onClick={()=>setOpen(open===key?'':key)}>
-          {current} → {m.name||'#'+item.dwTabIndex} · {m.origin==='待补'&&m.grade?'手填':m.origin} ▾</button>
-          {m.detail?.hint && <small>{m.detail.hint}</small>}</td>
-        <td><input aria-label={name+'导入品级'} style={{width:'100%'}} type="number" min="1" max="2147483647" value={m.grade||''} onChange={e=>amend(r,{grade:Number(e.target.value),catalog_constitution:null,origin:'手填'})}/></td>
+      return <Fragment key={key}><tr id={'import-'+key} className={'my-row '+(issue?'my-issue':r.action!=='keep'?'batch-changed':'')}>
+        {bulk&&<td className="my-mark"><input type="checkbox" disabled={r.unchanged} aria-label={name+'填值'} checked={r.marked} onChange={e=>patch(r,{marked:e.target.checked})}/></td>}
+        <th>{name}{picker}</th>
+        <td className="my-item"><button aria-label={name+'详情'} aria-expanded={open===key} onClick={()=>setOpen(open===key?'':key)}>{open===key?'收起':'详情'}</button>
+          <span>{current||'空位'} → <b>{m.name||'#'+item.dwTabIndex}</b></span>
+          {!m.detail&&<small>{m.grade&&m.green_stats_ok&&m.has_constitution_socket?'补录 · 请核对':'未匹配，可手填或在详情选模板'}</small>}</td>
+        <td data-label="品级"><input required aria-label={name+'导入品级'} type="number" min="1" max="2147483647" value={m.grade||''} onChange={e=>amend(r,{grade:Number(e.target.value),catalog_constitution:null,origin:'手填'})}/></td>
         <Flags m={m} set={p=>amend(r,{...p,origin:'手填'})} name={name} ring={kind==='ring'} cells/>
-        <td><select aria-label={name+'导入处理'} value={r.action} onChange={e=>{
-          if(r.action!=='keep' && !window.confirm('切换处理方式将重置本格备注、体质覆盖和附加配置，继续？'))return;
+        <td className="my-action" data-label="保存方式"><select aria-label={name+'导入处理'} value={r.action} onChange={e=>{
+          if(r.action!=='keep' && (r.note||r.override||JSON.stringify(r.choices)!==JSON.stringify(draftChoices())) && !window.confirm('切换处理方式将重置本格备注、体质覆盖和附加配置，继续？'))return;
           selectAction(r,e.target.value as Draft['action']);
         }}>
           <option value="keep">保留</option><option value="new">{cell.equipment?'换新件':'新增'}</option>
           {cell.equipment&&<option value="edit">纠正同件</option>}</select>
-          {issue&&<button className="quiet-button" onClick={()=>setOpen(key)}>{issue}</button>}</td>
-      </tr>{open===key&&<tr className="batch-expanded"><td colSpan={7}>
+          {issue?<button className="my-warning" onClick={()=>{setOpen(key);locate(r);}}>{issue}</button>:
+          !r.unchanged&&r.action==='keep'&&<button onClick={()=>selectAction(r,'new')}>{cell.equipment?'换新件':'采用'}</button>}</td>
+      </tr>{open===key&&<tr className="batch-expanded"><td colSpan={bulk?7:6}>
         <p>位置 {item.nPos} · 编号 {item.dwTabType}/{item.dwTabIndex}/{item.dwTabSubIndex} · 精炼 {item.nStrengthLevel}/{item.nMaxStrengthLevel} · 镶嵌 {item.aDiamondEnchant.join('/')||'—'} · 永久附魔 {item.dwPermanentEnchantID} · 临时附魔 {item.dwTemporaryEnchantID}{kind==='weapon'&&' · 五彩石 '+item.dwItemFEAEnchantID}（仅供核对，不自动写入）</p>
         {m.conflict&&<p role="alert">{m.conflict} <button onClick={()=>amend(r,{conflict:''})}>已核对当前值</button></p>}
         {m.detail&&<p>魔盒 · {m.detail.name} · {m.detail.grade} 品 · {m.detail.hint||'途径未知'} · 体质孔 {kind==='ring'?'不适用':m.detail.socket==null?'未知':m.detail.socket?'有':'无'} · 绿字 {m.detail.green==null?'未知':m.detail.green?'齐':'缺'}</p>}
@@ -322,19 +390,20 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
         {r.action!=='keep'&&<ChoicesFields value={r.choices} onChange={choices=>patch(r,{choices})} weapon={kind==='weapon'} cycleId={r.cycle??m.cycle_origin_id} equipmentType={kind}/>}
       </td></tr>}</Fragment>;
     })}</tbody></table></div>
-    <div className="dialog-actions"><small>待补 {rows.filter(r=>r.target&&!r.done&&problem(r)).length} · 未分配 {mappings.length} · 保留 {12-selected.length}</small>
-      {marked.some(r=>cells[r.target]?.equipment)&&<button disabled={!marked.some(r=>ready.includes(r)&&r.action==='keep')} onClick={()=>setRows(rows.map(r=>r.marked&&ready.includes(r)&&r.action==='keep'?{...r,action:'new',choices:draftChoices(),note:'',override:''}:r))}>勾选的就绪行换新件</button>}
-      <button disabled={!ready.some(r=>!cells[r.target].equipment&&r.action==='keep')} onClick={()=>setRows(rows.map(r=>ready.includes(r)&&!cells[r.target].equipment&&r.action==='keep'?{...r,action:'new'}:r))}>新增已核实空位</button>
-      <button className="primary" disabled={!selected.length} onClick={review}>预览导入 ({selected.length})</button></div>
+    <div className="dialog-actions">
+      <button onClick={finishLater}>{saved.length||!dirty?'完成并返回':'取消导入'}</button>
+      {selected.length>0&&<small>其余 {12-selected.length} 格不改动</small>}
+      <button className="primary" disabled={!selected.length} onClick={review}>预览导入 ({selected.length})</button>
+    </div>
     </fieldset>
   </section>;
 }
 
 function Flags({m,set,name,ring,cells=false}:{m:Pick<Match,'has_constitution_socket'|'green_stats_ok'>;
   set:(p:Partial<Pick<Match,'has_constitution_socket'|'green_stats_ok'>>)=>void;name:string;ring:boolean;cells?:boolean}) {
-  const socket=ring?'—':<select aria-label={name+'导入体质孔'} value={m.has_constitution_socket} onChange={e=>set({has_constitution_socket:e.target.value})}>
+  const socket=ring?'—':<select required={cells} aria-label={name+'导入体质孔'} value={m.has_constitution_socket} onChange={e=>set({has_constitution_socket:e.target.value})}>
     <option value="">{cells?'未知':'体质孔'}</option><option value="true">有</option><option value="false">无</option></select>;
-  const green=<select aria-label={name+'导入绿字'} value={m.green_stats_ok} onChange={e=>set({green_stats_ok:e.target.value})}>
+  const green=<select required={cells} aria-label={name+'导入绿字'} value={m.green_stats_ok} onChange={e=>set({green_stats_ok:e.target.value})}>
     <option value="">{cells?'未知':'绿字'}</option><option value="true">齐</option><option value="false">缺</option></select>;
-  return cells?<><td>{socket}</td><td>{green}</td></>:<>{socket}{green}</>;
+  return cells?<><td data-label="体质孔">{socket}</td><td data-label="绿字">{green}</td></>:<>{socket}{green}</>;
 }

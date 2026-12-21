@@ -1,25 +1,55 @@
 .my-paste textarea { display:block; margin:10px 0; width:100%; resize:vertical; overflow-wrap:anywhere; font:13px/1.4 monospace }
-.my-import .batch-toolbar { margin:3px 0; gap:4px 8px }
-.my-import :is(select,button,input:not([type=checkbox])) { font-size:inherit; padding:2px 6px; min-height:26px; max-width:100% }
-.my-import .batch-toolbar select { max-width:210px }
-.my-table { min-width:720px; width:100%; font-size:13px }
-.my-import .my-table :is(td,th) { padding:2px 4px; min-width:0 }
-.my-import .my-table td:nth-child(3) { max-width:290px }
-.my-import .my-table td:nth-child(3) small { display:inline; margin-left:4px }
-.my-import .my-table td:last-child .quiet-button { color:#8a4706 }
+.character-heading .import-entry { color:#075446; background:#e2f2eb; border-color:#99caba }
+.my-bar { display:flex; align-items:center; gap:5px 10px; flex-wrap:wrap; margin:3px 0 6px; font-size:13px }
+.my-target { padding:5px 10px; border-radius:5px; background:#134c40; color:white; overflow-wrap:anywhere }
+.my-bar button:first-of-type:not(.my-warning), .my-summary small { margin-left:auto }
+.my-summary { border-top:1px solid var(--line); padding-top:6px }
+.my-summary small { color:var(--muted) }
+.my-import .my-tools { padding:6px; margin:0 0 5px; background:#f1f6f3; border-radius:6px; gap:5px }
+.my-import :is(select,button,input:not([type=checkbox])) { font-size:13px; padding:3px 7px; min-height:28px; max-width:100% }
+.my-import .my-warning, .my-preview .my-warning { color:#803f0c; background:#fff2d9; border:1px solid #e5c480; border-radius:5px }
+.my-preview .my-warning { padding:7px; font-size:13px; overflow-wrap:anywhere }
+.my-preview .my-warning strong { margin-right:8px }
+.my-preview .config-scroll { max-height:none; overflow:visible; margin:0 }
+.my-preview .batch-scroll { overflow:auto }
+.my-preview .batch-scroll th { position:sticky; top:0; background:#e9f1ed }
+.my-import .my-table { width:100%; min-width:0; font-size:13px }
+.my-import .my-table :is(td,th) { padding:3px 5px; min-width:0 }
 .my-table thead th { position:sticky; top:0; z-index:1; background:#e9f1ed }
-.my-table td:first-child { text-align:center }
-.my-table th select { display:block; max-width:120px }
-.my-table td:nth-child(4) select { max-width:185px }
-.my-table td:nth-child(3) button { white-space:normal; overflow-wrap:anywhere; text-align:left }
-.my-table .batch-expanded td { text-align:left }
-.my-table .batch-expanded p { margin:4px 0 }
-.my-import .dialog-actions { flex-wrap:wrap }
-@media(max-width:720px) {
-  .my-import .batch-toolbar { font-size:12px }
-  .my-import .batch-toolbar small { display:none }
-  .my-table { font-size:12px }
-  .my-import .batch-toolbar select { max-width:128px }
-  .my-import .dialog-actions { gap:4px }
-  .my-table th:nth-child(2) { position:sticky; left:0; background:#eef4f0 }
+.my-table .my-issue { background:#fffaf0 }
+.my-table .my-row:focus-within { box-shadow:inset 3px 0 #21725c }
+.my-table .my-mark { text-align:center; width:38px }
+.my-table .my-item { width:36%; white-space:normal; overflow-wrap:anywhere }
+.my-table .my-item button { float:right; margin-left:5px; color:var(--accent) }
+.my-table .my-item small { display:block; color:#85491e }
+.my-table th select { max-width:120px; display:block }
+.my-table .my-row input[type=number] { width:86px }
+.my-table .my-row :invalid { background:#fff5da; border-color:#cb862b }
+.my-table .my-action button { margin-left:4px }
+.my-table .batch-expanded td { white-space:normal; text-align:left; background:#f2f7f4; overflow-wrap:anywhere }
+.my-table .batch-expanded p { margin:5px 0 }
+.my-import .dialog-actions,.my-preview .dialog-actions { align-items:center; padding-top:8px; border-top:1px solid var(--line); margin-top:6px }
+.my-import .dialog-actions button:first-child,.my-preview .dialog-actions button:first-child { margin-right:auto }
+.my-import .dialog-actions .primary { padding:6px 16px; min-height:34px }
+@media(max-width:800px) {
+  .my-bar { gap:4px; font-size:12px }
+  .my-import .dialog-actions small,.my-summary small { display:none }
+  .my-import .my-table, .my-table tbody, .my-table .batch-expanded, .my-table .batch-expanded td { display:block; width:100%; max-width:100% }
+  .my-table thead { display:none }
+  .my-table .my-row,.my-table .my-inactive { display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:4px; border-bottom:1px solid #abbfb6; padding:7px 2px }
+  .my-import .my-table :is(th,td) { padding:2px; border:0; white-space:normal; overflow-wrap:anywhere }
+  .my-table .my-row th,.my-table .my-action,.my-table .my-item,.my-table .my-inactive td:last-child { grid-column:1/-1; width:auto }
+  .my-table .my-row th { display:flex; align-items:center; gap:8px; white-space:nowrap }
+  .my-import .my-table .my-row th select { flex:1; min-width:0; width:auto }
+  .my-table .my-row [data-label]::before { content:attr(data-label); display:block; font-size:11px; color:#486158 }
+  .my-table .my-row .my-action::before { display:inline; margin-right:6px }
+  .my-table .my-row td select,.my-table .my-row input[type=number] { width:100%; min-height:32px }
+  .my-table .my-row .my-action select { width:auto }
+  .my-table .my-mark { grid-column:1/-1; width:auto; text-align:left }
+  .my-table .my-mark::after { content:" 批量补缺" }
+  .my-table .batch-expanded .batch-toolbar > * { max-width:100%; min-width:0 }
+  .my-tools { max-height:20dvh; overflow:auto }
+  .my-preview .daily-table { min-width:0; width:100%; table-layout:fixed }
+  .my-preview .daily-table :is(td,th) { font-size:12px; padding:3px; white-space:normal; overflow-wrap:anywhere }
+  .my-preview .daily-table :is(td,th):nth-child(-n+2) { width:15% }
 }

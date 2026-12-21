@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
 
-function code(positions:number[]) {
+function code(positions:number[],different=false) {
   const pieces=positions.map(pos=>{
     if(pos===1) return '{nPos=1}';
     const type=[0,2,23].includes(pos)?6:[5,6,7,9].includes(pos)?8:7;
     return '{nStrengthLevel=6,nStackNum=1,dwTabSubIndex=-1,nDurability=55,dwTabType='+type+
-      ',nQuality=4,dwItemFEAEnchantID=0,nPos='+pos+',dwTabIndex='+(pos===7?106:100+pos)+
+      ',nQuality=4,dwItemFEAEnchantID=0,nPos='+pos+',dwTabIndex='+(pos===7&&!different?106:100+pos)+
       ',aDiamondEnchant={},dwTemporaryEnchantID=0,dwPermanentEnchantID=123,nMaxStrengthLevel=6,nMaxDurability=55}';
   });
   return deflateSync('{'+pieces.join(',')+'}').toString('base64url');
@@ -30,7 +30,7 @@ test('离线导入拒绝损坏数据，保留未知属性和未选草稿，个�
   await expect(page.getByLabel('帽子批量品级',{exact:true})).toHaveValue(source);
   page.once('dialog',prompt=>prompt.accept());
   await page.getByText('粘贴茗伊码',{exact:true}).click();
-  const input=page.getByLabel('茗伊配装码');
+  const input=page.getByRole('textbox',{name:'茗伊配装码'});
   await input.fill('bad!');
   await page.getByText('解析配装码',{exact:true}).click();
   await expect(page.getByText(/配装码格式不支持/)).toBeVisible();
@@ -51,6 +51,7 @@ test('离线导入拒绝损坏数据，保留未知属性和未选草稿，个�
   await expect(page.getByLabel('茗伊导入预览')).toContainText('测试腰带');
   await page.getByText('确认整批保存并备份').click();
   await expect(page.getByText('已处理',{exact:true})).toBeVisible();
+  await expect(page.getByText('完成并返回',{exact:true})).toBeInViewport();
   await expect(page.getByLabel('帽子导入绿字')).toHaveValue('');
   const matrix=await (await request.get('/api/accounts/'+a.id+'/matrix')).json();
   expect(matrix.cells[c.id].belt.equipment).toMatchObject({name:'测试腰带',note:'',base_constitution_override:null});
@@ -97,7 +98,7 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
     await page.getByRole('button',{name:'查询测试角色 批量录入装备'}).click();
     await page.getByText('粘贴茗伊码',{exact:true}).click();
     await expect(page.getByLabel(/使用剑三魔盒匹配/)).toBeChecked();
-    await page.getByLabel('茗伊配装码').fill(sample);
+    await page.getByRole('textbox',{name:'茗伊配装码'}).fill(sample);
     await page.getByText('解析配装码',{exact:true}).click();
     await expect(page.getByLabel('茗伊装备导入')).toBeVisible();
   };
@@ -107,12 +108,10 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
   for(const [width,height] of [[390,844],[1366,768]]) {
     await page.setViewportSize({width,height});
     const dialog=page.getByRole('dialog');
-    await expect(dialog.getByText('新增已核实空位')).toBeInViewport();
+    await expect(dialog.getByRole('button',{name:/预览导入/})).toBeInViewport();
     expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(2);
   }
   await page.setViewportSize({width:1440,height:900});
-  await expect(page.getByLabel('戒指1对应位置')).toHaveValue('6');
-  await expect(page.getByLabel('戒指2对应位置')).toHaveValue('7');
   await page.getByRole('button',{name:/预览导入/}).click();
   await expect(page.getByLabel('茗伊导入预览')).toContainText('修改 12 个部位');
   await page.getByText('确认整批保存并备份').click();
@@ -159,7 +158,7 @@ test('只换腰带不继承附魔，缺项、多途径和限流不阻断其他�
   await page.getByRole('button',{name:'换装测试角色 批量录入装备'}).click();
   await page.getByText('粘贴茗伊码',{exact:true}).click();
   await page.getByLabel(/使用剑三魔盒匹配/).check();
-  await page.getByLabel('茗伊配装码').fill(code([8,4,0,5]));
+  await page.getByRole('textbox',{name:'茗伊配装码'}).fill(code([8,4,0,5]));
   await page.getByText('解析配装码',{exact:true}).click();
   await expect(page.getByLabel('腰带导入品级')).toHaveValue(source);
   await expect(page.getByLabel('腰带导入处理')).toHaveValue('new');
@@ -174,10 +173,123 @@ test('只换腰带不继承附魔，缺项、多途径和限流不阻断其他�
   expect((await state()).belt.equipment.name).toBe('旧腰带');
   await page.getByText('确认整批保存并备份').click();
   await expect(page.getByText('已处理',{exact:true})).toBeVisible();
+  await expect(page.getByText('完成并返回',{exact:true})).toBeInViewport();
   const after=await state();
   expect(after.belt.equipment).toMatchObject({cycle_origin_id:cycle.id,actual_grade:Number(source),has_constitution_socket:false,green_stats_ok:true});
   expect(after.belt.choices.enchant.state).toBe('unknown');
   expect(after.hat).toEqual(before.hat);
   expect(await daily()).toEqual(inventory);
   expect(kinds).toEqual([7,6]);
+});
+
+test('直接导入、自动配对不同戒指、缺资料补录与降品提醒',async({page,request})=>{
+  const cycle=await (await request.post('/api/cycles',{data:{name:'导入复核'}})).json();
+  const acc=await (await request.post('/api/accounts',{data:{name:'角色核对'}})).json();
+  const base='/api/accounts/'+acc.id;
+  const role=await (await request.post(base+'/characters',{data:{name:'核对目标'}})).json();
+  await request.put(base+'/characters/'+role.id+'/equipment/hat',{data:{expected_version:0,equipment:{
+    equipment_type:'hat',actual_grade:1100,cycle_origin_id:cycle.id,has_constitution_socket:true,green_stats_ok:true}}});
+  await page.route('**/api/catalog/status',r=>r.fulfill({json:{enabled:true}}));
+  await page.route('**/api/catalog/lookup',r=>r.fulfill({json:r.request().postDataJSON().ids.filter((id:number)=>id!==107).map((id:number)=>({
+    id,name:'样本'+id,grade:900,hint:'',subtype:id===104?3:5,socket:false,green:true
+  }))}));
+  await page.goto('/');
+  await page.getByLabel('游戏账号',{exact:true}).selectOption(acc.id);
+  await page.getByRole('button',{name:'核对目标 导入茗伊配装码'}).click();
+  await page.getByRole('textbox',{name:'茗伊配装码'}).fill(code([4,6,7],true));
+  await page.getByText('解析配装码',{exact:true}).click();
+  await expect(page.getByLabel(/戒指[12]对应位置/)).toHaveCount(0);
+  await expect(page.getByLabel('戒指1导入处理')).toHaveValue('new');
+  await expect(page.getByLabel('戒指2导入处理')).toHaveValue('keep');
+  await page.setViewportSize({width:390,height:844});
+  await page.getByLabel('戒指2导入品级').fill('950');
+  await page.getByLabel('戒指2导入绿字').selectOption('false');
+  await page.getByRole('button',{name:'采用',exact:true}).click();
+  const preview=page.getByRole('button',{name:'预览导入 (3)'});
+  await expect(preview).toBeInViewport();
+  expect(await page.locator('.my-import .batch-scroll').evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(2);
+  await preview.click();
+  await expect(page.getByRole('alert')).toContainText('1100 → 900');
+  await expect(page.getByText('确认整批保存并备份')).toBeInViewport();
+  await page.getByText('返回修改').click();
+  await expect(page.getByLabel('戒指2导入品级')).toHaveValue('950');
+  const current=(await (await request.get(base+'/matrix')).json()).cells[role.id];
+  expect(current.hat.equipment.actual_grade).toBe(1100);
+  expect(current.ring2.equipment).toBeNull();
+
+  page.once('dialog',d=>d.accept());
+  await page.getByText('换码',{exact:true}).click();
+  await page.route('**/api/catalog/lookup',r=>r.fulfill({json:[
+    {id:104,name:'同品帽子',grade:1100,hint:'',subtype:3,socket:true,green:true}
+  ]}));
+  await page.getByRole('textbox',{name:'茗伊配装码'}).fill(code([4]));
+  await page.getByText('解析配装码',{exact:true}).click();
+  await expect(page.getByLabel('帽子导入处理')).toHaveValue('keep');
+  await expect(page.getByRole('button',{name:/预览导入/})).toBeDisabled();
+  await page.getByText('选同件或换新',{exact:true}).click();
+  await expect(page.getByLabel('帽子导入处理')).toBeFocused();
+  await page.getByLabel('帽子导入处理').selectOption('edit');
+  await page.getByRole('button',{name:'预览导入 (1)'}).click();
+  await expect(page.getByLabel('茗伊导入预览')).toContainText('同品帽子');
+  await expect(page.getByLabel('茗伊导入预览')).toContainText('本次不改动');
+  await expect(page.getByText(/件品级降低/)).toHaveCount(0);
+});
+
+test('戒指组忽略顺序，单枚有歧义才选格，换新不影响另一枚附魔',async({page,request})=>{
+  const cycle=await (await request.post('/api/cycles',{data:{name:'戒指周期'}})).json();
+  const acc=await (await request.post('/api/accounts',{data:{name:'戒指账号'}})).json();
+  const base='/api/accounts/'+acc.id;
+  const c=await (await request.post(base+'/characters',{data:{name:'戒指测试'}})).json();
+  const state=async()=> (await (await request.get(base+'/matrix')).json()).cells[c.id];
+  for(const [index,name] of ['甲','乙'].entries()){
+    const result=await request.put(base+'/characters/'+c.id+'/equipment/ring'+(index+1),{data:{
+      expected_version:0,equipment:{equipment_type:'ring',cycle_origin_id:cycle.id,actual_grade:800,
+        name,note:name+'备注',has_constitution_socket:false,green_stats_ok:true},
+      choices:{enchant:{state:'configured',name:name+'附魔',constitution:12}}
+    }});
+    expect(result.ok(),await result.text()).toBeTruthy();
+  }
+  const before=await state();
+  await page.route('**/api/catalog/status',r=>r.fulfill({json:{enabled:true}}));
+  let names:string[]=[];
+  await page.route('**/api/catalog/lookup',r=>r.fulfill({json:names.map((name,i)=>({
+    id:106+i,name,grade:800,hint:'',subtype:5,socket:false,green:true
+  }))}));
+  await page.goto('/');
+  await page.getByLabel('游戏账号',{exact:true}).selectOption(acc.id);
+  page.on('dialog',async d=>{
+    expect(d.message()).toContain('放弃本次导入草稿');
+    await d.accept();
+  });
+  const parse=async(...items:string[])=>{
+    names=items;
+    if(await page.getByText('换码',{exact:true}).count()){
+      await page.getByText('换码',{exact:true}).click();
+    }else await page.getByRole('button',{name:'戒指测试 导入茗伊配装码'}).click();
+    await page.getByRole('textbox',{name:'茗伊配装码'}).fill(code(items.length===2?[6,7]:[6],true));
+    await page.getByText('解析配装码',{exact:true}).click();
+    await expect(page.getByLabel('茗伊装备导入')).toBeVisible();
+  };
+  await parse('乙','甲');
+  await expect(page.getByText('穿戴无变化，无需保存')).toBeVisible();
+  await expect(page.getByRole('button',{name:/预览导入/})).toBeDisabled();
+  await parse('乙');
+  await expect(page.getByText('穿戴无变化，无需保存')).toBeVisible();
+  await parse('丙');
+  await expect(page.getByRole('button',{name:/预览导入/})).toBeDisabled();
+  await page.getByLabel('戒指2对应位置').selectOption('6');
+  await expect(page.getByLabel('戒指2导入处理')).toHaveValue('new');
+  await parse('丙','丁');
+  await expect(page.getByRole('button',{name:'预览导入 (2)'})).toBeEnabled();
+  await parse('丙','甲');
+  await expect(page.getByLabel(/戒指[12]对应位置/)).toHaveCount(0);
+  await page.getByRole('button',{name:'预览导入 (1)'}).click();
+  await page.getByText('确认整批保存并备份').click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  const after=await state();
+  expect(after.ring1).toEqual(before.ring1);
+  expect(after.ring2.equipment.name).toBe('丙');
+  expect(after.ring2.choices.enchant.state).toBe('unknown');
+  await parse('丙','甲');
+  await expect(page.getByText('穿戴无变化，无需保存')).toBeVisible();
 });

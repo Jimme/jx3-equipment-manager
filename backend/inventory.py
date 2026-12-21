@@ -196,7 +196,7 @@ def make_inventory_router(engine, read_database):
         stack, before = add_stock(session, account_id, config.id, payload.quantity)
         item = describe_item(session, stack)
         return finish_operation(session, account_id, 'warehouse_add', stack.id, payload, fingerprint, before, dump(stack),
-                                f"{item['label']} · {template.actual_grade}品：仓库 {before['quantity']} → {stack.quantity} 件", item)
+                                f"{item['label']}：仓库 {before['quantity']} → {stack.quantity} 件", item)
 
     @router.post('/warehouse/clear')
     def warehouse_clear(account_id: str, payload: WarehouseClear, session: Session = WRITE):
@@ -236,7 +236,7 @@ def make_inventory_router(engine, read_database):
         stack.version += 1
         item = describe_item(session, stack)
         return finish_operation(session, account_id, 'warehouse_quantity', stack.id, payload, fingerprint, before, dump(stack),
-                                f"{item['label']} · {item['equipment']['actual_grade']}品：仓库 {before['quantity']} → {stack.quantity} 件", item)
+                                f"{item['label']}：仓库 {before['quantity']} → {stack.quantity} 件", item)
 
     @router.post('/{target}/{item_id}/edit')
     def edit_inventory(account_id: str, target: str, item_id: str, payload: InventoryEdit, session: Session = WRITE):
@@ -300,7 +300,7 @@ def make_inventory_router(engine, read_database):
         slot_name = dict(SLOTS)[payload.slot]
         return finish_operation(session, account_id, 'warehouse_equip', stack.id, payload, fingerprint,
                                 {'warehouse': before_stock, 'worn': before_worn}, {'warehouse': dump(stack), 'worn': after_worn},
-                                f"{item['label']} · {template.actual_grade}品 → {character.name}的{slot_name}；仓库 {before_stock['quantity']} → {stack.quantity} 件；旧装备不回库",
+                                f"{item['label']} → {character.name}的{slot_name}；仓库 {before_stock['quantity']} → {stack.quantity} 件；旧装备不回库",
                                 {'quantity': stack.quantity, 'version': stack.version, 'equipment_version': worn.version})
 
     @router.post('/drops')
@@ -314,7 +314,7 @@ def make_inventory_router(engine, read_database):
         memo_state(session, account_id).version += 1
         item = describe_item(session, note)
         return finish_operation(session, account_id, 'drop_add', note.id, payload, fingerprint, None, dump(note),
-                                f"记录掉落：{item['label']} · {template.actual_grade}品 × {note.quantity}；尚未计入库存", item)
+                                f"记录掉落：{item['label']} × {note.quantity}；尚未计入库存", item)
 
     @router.post('/drops/{note_id}/quantity')
     def drop_quantity(account_id: str, note_id: str, payload: QuantityChange, session: Session = WRITE):
@@ -377,7 +377,7 @@ def make_inventory_router(engine, read_database):
         memo_state(session, account_id).version += 1
         return finish_operation(session, account_id, 'drop_transfer', note.id, payload, fingerprint,
                                 {'drop': before_note, 'warehouse': before_stock}, {'drop': after_note, 'warehouse': dump(stack)},
-                                f"确认获得 {item['label']} · {item['equipment']['actual_grade']}品 × {payload.quantity}；转入仓库，扣减对应掉落数量",
+                                f"确认获得 {item['label']} × {payload.quantity}；转入仓库，扣减对应掉落数量",
                                 {'warehouse_id': stack.id, 'quantity': stack.quantity, 'remaining_drop': note.quantity})
 
     @router.post('/drops/clear')
@@ -430,7 +430,7 @@ def make_inventory_router(engine, read_database):
                 value = getattr(config, f'{prefix}_constitution')
                 text = '未录入' if state == 'unknown' else '确认无' if state == 'none' else (name or '手填数值') + ('（按名称查原周期配置）' if value is None else f'（体质{value}）')
                 parts.append(f'{title}{text}')
-            return f"{label(template.short_label, template.has_constitution_socket, template.green_stats_ok, applicable)} · {template.actual_grade}品（{'，'.join(parts)}）"
+            return f"{label(template.short_label, template.has_constitution_socket, template.green_stats_ok, applicable)}（{'，'.join(parts)}）"
         for row in rows:
             snapshot = snapshots[row.id]
             summary = snapshot.get('summary', '')

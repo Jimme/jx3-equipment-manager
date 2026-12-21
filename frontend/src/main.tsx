@@ -108,6 +108,7 @@ function App() {
   const [growthDirty, setGrowthDirty] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [equipmentDirty, setEquipmentDirty] = useState(false);
+  const [directImport,setDirectImport]=useState(false);
   const [batchCharacter, setBatchCharacter] = useState<Character | null>(null);
   const [batchWarehouse, setBatchWarehouse] = useState<Data | null>(null);
   const [batchDirty, setBatchDirty] = useState(false);
@@ -291,7 +292,7 @@ function App() {
   const closePanel = () => { if (pendingRef.current) return; if (peoplePanel && peopleDirty && !window.confirm('账号或角色名称还没保存，关闭会丢弃。确定关闭？')) return; if (panel === 'sources' && cycleDirty && !window.confirm('有未保存的输入，关闭会丢弃。确定关闭？')) return; setPanel(null); setError(''); setCycleDirty(false); setPeopleDirty(false); };
   const closeGrowth = () => { if (pendingRef.current) return; if (growthDirty && !window.confirm('养成输入还没保存，关闭会丢弃。确定关闭？')) return; setGrowthCharacter(null); setGrowthDirty(false); setError(''); };
   const dismissEquipment = () => { setEditing(null); setEquipmentDirty(false); setError(''); };
-  const dismissBatch = () => { setBatchCharacter(null); setBatchWarehouse(null); setBatchDirty(false); setError(''); };
+  const dismissBatch = () => { setDirectImport(false); setBatchCharacter(null); setBatchWarehouse(null); setBatchDirty(false); setError(''); };
   const closeBatch = () => {
     if (pendingRef.current) return;
     if (batchDirty && !window.confirm('批量录入尚未保存，关闭会丢弃全部草稿。确定关闭？')) return;
@@ -399,7 +400,8 @@ function App() {
         <thead><tr><th scope="col" rowSpan={2}>装备部位</th>{matrix!.characters.map(c => <th scope="col" rowSpan={2} key={c.id}>
           <div className="character-heading">
             <button className="growth-entry" title={matrix!.growth[c.id]?.equipment_total == null ? '养成与体质 · 体质待完善' : '养成与体质'} disabled={pending} onClick={() => { setError(''); setGrowthCharacter(c); }} aria-label={`${c.name} 养成与体质`}>{c.name}</button>
-            <button className="batch-entry" disabled={pending || !cycleId} onClick={() => { setError(''); setBatchCharacter(c); }} aria-label={`${c.name} 批量录入装备`}>批量录入</button>
+            <button className="batch-entry" disabled={pending || !cycleId} onClick={() => { setError(''); setBatchCharacter(c); }} aria-label={`${c.name} 批量录入装备`}>批量</button>
+            <button className="batch-entry import-entry" disabled={pending || !cycleId} title="导入茗伊配装码" aria-label={c.name+' 导入茗伊配装码'} onClick={()=>{setError('');setDirectImport(true);setBatchCharacter(c);}}>导入</button>
             <fieldset className="raid-checks" disabled={pending} aria-label={`${c.name} 副本完成记录`}>
               {raidChecks.map(([difficulty, label]) => <label className="check" key={difficulty}>
                 <input type="checkbox" checked={c[`raid_${difficulty}`]} onChange={event => setRaidCheck(c, difficulty, event.target.checked)}/>{label}
@@ -454,16 +456,16 @@ function App() {
       </table></div>
     </section>}
     {account && <InventoryWorkspace invalidDraft={invalidDraft} refresh={refreshSnapshot} snapshotError={snapshotError} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
-    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.21</span></footer>
+    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.22</span></footer>
     {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '装备周期'} close={closePanel} wide={panel === 'sources'} busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       <fieldset disabled={pending}>{peoplePanel ? <People data={data} run={run} selectAccount={load} onDirty={setPeopleDirty} addCharacter={panel === 'add-character'}/> : panel === 'data' ? <DataManager run={run} pending={pending} close={closePanel} replaced={()=>setLastEquipment(null)}/> : <CycleSettings data={data} run={run} pending={pending} onDirty={setCycleDirty}/>}</fieldset>
       {pending ? <p role="status">正在处理…</p> : notice && <p role="status" className="message success">{notice}</p>}
     </Modal>}
-    {batchCharacter && <Modal title={`${batchCharacter.name} · 批量录入装备`} close={closeBatch} wide busy={pending}>
+    {batchCharacter && <Modal title={`${batchCharacter.name} · 装备录入`} close={closeBatch} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       {draftWarning}
-      <BatchEquipmentEditor data={data} character={batchCharacter} run={run} pending={pending || invalidDraft} close={closeBatch} savedClose={dismissBatch} onDirty={setBatchDirty}/>
+      <BatchEquipmentEditor directImport={directImport} data={data} character={batchCharacter} run={run} pending={pending || invalidDraft} close={closeBatch} savedClose={dismissBatch} onDirty={setBatchDirty}/>
     </Modal>}
     {batchWarehouse && <Modal title={`${batchWarehouse.matrix?.account.name} · 批量更改仓库`} close={closeBatch} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}

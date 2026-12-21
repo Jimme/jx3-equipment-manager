@@ -11,11 +11,11 @@ import type { Character, DailyData, Data, Matrix, Run, Template, Workspace } fro
 type Action = 'keep' | 'edit' | 'new' | 'warehouse' | 'clear';
 type Row = { slot: string; selected: boolean; action: Action; version: number; fields: Fields; gradeOverride: boolean; choices: ChoicesDraft; warehouseId: string; stockVersion: number };
 
-export function BatchEquipmentEditor({ data, character, run, pending, close, savedClose, onDirty }: {
-  data: Data; character: Character; run: Run; pending: boolean; close: () => void; savedClose: () => void; onDirty: (dirty: boolean) => void;
+export function BatchEquipmentEditor({ directImport, data, character, run, pending, close, savedClose, onDirty }: {
+  directImport:boolean; data: Data; character: Character; run: Run; pending: boolean; close: () => void; savedClose: () => void; onDirty: (dirty: boolean) => void;
 }) {
   const [working, setWorking] = useState(data);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState(directImport);
   const currentCell = (slot: string) => working.matrix!.cells[character.id][slot];
   const initialRow = (slot: string, matrix = working.matrix!): Row => {
     const cell = matrix.cells[character.id][slot];
