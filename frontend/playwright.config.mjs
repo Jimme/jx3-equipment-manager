@@ -15,6 +15,6 @@ export default defineConfig({
     cwd: root,
     url: 'http://127.0.0.1:8765/api/health',
     reuseExistingServer: false,
-    env: { JX3_DATA_DIR: resolve(root, '.tools', `browser-test-${randomUUID()}`) },
+    env: { JX3_DATA_DIR: resolve(root, '.tools', `browser-test-${randomUUID()}`), JX3_CATALOG_ENABLED: '0' },
   },
 });

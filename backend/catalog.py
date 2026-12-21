@@ -1,0 +1,126 @@
+"""Optional, read-only lookup. Never accept a URL, role or raw export."""
+import http.client
+import json
+import os
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from threading import Lock
+from time import monotonic
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+router = APIRouter(prefix='/api/catalog')
+KINDS = {6: 'weapon', 7: 'armor', 8: 'trinket'}
+GREEN = {'atPhysicsShieldBase', 'atMagicShield', 'atHasteBase'}
+_lock = Lock()
+_retry_at = 0.0
+
+
+class Lookup(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal[6, 7, 8]
+    ids: list[Annotated[int, Field(strict=True, gt=0, le=2147483647)]] = Field(min_length=1, max_length=12)
+
+
+def enabled():
+    return os.getenv('JX3_CATALOG_ENABLED') == '1'
+
+
+@router.get('/status')
+def status(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    return {'enabled': enabled()}
+
+
+def attribute(row, field, green):
+    raw = row.get(field)
+    if field not in row:
+        return None
+    value = row.get('_' + field)
+    if raw in (False, None, 0, '') and not value:
+        return ''
+    if type(raw) is not int or raw <= 0:
+        return None
+    if green and isinstance(value, dict):
+        value = value.get('attr')
+    if isinstance(value, list) and value and isinstance(value[0], str) and value[0].startswith('at'):
+        return value[0]
+    return None
+
+
+def project(row):
+    grade, subtype, name = row.get('Level'), row.get('SubType'), row.get('Name')
+    if type(grade) is not int or not 0 < grade <= 2147483647 or type(subtype) is not int:
+        return None
+    if not isinstance(name, str) or not name.strip() or len(name) > 100:
+        return None
+    holes = [attribute(row, f'DiamondAttributeID{i}', False) for i in range(1, 4)]
+    attrs = {attribute(row, f'Magic{i}Type', True) for i in range(1, 17)}
+    extra = any(v and k.lstrip('_').startswith('DiamondAttributeID')
+                and k.lstrip('_') not in {f'DiamondAttributeID{i}' for i in (1, 2, 3)}
+                for k, v in row.items())
+    hint = row.get('GetType')
+    return dict(id=row['ID'], name=name, grade=grade, subtype=subtype,
+                hint=hint[:40] if isinstance(hint, str) else '',
+                socket=None if extra or None in holes else 'atVitalityBase' in holes,
+                green=None if None in attrs else GREEN <= attrs)
+
+
+def normalize(payload, ids):
+    records = payload if isinstance(payload, list) else [payload]
+    found = {}
+    for row in records:
+        if not isinstance(row, dict):
+            continue
+        key = row.get('ID')
+        if type(key) is int and key in ids:
+            found[key] = None if key in found else project(row)
+    return [value for value in found.values() if value]
+
+
+def retry_seconds(header):
+    try:
+        return max(1, float(int(header)))
+    except (ValueError, OverflowError):
+        try:
+            return max(1, int((parsedate_to_datetime(header) - datetime.now(timezone.utc)).total_seconds()) + 1)
+        except (ValueError, OverflowError, TypeError, IndexError):
+            return 60
+
+
+@router.post('/lookup')
+def lookup(query: Lookup, response: Response):
+    global _retry_at
+    response.headers['Cache-Control'] = 'no-store'
+    if not enabled():
+        raise HTTPException(403, '魔盒查询未启用')
+    if not _lock.acquire(blocking=False):
+        raise HTTPException(429, '正在查询，请先使用个人模板')
+    try:
+        if monotonic() < _retry_at:
+            raise HTTPException(429, '魔盒查询冷却中，请稍后再试')
+        ids = sorted(set(query.ids))
+        conn = http.client.HTTPSConnection('node.jx3box.com', timeout=5)
+        try:
+            conn.request('POST', '/resource/std/' + KINDS[query.kind],
+                         json.dumps({'ids': ids}), {'Content-Type': 'application/json'})
+            result = conn.getresponse()
+            if result.status == 429:
+                _retry_at = monotonic() + retry_seconds(result.getheader('Retry-After') or '')
+                raise HTTPException(429, '魔盒已限流，本次停止查询')
+            if result.status in (401, 403):
+                raise HTTPException(403, '魔盒拒绝了查询')
+            if result.status != 200:
+                raise HTTPException(502, '魔盒服务暂不可用')
+            body = result.read(524289)
+            if len(body) > 524288:
+                raise HTTPException(502, '魔盒响应过大')
+            return normalize(json.loads(body), ids)
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
+        raise HTTPException(502, '魔盒查询失败，请用个人模板补录') from exc
+    finally:
+        _lock.release()

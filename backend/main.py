@@ -26,6 +26,7 @@ from .data_management import make_data_router
 from .creation import begin_creation, finish_creation
 from .management import edit_entity, make_management_router
 from . import raid_cd
+from .catalog import router as catalog_router
 from .raid_cd import make_raid_router, raid_state, reconcile, sync_raid_cd
 from .schemas import AccountPreferences, AccountPreferencesPatch, ActiveCycle, CycleInput, EquipInput, ManagementPatch, MutationInput, NamedInput, RaidCheckInput, SourceInput, TemplateInput
 
@@ -57,7 +58,8 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.19", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.20", lifespan=lifespan)
+    app.include_router(catalog_router)
     app.state.engine = engine
 
     def database():

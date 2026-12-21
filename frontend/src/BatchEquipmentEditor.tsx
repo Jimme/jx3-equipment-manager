@@ -1,18 +1,20 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
+import { MingyiImport } from './MingyiImport';
 import { availableSources, equipmentInput, fieldsFor, focusBatchDetail, invalidDetail, rowSourcesFor, socketApplicable, sourceLabel, type Fields } from './batchFields';
+import { BatchChanges, type Preview } from './BatchChanges';
 import { ChoicesFields, choiceSummary, draftChoices, serializeChoices, type ChoicesDraft } from './ChoicesFields';
 import { requestId } from './requestId';
 import type { Character, DailyData, Data, Matrix, Run, Source, Template, Workspace } from './types';
 
 type Action = 'keep' | 'edit' | 'new' | 'warehouse' | 'clear';
 type Row = { slot: string; selected: boolean; action: Action; version: number; fields: Fields; sourceOverride: boolean; choices: ChoicesDraft; warehouseId: string; stockVersion: number };
-type Preview = { preview_id?: string; unchanged: boolean; changes: { slot: string; name: string; action: string; before: string; after: string; before_equipment?: Template; after_equipment?: Template; before_choices?: Parameters<typeof choiceSummary>[0]; after_choices?: Parameters<typeof choiceSummary>[0]; warehouse_id: string | null }[]; deductions: Record<string, number> };
 
 export function BatchEquipmentEditor({ data, character, run, pending, close, savedClose, onDirty }: {
   data: Data; character: Character; run: Run; pending: boolean; close: () => void; savedClose: () => void; onDirty: (dirty: boolean) => void;
 }) {
   const [working, setWorking] = useState(data);
+  const [importing, setImporting] = useState(false);
   const currentCell = (slot: string) => working.matrix!.cells[character.id][slot];
   const initialRow = (slot: string, matrix = working.matrix!): Row => {
     const cell = matrix.cells[character.id][slot];
@@ -144,20 +146,18 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
       return { ...base, equipment, choices };
     });
   }
+  if (importing) return <MingyiImport data={data.matrix?.cells[character.id]?data:working} {...{character,pending,run,savedClose,onDirty}}
+    back={() => {
+      setWorking(data);
+      setRows(data.workspace.slots.map(slot => initialRow(slot.key,data.matrix!)));
+      setUniform({source:'',socket:'',green:''});
+      setExpanded(null);
+      setImporting(false);
+    }}/>;
   if (preview) return <section aria-label="角色批量预览">
     {remaining > 0 && <p className="replacement-note">另有 {remaining} 行未选草稿，保存后保留在此窗口。</p>}
     <p className="hint">仅应用下列改动。保存前备份，任一冲突则整批不保存。</p>
-    {preview.unchanged ? <p>内容与当前记录相同，无需保存。</p> : <div className="config-scroll"><table className="daily-table">
-      <thead><tr><th>部位</th><th>操作</th><th>当前</th><th>更改为</th></tr></thead>
-      <tbody>{preview.changes.map(change => <tr key={change.slot}><th>{change.name}</th>
-        <td>{({ edit: '纠错', new: '手动换装', warehouse: '库存穿戴', clear: '清除' } as Record<string, string>)[change.action]}{change.warehouse_id && ' · 库存扣 1 件'}</td>
-        <td>{change.before}{change.before_equipment && <small>{working.workspace.cycles.find(c => c.id === change.before_equipment!.cycle_origin_id)?.name} · {change.before_equipment.source_name} {change.before_equipment.note}</small>}
-          {change.before_equipment && <small>名称：{change.before_equipment.name || '未填写'}；基础体质覆盖：{change.before_equipment.base_constitution_override == null ? '使用原周期默认（缺失为未知）' : change.before_equipment.base_constitution_override}</small>}
-          {change.before_choices && <small>{choiceSummary(change.before_choices, typeFor(change.slot) === 'weapon')}</small>}</td>
-        <td>{change.after}{change.after_equipment && <small>{working.workspace.cycles.find(c => c.id === change.after_equipment!.cycle_origin_id)?.name} · {change.after_equipment.source_name} {change.after_equipment.note}</small>}
-          {change.after_equipment && <small>名称：{change.after_equipment.name || '未填写'}；基础体质覆盖：{change.after_equipment.base_constitution_override == null ? '使用原周期默认（缺失为未知）' : change.after_equipment.base_constitution_override}</small>}
-          {change.after_choices && <small>{choiceSummary(change.after_choices, typeFor(change.slot) === 'weapon')}</small>}</td>
-      </tr>)}</tbody></table></div>}
+    <BatchChanges preview={preview} working={working}/>
     <p>合计修改 {preview.changes.length} 个部位，库存取出 {Object.values(preview.deductions).reduce((a, b) => a + b, 0)} 件。</p>
     <div className="dialog-actions"><button disabled={pending} onClick={() => setPreview(null)}>返回修改</button>
       <button disabled={pending} onClick={() => void run(reread, '最新状态已读取，草稿保留，请核对后重新预览', undefined, false)}>读取最新状态核对</button>
@@ -184,6 +184,11 @@ export function BatchEquipmentEditor({ data, character, run, pending, close, sav
     }, '', undefined, false);
   }}>
     <div className="batch-toolbar">
+      <button type="button" disabled={pending} onClick={()=>{
+        if (dirty && !window.confirm('切换到茗伊导入会放弃当前手动草稿。取消可保留草稿。确定切换？')) return;
+        onDirty(false);
+        setImporting(true);
+      }}>粘贴茗伊码</button>
       <label className="batch-common-source">统一来源<select aria-label="批量统一来源" aria-describedby="batch-source-scope" disabled={pending} value={uniform.source} onChange={e => setUniformSource(e.target.value)}><option value="">请选择来源</option>{activeSources.map(source => <option key={source.id} value={source.id}>{sourceLabel(working, source)}</option>)}</select></label>
       <span id="batch-source-scope" className="hint">{uniformScope}</span>
       <button type="button" disabled={pending} onClick={() => chooseScope('new')}>整套换装</button>
