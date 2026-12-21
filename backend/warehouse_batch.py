@@ -13,14 +13,14 @@ from sqlalchemy.orm import Session
 from .database import backup_database
 from .equipment_batch import signature
 from .inventory import finish_operation, start_operation
-from .models import Cycle, DataChangePreview, EquipmentConfig, Source, Template, WarehouseStack
+from .models import Cycle, DataChangePreview, EquipmentConfig, Template, WarehouseStack
 from .schemas import BatchEquipmentApply, WarehouseBatchInput
 from .services import active_account, choices_for, config_fields, template_fields, dump, equipment_details, new_id, require
 
 
 def config_snapshot(session, config, template=None):
     template = template or require(session, Template, config.template_id)
-    equipment = equipment_details(dump(template), template.source)
+    equipment = equipment_details(dump(template))
     equipment.pop('id')
     return {'equipment': equipment, 'choices': choices_for(config)}
 
@@ -31,14 +31,13 @@ def resolve_rows(session, payload, by_id, persist):
     old_rows = {config.id: (config, template) for config, template in session.execute(
         select(EquipmentConfig, Template).join(Template, Template.id == EquipmentConfig.template_id)
         .where(EquipmentConfig.id.in_(old_ids)))} if old_ids else {}
-    source_ids = {row.equipment.source_id for row in payload.rows}
-    sources = {s.id: s for s in session.scalars(select(Source).where(Source.id.in_(source_ids)))}
-    versions = dict(session.execute(select(Cycle.id, Cycle.version).where(
-        Cycle.id.in_({s.cycle_id for s in sources.values()}))).all())
+    cycle_ids = {row.equipment.cycle_origin_id for row in payload.rows}
+    cycles = list(session.scalars(select(Cycle).where(Cycle.id.in_(cycle_ids))))
+    versions = {cycle.id: cycle.version for cycle in cycles}
     types = {row.equipment.equipment_type for row in payload.rows}
     templates = {}
     for template in session.scalars(select(Template).where(
-            Template.source_id.in_(source_ids), Template.equipment_type.in_(types)).order_by(Template.id)):
+            Template.cycle_origin_id.in_(cycle_ids), Template.equipment_type.in_(types)).order_by(Template.id)):
         values = dump(template)
         values.pop('id')
         templates.setdefault(tuple(sorted(values.items())), template)
@@ -49,11 +48,11 @@ def resolve_rows(session, payload, by_id, persist):
             raise HTTPException(409, f'第 {index} 行库存或件数已变化，请读取最新库存')
         old_config, prior = old_rows[old.config_id] if old else (None, None)
         try:
-            values, source = template_fields(session, row.equipment, prior.source_id if prior else None)
+            values = template_fields(session, row.equipment)
             identity = tuple(sorted(values.items()))
             template = templates.get(identity)
             if template is None:
-                template = Template(id=new_id(), source=source, **values)
+                template = Template(id=new_id(), **values)
                 templates[identity] = template
                 new_templates.append(template)
             key, fields = config_fields(template, row.choices)
@@ -168,7 +167,7 @@ def make_warehouse_batch_router(engine):
             raise HTTPException(409, '批量预览已过期，请返回重新预览')
         changes, final, by_config, state, added = prepare(session, account_id, WarehouseBatchInput.model_validate(data['input']), persist=True)
         if state != token.expected_fingerprint:
-            raise HTTPException(409, '库存、来源或周期规则已变化，请核对后重新预览')
+            raise HTTPException(409, '库存或周期规则已变化，请核对后重新预览')
         try:
             backup = backup_database(Path(engine.url.database), 'before-warehouse-batch')
         except (OSError, sqlite3.Error, RuntimeError) as error:

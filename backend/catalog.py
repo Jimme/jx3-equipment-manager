@@ -57,12 +57,29 @@ def project(row):
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
         return None
     holes = [attribute(row, f'DiamondAttributeID{i}', False) for i in range(1, 4)]
-    attrs = {attribute(row, f'Magic{i}Type', True) for i in range(1, 17)}
+    attrs, amounts = set(), {}
+    for i in range(1, 17):
+        field = f'Magic{i}Type'
+        key = attribute(row, field, True)
+        attrs.add(key)
+        if key not in GREEN | {'atVitalityBase'}:
+            continue
+        raw = row.get('_' + field)
+        attr = raw.get('attr') if isinstance(raw, dict) else None
+        amount = None
+        if attr and len(attr) >= 3 and attr[1] == attr[2] and key not in amounts:
+            number = str(attr[1])
+            if number.isascii() and number.isdecimal() and len(number) <= 10 and int(number) <= 2147483647:
+                amount = int(number)
+        amounts[key] = amount
+    amounts = {key: value for key, value in amounts.items() if value is not None}
+    if None in attrs:
+        amounts.clear()
     extra = any(v and k.lstrip('_').startswith('DiamondAttributeID')
                 and k.lstrip('_') not in {f'DiamondAttributeID{i}' for i in (1, 2, 3)}
                 for k, v in row.items())
     hint = row.get('GetType')
-    return dict(id=row['ID'], name=name, grade=grade, subtype=subtype,
+    return dict(**({'amounts': amounts} if amounts else {}), id=row['ID'], name=name, grade=grade, subtype=subtype,
                 hint=hint[:40] if isinstance(hint, str) else '',
                 socket=None if extra or None in holes else 'atVitalityBase' in holes,
                 green=None if None in attrs else GREEN <= attrs)

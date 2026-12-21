@@ -95,12 +95,12 @@ export function InventoryWorkspace({ data, refresh, invalidDraft, snapshotError,
   const missingDrops = Object.keys(selectedDrops).length - chosenDrops.length;
   const dropsNeedReview = changedDrops.length > 0 || missingDrops > 0;
   const describe = (item: InventoryItem) =>
-    `${item.equipment.source_name}${item.equipment.name ? ` · ${item.equipment.name}` : ''}。体质孔：${item.equipment.has_constitution_socket ? '有' : '无'}，绿字：${item.equipment.green_stats_ok ? '达标' : '未达标'}。${choiceSummary(item.choices, item.equipment.equipment_type === 'weapon')}${item.equipment.note ? `。备注：${item.equipment.note}` : ''}`;
+    `${item.equipment.actual_grade}${item.equipment.name ? ` · ${item.equipment.name}` : ''}。体质孔：${item.equipment.has_constitution_socket ? '有' : '无'}，绿字：${item.equipment.green_stats_ok ? '达标' : '未达标'}。${choiceSummary(item.choices, item.equipment.equipment_type === 'weapon')}${item.equipment.note ? `。备注：${item.equipment.note}` : ''}`;
   function deleteItem(item: InventoryItem, target: StockTarget) {
     const current = daily[target].find(row => row.id === item.id);
     if (!current) { void run(async () => { throw new Error('记录已移除，请核对最新列表'); }); return; }
     const label = target === 'warehouse' ? '库存' : '掉落';
-    if (!window.confirm(`删除${label}「${current.label} · ${current.equipment.actual_grade} 品」全部 ${current.quantity} 件？\n${describe(current)}。角色穿戴不变。${dirty ? '本次未保存的更正草稿会放弃。' : ''}`)) return;
+    if (!window.confirm(`删除${label}「${current.label}」全部 ${current.quantity} 件？\n${describe(current)}。角色穿戴不变。${dirty ? '本次未保存的更正草稿会放弃。' : ''}`)) return;
     void run(() => api(`${path}/${target}/${current.id}/quantity`, 'POST', {
       request_id: newRequestId(), expected_version: current.version, quantity: 0,
     }), `已删除${label}`, dialog ? dismiss : undefined);
@@ -152,11 +152,11 @@ export function InventoryWorkspace({ data, refresh, invalidDraft, snapshotError,
           {dropsNeedReview && <><span role="status" className="error">{changedDrops.length > 0 && `${changedDrops.length} 项已变化。 `}{missingDrops > 0 && `${missingDrops} 项已移除。 `}请核对当前件数。</span>
             <button disabled={pending} onClick={() => setSelectedDrops(Object.fromEntries(chosenDrops.map(item => [item.id, item.version])))}>采用最新选择</button></>}
         </div>}
-        {!data.cycleId && <p className="hint">请先在“周期与来源”中创建装备周期。</p>}
+        {!data.cycleId && <p className="hint">请先在“装备周期”中创建装备周期。</p>}
         {items.length === 0 ? <p className="small-empty">{tab === 'warehouse' ? '共享仓库还没有库存。' : '本次还没有记录掉落。'}</p> : <div className="daily-table-scroll"><table className="daily-table"><thead><tr><th>装备</th><th>数量</th><th>操作</th></tr></thead><tbody>{items.map(item => <tr key={item.id}>
-          <td><strong>{!equipmentType && `${equipmentName(data, item.equipment.equipment_type)} · `}{item.label} · {item.equipment.actual_grade} 品</strong>
+          <td><strong>{!equipmentType && `${equipmentName(data, item.equipment.equipment_type)} · `}{item.label}</strong>
             {tab === 'drops' && item.id in selectedDrops && item.version !== selectedDrops[item.id] && <span className="error"> · 已变化</span>}
-            <details className="item-details"><summary>详情</summary><p>{item.equipment.source_name}{item.equipment.name && ` · ${item.equipment.name}`}</p><p>{choiceSummary(item.choices, item.equipment.equipment_type === 'weapon')}</p>{item.equipment.note && <p>{item.equipment.note}</p>}</details>
+            <details className="item-details"><summary>详情</summary><p>{item.equipment.actual_grade}{item.equipment.name && ` · ${item.equipment.name}`}</p><p>{choiceSummary(item.choices, item.equipment.equipment_type === 'weapon')}</p>{item.equipment.note && <p>{item.equipment.note}</p>}</details>
           </td>
           <td><InventoryQuantity accountId={data.accountId} target={tab} item={item} run={run} pending={pending}/></td>
           <td><div className="button-row">
@@ -176,11 +176,11 @@ export function InventoryWorkspace({ data, refresh, invalidDraft, snapshotError,
           {currentGaps?.error ? <p role="alert" className="error">{currentGaps.error} <button onClick={() => { setGapResult(null); setGapRetry(value => value + 1); }}>重试</button></p> :
             !gapData ? <p className="small-empty" role="status">正在读取缺口…</p> :
             visibleGaps.length === 0 ? <p className="small-empty">{improvementsOnly ? '当前没有可改善项，可取消筛选查看全部缺口。' : '当前筛选下没有缺口记录。'}</p> : <div className="daily-table-scroll"><table className="daily-table"><thead><tr><th>角色 / 部位</th><th>当前装备</th><th>未达标原因</th><th>可改善的共享库存</th></tr></thead><tbody>{visibleGaps.map(gap => <tr key={`${gap.character_id}:${gap.slot}`}>
-            <td>{gap.character_name} · {gap.slot_name}</td><td>{gap.current_label}{gap.actual_grade !== null && ` · ${gap.actual_grade} 品`}</td>
+            <td>{gap.character_name} · {gap.slot_name}</td><td>{gap.current_label}</td>
             <td>{gap.reasons.join('；')}</td><td>{gap.candidate_ids.length === 0 ? <span className="hint">暂无匹配库存</span> : <div className="candidate-list">{gap.candidate_ids.map(id => {
               const item = warehouseById.get(id);
               if (!item) return null;
-              return <button key={id} disabled={pending} onClick={async () => { if (await refresh(gap, item)) equip(item, gap.character_id, gap.slot); }}>{item.label} · {item.equipment.actual_grade} 品 · 可用 {item.quantity} 件</button>;
+              return <button key={id} disabled={pending} onClick={async () => { if (await refresh(gap, item)) equip(item, gap.character_id, gap.slot); }}>{item.label} · 可用 {item.quantity} 件</button>;
             })}</div>}</td>
           </tr>)}</tbody></table></div>}
         </>}
@@ -215,7 +215,7 @@ function AddInventory({ data, target, equipmentType, grade, requestId, run, pend
   const [specificDirty, setSpecificDirty] = useState(false);
   return <EquipmentForm data={data} type={type} initialGrade={grade} run={run} pending={pending} close={close} savedClose={savedClose} onDirty={onDirty} onSpecificDirty={setSpecificDirty} extraDirty={quantity !== '1' || type !== (equipmentType ?? 'hat')} submitLabel={target === 'warehouse' ? '保存库存' : '保存掉落'} success={target === 'warehouse' ? '已添加共享库存' : '已记录掉落'}
     leadingFields={<div className="form-grid">{!equipmentType && <label>装备部位<select aria-label="库存装备部位" value={type} onChange={e => {
-      if (specificDirty && !window.confirm('更换部位会清除本次部位专属属性和附加配置，来源与品级会保留。确定继续？')) return;
+      if (specificDirty && !window.confirm('更换部位会清除本次部位专属属性和附加配置，原周期与品级会保留。确定继续？')) return;
       setType(e.target.value);
     }}>{data.workspace.slots.filter(s => s.key !== 'ring2').map(s => <option key={s.key} value={s.key === 'ring1' ? 'ring' : s.key}>{s.key === 'ring1' ? '戒指（两格通用）' : s.name}</option>)}</select></label>}<label>数量<input aria-label="录入数量" type="number" min="1" max="2147483647" required value={quantity} onChange={e => setQuantity(e.target.value)}/></label></div>}
     onSave={(equipment, choices) => api(`/accounts/${data.accountId}/${target}`, 'POST', { request_id: requestId, equipment, choices, quantity: optionalInteger(quantity) })}/>;
@@ -235,7 +235,7 @@ function EditInventory({ data, target, item, requestId, run, pending, close, sav
         if (!found || !found.quantity) throw new Error('此记录已移除，请保留输入并返回核对最新列表');
         setLatest(found);
       }, '', undefined, false)}>读取最新记录核对</button></div>
-      {latest && <div className="replacement-note">最新记录为 {latest.label} · {latest.equipment.actual_grade} 品 · {latest.quantity} 件，{choiceSummary(latest.choices, latest.equipment.equipment_type === 'weapon')}。本次输入保留。
+      {latest && <div className="replacement-note">最新记录为 {latest.label} · {latest.quantity} 件，{choiceSummary(latest.choices, latest.equipment.equipment_type === 'weapon')}。本次输入保留。
         <button type="button" disabled={pending} onClick={() => { setBaseline(latest); setLatest(null); }}>以此版本继续更正</button>
       </div>}
       <label>本次更正件数<input aria-label="本次更正件数" required type="number" min="1" max={baseline.quantity} value={quantity} onChange={e => setQuantity(e.target.value)}/></label>
@@ -261,7 +261,7 @@ function DropTransfer({ data, item, requestId, run, pending, close, savedClose, 
     }, '', undefined, false)}>读取最新记录核对</button>
     {latest && <p className="replacement-note">最新掉落 {latest.quantity} 件；转入数量输入仍保留。
       <button type="button" onClick={() => { setBaseline(latest); setLatest(null); }}>保留输入并采用最新版本</button></p>}
-    <p className="hint">{equipmentName(data, baseline.equipment.equipment_type)} · {baseline.label} · {baseline.equipment.actual_grade} 品，本次记录 {baseline.quantity} 件。</p>
+    <p className="hint">{equipmentName(data, baseline.equipment.equipment_type)} · {baseline.label}，本次记录 {baseline.quantity} 件。</p>
     {baseline.quantity > 1 && <label>实际获得的数量<input aria-label="实际获得的数量" required type="number" min="1" max={baseline.quantity} value={quantity} onChange={e => setQuantity(e.target.value)}/></label>}
     <p className="replacement-note">确认这件装备已分配给自己、仍可共享。对应数量会从备忘中移除。</p>
     <div className="dialog-actions"><button type="button" onClick={close}>取消</button><button className="primary">确认转入</button></div>

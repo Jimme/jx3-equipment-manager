@@ -12,7 +12,7 @@ def test_cycle_and_ring_socket_rules_keep_original_cycle_and_stone_levels(client
     cells = client.get(account + '/matrix').json()['cells'][setup['character']['id']]
     assert cells['hat']['status'] == 'grade_met'
     assert cells['ring1']['status'] == 'met'
-    assert cells['ring1']['label'] == 't+'
+    assert cells['ring1']['label'] == '1110+'
     growth_path = account + f"/characters/{setup['character']['id']}/growth"
     before = client.get(growth_path).json()
     assert before['slots'][10]['socket_applicable'] is False
@@ -24,7 +24,7 @@ def test_cycle_and_ring_socket_rules_keep_original_cycle_and_stone_levels(client
     assert client.put(f'/api/cycles/{cycle_id}', json={
         'name': setup['cycle']['name'], 'expected_version': version, 'socket_exempt_types': ''}).status_code == 409
     cells = client.get(account + '/matrix').json()['cells'][setup['character']['id']]
-    assert cells['hat']['status'] == 'met' and cells['hat']['label'] == 't+'
+    assert cells['hat']['status'] == 'met' and cells['hat']['label'] == '1110+'
     assert client.get(growth_path).json()['slots'][0]['components']['stone']['status'] == 'not_applicable'
     newer = client.post('/api/cycles', json={'name': '有孔新周期'}).json()
     assert newer['socket_exempt_types'] == ''
@@ -37,11 +37,11 @@ def test_cycle_and_ring_socket_rules_keep_original_cycle_and_stone_levels(client
         'request_id': 'socket-rule-stock', 'quantity': 1, 'equipment': equipment_payload(setup)}).json()
     assert stock['equipment']['socket_applicable'] is False
     assert stock['equipment']['has_constitution_socket'] is True
-    assert stock['label'] == 't+'
+    assert stock['label'] == '1110+'
     assert not any(gap['slot'] == 'hat' for gap in client.get(account + '/daily').json()['gaps'])
     cycle = client.get(f'/api/cycles/{cycle_id}/data').json()['cycle']
     preview = client.post(f'/api/cycles/{cycle_id}/copy-preview', json={
-        'name': '复制无孔周期', 'expected_version': cycle['version'], 'source_ids': [setup['source']['id']]}).json()
+        'name': '复制无孔周期', 'expected_version': cycle['version']}).json()
     result = client.post(f"/api/cycles/{cycle_id}/changes/{preview['preview_id']}/apply").json()
     assert client.get(f"/api/cycles/{result['cycle_id']}/data").json()['cycle']['socket_exempt_types'] == 'hat'
 

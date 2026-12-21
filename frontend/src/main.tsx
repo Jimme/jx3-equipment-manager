@@ -2,7 +2,7 @@ import { requestId as newRequestId } from './requestId';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, optionalInteger } from './api';
-import type { Cell, Character, DailyData, Data, InventoryItem, Matrix, RaidCD, RaidDifficulty, Run, Source, Template, Workspace } from './types';
+import type { Cell, Character, DailyData, Data, InventoryItem, Matrix, RaidCD, RaidDifficulty, Run, Template, Workspace } from './types';
 import { Modal } from './Modal';
 import { EquipmentForm } from './EquipmentForm';
 import { LatestEquipment } from './LatestEquipment';
@@ -145,12 +145,12 @@ function App() {
   }, [data?.daily?.warehouse, data?.matrix?.account.comparison_mode]);
   const drops = useMemo(() => indexStock(data?.daily?.drops), [data?.daily?.drops]);
   const grades = useMemo(() => [...new Set([
-    ...(data?.sources.map(s => s.actual_grade) ?? []),
+    ...(data?.grades ?? []),
     ...(data?.templates.map(t => t.actual_grade) ?? []),
     ...(data?.daily?.warehouse.map(item => item.equipment.actual_grade) ?? []),
     ...(data?.daily?.drops.map(item => item.equipment.actual_grade) ?? []),
     ...Object.values(data?.matrix?.cells ?? {}).flatMap(cells => Object.values(cells).flatMap(cell => cell.equipment ? [cell.equipment.actual_grade] : [])),
-  ].filter((v): v is number => v !== null))].sort((a, b) => a - b), [data?.sources, data?.templates, data?.daily, data?.matrix]);
+  ].filter((v): v is number => v !== null))].sort((a, b) => a - b), [data?.grades, data?.templates, data?.daily, data?.matrix]);
   const loadVersion = useRef(0);
   const mutationVersion = useRef(0);
   const pendingRef = useRef(false);
@@ -170,9 +170,9 @@ function App() {
     const preferredAccount = accountId || selectedAccount.current || rememberedAccount();
     const activeAccount = workspace.accounts.find(a => a.id === preferredAccount && !a.archived) ?? workspace.accounts.find(a => !a.archived);
     const selectedCycle = workspace.active_cycle_id ?? '';
-    const [matrix, sources, daily] = await Promise.all([
+    const [matrix, grades, daily] = await Promise.all([
       activeAccount ? api<Matrix & { all_characters: Character[] }>(`/accounts/${activeAccount.id}/matrix?include_archived=true`) : Promise.resolve(null),
-      api<Source[]>('/sources'),
+      api<number[]>('/grades'),
       activeAccount ? api<DailyData>(`/accounts/${activeAccount.id}/daily?include_gaps=false`) : Promise.resolve(null),
     ]);
     if (version !== loadVersion.current) return;
@@ -191,7 +191,7 @@ function App() {
     }
     selectedAccount.current = nextAccount;
     try { window.localStorage.setItem('jx3-selected-account', selectedAccount.current); } catch { /* Storage-disabled browsers still work without remembered selection. */ }
-    setData(labelMatrix({ workspace, matrix, characters: matrix?.all_characters ?? [], sources, templates: [], daily, accountId: activeAccount?.id ?? '', cycleId: selectedCycle }));
+    setData(labelMatrix({ workspace, matrix, characters: matrix?.all_characters ?? [], grades, templates: [], daily, accountId: activeAccount?.id ?? '', cycleId: selectedCycle }));
     setTargetDraft(draft => draft?.accountId === activeAccount?.id ? draft : null);
   }
 
@@ -270,7 +270,7 @@ function App() {
   const refreshSnapshot = (gap?: Gap, item?: InventoryItem) => run(async () => {
     if (!data) throw new Error('请先选择账号');
     const id = data.accountId;
-    const result = await api<{ workspace: Workspace; matrix: Matrix & { all_characters: Character[] }; daily: DailyData; sources: Source[] }>(
+    const result = await api<{ workspace: Workspace; matrix: Matrix & { all_characters: Character[] }; daily: DailyData; grades: number[] }>(
       `/accounts/${id}/snapshot${gap ? '?gaps=true' : ''}`).catch(e => {
         setSnapshotError(e.message);
         throw e;
@@ -356,7 +356,7 @@ function App() {
   return <RunContext.Provider value={run}><main>
     <header className="masthead">
       <div className="app-heading"><h1><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="currentColor" d="M16 1 31 6 29 23 16 35 3 23 1 6Z"/><path fill="none" stroke="white" strokeWidth="2" d="M16 6 26 9 25 21 16 29 7 21 6 9Z"/><path fill="white" d="M16 10 22 12 21 19 16 24Z"/></svg>坦克装备簿</h1>{notice && !panel && <span role="status" className="app-notice">{notice}</span>}</div>
-      <div className="header-actions"><button onClick={refresh} disabled={pending}>刷新</button><button onClick={()=>{setError('');setPanel('data');}}>数据与备份</button><button onClick={() => setPanel('sources')}>周期与来源</button><button className="primary" onClick={() => setPanel('people')}>账号与角色</button></div>
+      <div className="header-actions"><button onClick={refresh} disabled={pending}>刷新</button><button onClick={()=>{setError('');setPanel('data');}}>数据与备份</button><button onClick={() => setPanel('sources')}>装备周期</button><button className="primary" onClick={() => setPanel('people')}>账号与角色</button></div>
     </header>
     {!panel && !editing && !growthCharacter && !batchCharacter && !inventoryDialog && <RecoveryNotice/>}
     {progressError && <p role="alert" className="message error">副本进度未更新 · {progressError}</p>}
@@ -394,7 +394,7 @@ function App() {
         </nav>}
       </div>
       {matrix!.characters.length === 0 && <div className="matrix-empty-roles"><span>这个账号还没有角色</span><button disabled={pending} onClick={() => setPanel('add-character')}>添加角色</button></div>}
-      {!cycleId && <p className="matrix-empty-roles hint">先在「周期与来源」创建周期，即可添加库存或记录掉落。</p>}
+      {!cycleId && <p className="matrix-empty-roles hint">先在「装备周期」创建周期，即可添加库存或记录掉落。</p>}
       <div className="matrix-scroll" ref={scrollRef} key={accountId} tabIndex={0} aria-label="可横向滚动的装备矩阵"><table className={`matrix mode-${account.comparison_mode} ${gapsOnly ? 'focus-gaps' : ''}`}>
         <thead><tr><th scope="col" rowSpan={2}>装备部位</th>{matrix!.characters.map(c => <th scope="col" rowSpan={2} key={c.id}>
           <div className="character-heading">
@@ -419,13 +419,12 @@ function App() {
           const cell = matrix!.cells[c.id][slot.key];
           const equipment = cell.equipment;
           const status = cell.status === 'met' ? (account.comparison_mode === 'combined' ? '完全达标' : '已达标') : cell.status === 'grade_met' ? '仅品级达标' : cell.status === 'unset' ? '目标待设置' : equipment ? (account.comparison_mode === 'combined' ? '品级不足' : '待提升') : '空缺';
-          const detail = [equipment && `${equipment.source_name} · ${equipment.actual_grade} 品`, equipment && socketSummary(equipment), status, ...cell.reasons, equipment?.note].filter(Boolean).join('；');
+          const detail = [equipment?.name, equipment && `${equipment.actual_grade} 品`, equipment && socketSummary(equipment), equipment && workspace.cycles.find(cycle=>cycle.id===equipment.cycle_origin_id)?.name, status, ...cell.reasons, equipment?.note].filter(Boolean).join('；');
           const best = bestByType.get(slot.key.startsWith('ring') ? 'ring' : slot.key);
           const better = showImprovements && best && improves(cell, best, account.comparison_mode);
           const edit = { character: c, slot: slot.key, slotName: slot.name, cell };
           return <td key={c.id} className={`cell-${cell.status}`}><div className="cell-actions"><button className="equipment-cell" disabled={pending} aria-label={`${c.name} ${slot.name}`} aria-description={detail} title={detail} onClick={() => setEditing(edit)}>
             <strong>{equipment ? cell.label : '＋'}</strong>
-            {equipment && <span className="cell-grade">{equipment.actual_grade}</span>}
             {!better && cell.status === 'grade_met' && <span aria-hidden="true">△</span>}
             {!better && cell.status === 'gap' && <span aria-hidden="true">!</span>}
           </button>{better && <button className="upgrade" disabled={pending} title="查看可改善的库存，确认穿戴后才扣件" aria-label={`${c.name} ${slot.name} 查看可改善库存`} onClick={() => setEditing({ ...edit, improvements: true })}>
@@ -442,10 +441,10 @@ function App() {
           return columns.map(({ item, grade, start, add, id }) => {
             if (item) number++;
             return <td className={`stock-cell${key === 'warehouse' ? ' warehouse-cell' : ''}${start ? ' stock-grade-start' : ''}${id === 'new' ? ' stock-new-column' : ''}`} data-stock-grade={grade ?? undefined} key={`${key}-${id}`} rowSpan={slot.key === 'ring1' ? 2 : undefined}>{item ?
-            <><button className="stock-entry" disabled={pending} aria-label={`编辑${slot.name}${label}配置${number}`} title={`${item.equipment.source_name} · ${item.equipment.actual_grade} 品 · ${socketSummary(item.equipment)}`} aria-description={`${item.equipment.actual_grade} 品 · ${item.quantity} 件 · ${socketSummary(item.equipment)}`} onClick={() => {
+            <><button className="stock-entry" disabled={pending} aria-label={`编辑${slot.name}${label}配置${number}`} title={`${item.equipment.name} · ${item.equipment.actual_grade} 品 · ${socketSummary(item.equipment)}`} aria-description={`${item.equipment.actual_grade} 品 · ${item.quantity} 件 · ${socketSummary(item.equipment)}`} onClick={() => {
               setError(''); setInventoryDialog({ kind: 'edit', target: key, item, requestId: newRequestId() });
             }}>
-              <span className="stock-main">{item.label}{key === 'drops' && ` · ${item.equipment.actual_grade}`} ×{item.quantity}</span>
+              <span className="stock-main">{item.label} ×{item.quantity}</span>
               {slot.key === 'ring1' && number === 1 && <small>两格通用</small>}
             </button>{key === 'drops' && <button className="stock-quick" disabled={pending} aria-label={`一键入库${slot.name}掉落配置${number}`} onClick={() => quickTransferDrop(item, run)}>入库 ×{item.quantity}</button>}</> :
             add ? <button className={`stock-entry${grade !== null ? ' stock-empty-grade' : ''}`} aria-label={`${slot.name}：${addLabel}${grade !== null ? ` ${grade} 品` : ''}`} disabled={pending || !cycleId} onClick={() => { setError(''); setInventoryDialog({ kind: 'add', target: key, equipmentType, grade: grade ?? undefined, requestId: newRequestId() }); }}><span aria-hidden="true">＋</span></button> : null}
@@ -455,8 +454,8 @@ function App() {
       </table></div>
     </section>}
     {account && <InventoryWorkspace invalidDraft={invalidDraft} refresh={refreshSnapshot} snapshotError={snapshotError} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
-    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.20</span></footer>
-    {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '周期与来源'} close={closePanel} wide={panel === 'sources'} busy={pending}>
+    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.21</span></footer>
+    {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '装备周期'} close={closePanel} wide={panel === 'sources'} busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       <fieldset disabled={pending}>{peoplePanel ? <People data={data} run={run} selectAccount={load} onDirty={setPeopleDirty} addCharacter={panel === 'add-character'}/> : panel === 'data' ? <DataManager run={run} pending={pending} close={closePanel} replaced={()=>setLastEquipment(null)}/> : <CycleSettings data={data} run={run} pending={pending} onDirty={setCycleDirty}/>}</fieldset>
       {pending ? <p role="status">正在处理…</p> : notice && <p role="status" className="message success">{notice}</p>}
@@ -506,12 +505,10 @@ function EquipmentEditor({ data, editing, pending, run, close, savedClose, onDir
   const selected = stock.find(item => item.id === selectedId);
   const form = <EquipmentForm key={mode} data={data} type={type} current={editingExisting ? baseline.equipment : null} initialChoices={editingExisting ? baseline.choices : null} allowCopy={!editingExisting} pending={pending} run={run} close={close} savedClose={savedClose} onDirty={setDirty} lastEquipment={lastEquipment}
     submitLabel={mode === 'new' ? '确认更换装备' : editingExisting ? '保存记录' : '保存装备'}
-    description={mode === 'new' ? '录入新装备；旧装备不回库，附魔和五彩石不继承。' : baseline.equipment ? [baseline.label, `${baseline.equipment.actual_grade}品`, ...baseline.reasons].join(' · ') : undefined}
+    description={mode === 'new' ? '录入新装备；旧装备不回库，附魔和五彩石不继承。' : baseline.equipment ? [baseline.label, ...baseline.reasons].join(' · ') : undefined}
     onSave={async (equipment, choices) => {
       await api(path, 'PUT', { request_id: requestId, expected_version: baseline.version, equipment, choices });
-      const source = data.sources.find(item => item.id === equipment.source_id);
-      if (source) saved({ ...equipment, id: '', cycle_origin_id: source.cycle_id, source_type: source.source_type,
-        source_name: source.name, short_label: source.short_label, actual_grade: source.actual_grade });
+      saved({...equipment, id:'', short_label:String(equipment.actual_grade)});
     }}
     actions={editingExisting && <button type="button" className="danger" onClick={() => { if (window.confirm('清除此格当前装备？旧装备不进入仓库。')) void run(() => api(`${path}?expected_version=${baseline.version}`, 'DELETE', { request_id: newRequestId() }), '已清除穿戴', savedClose); }}>清除穿戴</button>}/>;
   return <>
@@ -520,7 +517,7 @@ function EquipmentEditor({ data, editing, pending, run, close, savedClose, onDir
     {mode !== 'warehouse' ? form : <>
       {editing.improvements && <p className="hint">{stock.length ? '仅列出优于当前穿戴的库存，提升后仍可能未达标。' : '当前没有可改善的库存。'}</p>}
       {!selected && stock.length > 0 && <button disabled={pending} onClick={() => { setSelectedId(stock[0].id); setRequestId(newRequestId()); }}>选用最新候选</button>}
-      {stock.length > 1 && <div className="warehouse-picker" role="radiogroup" aria-label="选择仓库装备">{stock.map(item => <label className={`warehouse-option ${item.id === selectedId ? 'selected' : ''}`} key={item.id}><input type="radio" name="warehouse-item" checked={selectedId === item.id} disabled={pending} onChange={() => { if (dirty.current && !window.confirm('更换仓库装备会丢弃本件附加配置输入，确定继续？')) return; setSelectedId(item.id); setRequestId(newRequestId()); }}/><span><strong>{item.label} · {item.equipment.actual_grade} 品 · {item.quantity} 件</strong><small>{choiceSummary(item.choices, type === 'weapon')}</small></span></label>)}</div>}
+      {stock.length > 1 && <div className="warehouse-picker" role="radiogroup" aria-label="选择仓库装备">{stock.map(item => <label className={`warehouse-option ${item.id === selectedId ? 'selected' : ''}`} key={item.id}><input type="radio" name="warehouse-item" checked={selectedId === item.id} disabled={pending} onChange={() => { if (dirty.current && !window.confirm('更换仓库装备会丢弃本件附加配置输入，确定继续？')) return; setSelectedId(item.id); setRequestId(newRequestId()); }}/><span><strong>{item.label} · {item.quantity} 件</strong><small>{choiceSummary(item.choices, type === 'weapon')}</small></span></label>)}</div>}
       {selected && <WarehouseEquip key={selected.id} data={data} item={selected} requestId={requestId} initialCharacter={editing.character.id} initialSlot={editing.slot} fixedTarget targetInTitle run={run} pending={pending} close={close} savedClose={savedClose} onDirty={setDirty}/>}
     </>}
   </>;

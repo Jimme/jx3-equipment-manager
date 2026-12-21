@@ -1,5 +1,5 @@
 from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
@@ -88,8 +88,9 @@ class Source(Base):
 class Template(Base):
     __tablename__ = "equipment_templates"
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    source_id: Mapped[str] = mapped_column(ForeignKey("equipment_sources.id"), index=True)
-    source: Mapped[Source] = relationship(lazy="joined")
+    cycle_origin_id: Mapped[str] = mapped_column(ForeignKey("equipment_cycles.id"), index=True)
+    actual_grade: Mapped[int] = mapped_column(Integer)
+    catalog_constitution: Mapped[int | None] = mapped_column(Integer)
     equipment_type: Mapped[str] = mapped_column(String)
     has_constitution_socket: Mapped[bool] = mapped_column()
     green_stats_ok: Mapped[bool] = mapped_column()
@@ -103,16 +104,8 @@ class Template(Base):
     )
 
     @property
-    def cycle_origin_id(self):
-        return self.source.cycle_id
-
-    @property
-    def actual_grade(self):
-        return self.source.actual_grade
-
-    @property
     def short_label(self):
-        return self.source.short_label
+        return str(self.actual_grade)
 
 
 class EquipmentConfig(Base):

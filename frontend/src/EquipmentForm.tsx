@@ -1,7 +1,8 @@
+import { GradeOptions, Origin } from './GradeFields';
 import type { ReactNode } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
-import { availableSources, equipmentInput, sourceLabel } from './batchFields';
+import { equipmentInput } from './batchFields';
 import { ChoicesFields, draftChoices, serializeChoices } from './ChoicesFields';
 import type { Data, EquipmentChoices, EquipmentInput, Run, Template } from './types';
 
@@ -30,7 +31,7 @@ type Props = {
 
 export function EquipmentForm({ data, type, current = null, initialChoices = null, initialGrade, pending, run, close, savedClose, onSave, lastEquipment, description, leadingFields, actions, allowCopy = true, onDirty, onSpecificDirty, extraDirty = false, submitLabel = '保存装备', success = '装备已保存' }: Props) {
   const fieldsFor = (t: Template | null) => ({
-    source_id: t?.source_id ?? '', has_constitution_socket: t ? String(t.has_constitution_socket) : '', green_stats_ok: t ? String(t.green_stats_ok) : '',
+    grade:String(t?.actual_grade ?? initialGrade ?? ''), cycle_origin_id:t?.cycle_origin_id ?? data.cycleId, catalog_constitution:t?.catalog_constitution ?? null, has_constitution_socket:t?String(t.has_constitution_socket):'',green_stats_ok:t?String(t.green_stats_ok):'',
     base_constitution_override: t?.base_constitution_override?.toString() ?? '', name: t?.name ?? '', note: t?.note ?? '',
   });
   const [fields, setFields] = useState(() => fieldsFor(current));
@@ -44,15 +45,13 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
   const previousType = useRef(type);
   useEffect(() => {
     if (previousType.current !== type) {
-      setFields(old => ({ ...old, has_constitution_socket: '', green_stats_ok: '', base_constitution_override: '', name: '', note: '' }));
+      setFields(old => ({ ...old, catalog_constitution:null, has_constitution_socket: '', green_stats_ok: '', base_constitution_override: '', name: '', note: '' }));
       setChoices(draftChoices());
       previousType.current = type;
     }
   }, [type]);
-  const sources = availableSources(data, current?.source_id).filter(source => initialGrade === undefined || source.actual_grade === initialGrade);
-  const selectedSource = sources.find(source => source.id === fields.source_id);
-  const cycleId = selectedSource?.cycle_id ?? '';
-  const actualGrade = selectedSource?.actual_grade;
+  const cycleId = fields.cycle_origin_id;
+  const actualGrade = Number(fields.grade) || undefined;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [baseDefault, setBaseDefault] = useState<{ value: number | null; status: string } | null>(null);
   useEffect(() => {
@@ -74,20 +73,20 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
     setTemplates([]);
     if (copyOpen && allowCopy) {
       setCopyError('');
-      api<Template[]>(`/templates?equipment_type=${type}&include_history=${includeHistory}`).then(items => { if (active) setTemplates(items.filter(item => sources.some(source => source.id === item.source_id))); })
+      api<Template[]>(`/templates?equipment_type=${type}&include_history=${includeHistory}`).then(items => { if (active) setTemplates(items.filter(item => !initialGrade || item.actual_grade === initialGrade)); })
         .catch(error => { if (active) setCopyError(error.message); });
     }
     return () => { active = false; };
-  }, [copyOpen, allowCopy, type, copyRead, includeHistory, data.sources, initialGrade, current?.source_id]);
+  }, [copyOpen, allowCopy, type, copyRead, includeHistory, initialGrade]);
   const changed = !current || JSON.stringify(fields) !== JSON.stringify(fieldsFor(current)) || JSON.stringify(choices) !== JSON.stringify(draftChoices(initialChoices));
-  const canCopyLast = allowCopy && lastEquipment?.equipment_type === type && sources.some(source => source.id === lastEquipment.source_id);
+  const canCopyLast = allowCopy && lastEquipment?.equipment_type === type && (!initialGrade || initialGrade === lastEquipment.actual_grade);
   function copyEquipment(equipment: Template) {
     if (dirty && !window.confirm('复制会替换本次未保存的录入，确定继续？')) return;
     setFields(fieldsFor(equipment));
     setChoices(draftChoices());
   }
   return <form onSubmit={e => { e.preventDefault(); void run(async () => {
-    const equipment = equipmentInput(fields, type, actualGrade);
+    const equipment = equipmentInput(fields, type);
     await onSave(equipment, serializeChoices(choices));
   }, success, savedClose ?? close); }}>
     <fieldset disabled={pending}>
@@ -100,16 +99,13 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
           {copyError && <p role="alert">{copyError}<button type="button" onClick={() => setCopyRead(value => value + 1)}>重试读取</button></p>}
           <label>从已有装备复制<select aria-label="从已有模板复制" value="" onChange={e => { const template = templates.find(t => t.id === e.target.value); if (template) copyEquipment(template); }}>
             <option value="">选择此部位的装备…</option>
-            {templates.map(t => <option key={t.id} value={t.id}>{t.name || t.source_name} · {t.actual_grade} 品 · {t.has_constitution_socket ? '有孔' : '无孔'} / {t.green_stats_ok ? '绿字达标' : '绿字未达标'}</option>)}
+            {templates.map(t => <option key={t.id} value={t.id}>{t.name || '未命名'} · {t.actual_grade} 品 · {t.has_constitution_socket ? '有孔' : '无孔'} / {t.green_stats_ok ? '绿字达标' : '绿字未达标'}</option>)}
           </select></label>
         </details>
       </div>}
       <div className="form-grid">
-        <label>装备来源<select aria-label="来源预设" required value={fields.source_id} onChange={e => setFields({ ...fields, source_id: e.target.value })}>
-          <option value="">请选择来源</option>{sources.map(source => <option key={source.id} value={source.id}>{sourceLabel(data, source)}</option>)}
-        </select></label>
-        <p className="fixed-field"><span>真实品级</span><strong aria-label="真实品级">{actualGrade ?? '待选来源'}</strong></p>
-        {!sources.length && <p className="hint">请先在「周期与来源」添加适用的来源。</p>}
+        <label>真实品级<GradeOptions data={data}/><input aria-label="真实品级" type="number" min="1" max="2147483647" list="used-grades" required value={fields.grade} onChange={e=>setFields({...fields,grade:e.target.value,catalog_constitution:null,base_constitution_override:''})}/></label>
+        <label>原周期<Origin data={data} label="原周期" value={cycleId} change={id=>setFields({...fields,cycle_origin_id:id})}/></label>
         {socketApplicable ? <BinaryChoice title="是否有体质孔" value={fields.has_constitution_socket} yes="有" no="无" onChange={value => setFields({ ...fields, has_constitution_socket: value })}/> : <p className="fixed-field"><span>体质孔</span><strong>戒指无体质孔</strong></p>}
         <BinaryChoice title="绿字是否达标" value={fields.green_stats_ok} yes="达标" no="未达标" hint="内防＋外防＋加速" onChange={value => setFields({ ...fields, green_stats_ok: value })}/>
       </div>
@@ -117,13 +113,11 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
         <h3>{type === 'weapon' ? '附魔与五彩石' : '附魔'}</h3><ChoicesFields value={choices} onChange={setChoices} weapon={type === 'weapon'} cycleId={cycleId} equipmentType={type}/>
         <div className="form-grid">
           <label>装备名称（可空）<input aria-label="装备名称" maxLength={100} value={fields.name} onChange={e => setFields({ ...fields, name: e.target.value })}/></label>
-          <label>基础体质覆盖（可空）<input aria-label="基础体质覆盖" type="number" min="0" max="2147483647" value={fields.base_constitution_override} onChange={e => setFields({ ...fields, base_constitution_override: e.target.value })}/><small className="base-default">周期默认：{baseDefault?.status === 'known' ? baseDefault.value : baseDefault?.status === 'unavailable' ? '读取失败，请稍后重试' : '未录入'}；留空使用默认值，填写则覆盖。</small></label>
-          <p className="fixed-field"><span>所属周期</span><strong>{data.workspace.cycles.find(cycle => cycle.id === cycleId)?.name ?? '待选来源'}</strong></p>
+          <label>基础体质覆盖（可空）<input aria-label="基础体质覆盖" type="number" min="0" max="2147483647" value={fields.base_constitution_override} onChange={e => setFields({ ...fields, base_constitution_override: e.target.value })}/><small className="base-default">装备基础：{fields.catalog_constitution ?? '未知'}，周期默认：{baseDefault?.status === 'known' ? baseDefault.value : baseDefault?.status === 'unavailable' ? '读取失败，请稍后重试' : '未录入'}；留空优先用装备基础值，其次用周期默认。</small></label>
         </div>
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
-        <p className="hint">体质留空表示未知。附魔和五彩石属于本次记录，切换来源时会保留。</p>
       </details>
-      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button><button className="primary" disabled={!selectedSource || !changed}>{submitLabel}</button></div>
+      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button><button className="primary" disabled={!actualGrade || !cycleId || !changed}>{submitLabel}</button></div>
     </fieldset>
   </form>;
 }

@@ -7,12 +7,12 @@ from fastapi import HTTPException
 from sqlalchemy import and_, select, update
 
 from .domain import SLOT_KEYS, equipment_type, socket_applicable, socket_required
-from .models import Account, AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, Source, Template, WornEquipment
+from .models import Account, AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, Template, WornEquipment
 from .schemas import EquipmentChoices, TemplateInput
 
 BASE_STAT_MATCH = and_(
-    CycleBaseStat.cycle_id == Source.cycle_id,
-    CycleBaseStat.actual_grade == Source.actual_grade,
+    CycleBaseStat.cycle_id == Template.cycle_origin_id,
+    CycleBaseStat.actual_grade == Template.actual_grade,
     CycleBaseStat.equipment_type == Template.equipment_type,
 )
 
@@ -40,32 +40,27 @@ def audit(session, operation, entity_id, before, after, account_id=None):
     ))
 
 
-def template_fields(session, payload: TemplateInput, existing_source_id=None):
-    source = require(session, Source, payload.source_id)
-    if not source.active and source.id != existing_source_id:
-        raise HTTPException(409, '此来源已停用，请选择仍在使用的来源')
-    if payload.expected_source_grade is not None and source.actual_grade != payload.expected_source_grade:
-        raise HTTPException(409, '来源品级已变化，请重新读取后核对')
-    values = payload.model_dump(exclude={'expected_source_grade'})
+def template_fields(session, payload: TemplateInput):
+    require(session, Cycle, payload.cycle_origin_id)
+    values = payload.model_dump()
     if not socket_applicable(payload.equipment_type):
         values['has_constitution_socket'] = False
-    return values, source
+    return values
 
 
-def create_template(session, payload: TemplateInput, existing_source_id=None):
-    values, source = template_fields(session, payload, existing_source_id)
+def create_template(session, payload: TemplateInput):
+    values = template_fields(session, payload)
     existing = session.scalar(select(Template).filter_by(**values).order_by(Template.id).limit(1))
     if existing:
         return existing
-    template = Template(id=new_id(), source=source, **values)
+    template = Template(id=new_id(), **values)
     session.add(template)
     session.flush()
     return template
 
 
-def equipment_details(values, source):
-    return {**values, 'cycle_origin_id': source.cycle_id, 'source_type': source.source_type,
-            'source_name': source.name, 'short_label': source.short_label, 'actual_grade': source.actual_grade}
+def equipment_details(values):
+    return {**values, 'short_label': str(values['actual_grade'])}
 
 
 def choices_for(config):
@@ -89,11 +84,15 @@ def template_view(session, template):
 
 def template_snapshot(template, default_constitution, exemptions):
     override = template.base_constitution_override
-    value = default_constitution if override is None else override
+    value, origin = default_constitution, 'cycle'
+    if template.catalog_constitution is not None:
+        value, origin = template.catalog_constitution, 'catalog'
+    if override is not None:
+        value, origin = override, 'override'
     stat = {'value': value, 'status': 'unknown' if value is None else 'known',
-            'source': 'cycle' if override is None else 'override'}
+            'source': origin}
     applicable = socket_required(template.equipment_type, exemptions)
-    return {**equipment_details(dump(template), template.source), 'base_stat': stat, 'socket_applicable': applicable,
+    return {**equipment_details(dump(template)), 'base_stat': stat, 'socket_applicable': applicable,
             'has_constitution_socket': socket_applicable(template.equipment_type) and template.has_constitution_socket}
 
 

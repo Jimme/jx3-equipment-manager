@@ -1,4 +1,3 @@
-import { fixtureSource, selectSource } from './sourceFixture';
 import { expect, test } from '@playwright/test';
 
 test('共享库存、候选穿戴、附魔归属、掉落转入清空及账号隔离', async ({ page, request }) => {
@@ -8,11 +7,10 @@ test('共享库存、候选穿戴、附魔归属、掉落转入清空及账号�
   const account = await (await request.post('/api/accounts', { data: { name: '日常流程测试账号' } })).json();
   const first = await (await request.post(`/api/accounts/${account.id}/characters`, { data: { name: '日常角色甲' } })).json();
   const second = await (await request.post(`/api/accounts/${account.id}/characters`, { data: { name: '日常角色乙' } })).json();
-  await request.post(`/api/cycles/${cycle.id}/sources`, { data: { source_type: '测试', name: '流程测试来源', short_label: '测', actual_grade: 1110 } });
   await request.put(`/api/accounts/${account.id}/preferences`, { data: { target_grade: 1110, comparison_mode: 'combined' } });
   const state = async () => (await request.get(`/api/accounts/${account.id}/daily`)).json();
 
-  const highId = await fixtureSource(request, cycle.id, 1200, '流程高档');
+  const highId = String(1200);
   await page.goto('/');
   await page.getByLabel('游戏账号', { exact: true }).selectOption({ label: account.name });
   await expect(page.getByRole('button', { name: '日常角色甲 帽子', exact: true })).toBeVisible();
@@ -21,7 +19,7 @@ test('共享库存、候选穿戴、附魔归属、掉落转入清空及账号�
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: '添加共享库存 · 帽子' })).toBeVisible();
   await expect(dialog.getByLabel('库存装备部位')).toHaveCount(0);
-  await selectSource(dialog.getByLabel('来源预设'), '流程测试来源');
+  await dialog.getByLabel('真实品级',{exact:true}).fill('1110');
   await dialog.getByRole('group', { name: '是否有体质孔' }).getByRole('radio', { name: '有', exact: true }).check();
   await dialog.getByRole('group', { name: '绿字是否达标' }).getByRole('radio', { name: '达标', exact: true }).check();
   await dialog.getByLabel('录入数量').fill('2');
@@ -29,7 +27,7 @@ test('共享库存、候选穿戴、附魔归属、掉落转入清空及账号�
   await expect(dialog).not.toBeVisible();
   expect((await state()).warehouse[0].quantity).toBe(2);
   const hatStock = page.getByRole('button', { name: '编辑帽子共享仓库配置1' });
-  await expect(hatStock).toContainText('测+ ×2');
+  await expect(hatStock).toContainText('1110+ ×2');
   await expect(hatStock).toHaveAccessibleDescription(/1110 品/);
   await page.getByRole('button', { name: '共享仓库', exact: true }).click();
   await expect(page.getByRole('heading', { name: '共享仓库', exact: true })).toBeVisible();
@@ -47,7 +45,7 @@ test('共享库存、候选穿戴、附魔归属、掉落转入清空及账号�
   await page.getByLabel('只看仓库可改善').check();
   await page.getByLabel('缺口角色').selectOption(second.id);
   await expect(page.getByRole('region', { name: '装备明细' }).locator('tbody tr')).toHaveCount(1);
-  await page.getByRole('region', { name: '装备明细' }).getByRole('button', { name: '测+ · 1110 品 · 可用 1 件', exact: true }).click();
+  await page.getByRole('region', { name: '装备明细' }).getByRole('button', { name: '1110+ · 可用 1 件', exact: true }).click();
   await expect(dialog.locator('.fixed-field').filter({ hasText: '角色' })).toContainText('日常角色乙');
   await expect(dialog.getByLabel('穿戴部位')).toHaveCount(0);
   await dialog.getByRole('button', { name: '确认穿戴', exact: true }).click();
@@ -58,7 +56,7 @@ test('共享库存、候选穿戴、附魔归属、掉落转入清空及账号�
   await page.getByRole('button', { name: '团本掉落', exact: true }).click();
   await page.getByRole('button', { name: '武器：记录掉落', exact: true }).click();
   await expect(dialog.getByLabel('库存装备部位')).toHaveCount(0);
-  await selectSource(dialog.getByLabel('来源预设'), '流程测试来源');
+  await dialog.getByLabel('真实品级',{exact:true}).fill('1110');
   await dialog.getByRole('group', { name: '是否有体质孔' }).getByRole('radio', { name: '有', exact: true }).check();
   await dialog.getByRole('group', { name: '绿字是否达标' }).getByRole('radio', { name: '达标', exact: true }).check();
   await dialog.getByLabel('录入数量').fill('3');
@@ -94,7 +92,7 @@ test('共享库存、候选穿戴、附魔归属、掉落转入清空及账号�
   await page.getByRole('button', { name: '日常角色甲 武器', exact: true }).click();
   await dialog.getByText('更多信息', { exact: true }).click();
   await expect(dialog.getByLabel('五彩石', { exact: true })).toHaveValue('configured');
-  await dialog.getByLabel('来源预设').selectOption(highId);
+  await dialog.getByLabel('真实品级').fill(highId);
   await expect(dialog.getByLabel('五彩石', { exact: true })).toHaveValue('configured');
   await dialog.getByRole('button', { name: /^保存(装备|记录)$/ }).click();
   await expect(dialog).not.toBeVisible();

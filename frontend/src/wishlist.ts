@@ -1,6 +1,6 @@
-import type { Data, InventoryItem, Source, Template } from './types';
+import type { Data, InventoryItem, Template } from './types';
 
-export type Rule = { source: string; grade: number; socket: boolean; green: boolean };
+export type Rule = { grade: number; socket: boolean; green: boolean };
 export type Need = Rule & {
   id: string; character: string; name: string; slot: string; label: string; type: string;
   showSocket: boolean;
@@ -25,12 +25,12 @@ export function characterLabels(data: Data) {
   });
 }
 
-export function requirements(data: Data, rules: Record<string, Rule>, sources: Map<string, Source>, waive: boolean) {
+export function requirements(data: Data, rules: Record<string, Rule>, waive: boolean) {
   const needs: Need[] = [];
   for (const { id, name } of characterLabels(data)) {
     const rule = rules[id];
     if (!rule) continue;
-    const cycle = data.workspace.cycles.find(c => c.id === sources.get(rule.source)?.cycle_id);
+    const cycle = data.workspace.cycles.find(c => c.id === data.cycleId);
     for (const slot of data.workspace.slots) {
       const e = data.matrix!.cells[id][slot.key].equipment;
       if (matches(rule, e, waive)) continue;

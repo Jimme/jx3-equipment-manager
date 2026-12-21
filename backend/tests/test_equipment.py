@@ -82,15 +82,11 @@ def test_no_constitution_required(client, setup):
     assert len(matrix['cells'][setup['character']['id']]) == 12
 
 
-def test_referenced_source_locks_grade(client, setup):
+def test_direct_grade_is_independent(client, setup):
     equipment = equipment_payload(setup)
     assert client.put(equipment_url(setup), json={'expected_version': 0, 'equipment': equipment}).status_code == 200
-    source = setup['source']
-    url = f"/api/cycles/{source['cycle_id']}/sources/{source['id']}"
-    body = {key: source[key] for key in ('name', 'short_label', 'source_type', 'active')}
-    assert client.put(url, json={**body, 'actual_grade': 1200}).status_code == 409
     assert client.get('/api/templates').json()[0]['actual_grade'] == 1110
-    assert client.post('/api/templates', json={**equipment, 'actual_grade': 1200}).status_code == 422
+    assert client.post('/api/templates', json={**equipment, 'actual_grade': 1200}).status_code == 201
 
 
 @pytest.mark.parametrize('field,value', [('actual_grade', 0), ('actual_grade', -1), ('actual_grade', 1.5), ('actual_grade', '1110'), ('actual_grade', True), ('base_constitution_override', -1), ('equipment_type', 'invalid')])
@@ -165,7 +161,7 @@ def test_cycle_switch_keeps_old_equipment(client, setup):
     assert template['cycle_origin_id'] == setup['cycle']['id']
     assert template['actual_grade'] == 1110
     payload = equipment_payload(setup, cycle_origin_id=new['id'])
-    assert client.post('/api/templates', json=payload).status_code == 422
+    assert client.post('/api/templates', json=payload).status_code == 201
 
 
 def test_archive_restore_and_order(client, setup):

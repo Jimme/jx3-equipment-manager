@@ -71,7 +71,7 @@ def test_constant_batch_reads(client, setup):
 def test_cycle_scope_expiry_and_replay(client, setup):
     url = '/api/cycles/' + setup['cycle']['id']
     version = client.get(url + '/data').json()['cycle']['version']
-    rows = [{'actual_grade': setup['source']['actual_grade'], 'equipment_type': 'hat', 'constitution': 123}]
+    rows = [{'actual_grade': 1110, 'equipment_type': 'hat', 'constitution': 123}]
 
     def prepare():
         return client.post(url + '/data/base/preview', json={'expected_version': version, 'rows': rows}).json()['preview_id']
@@ -99,7 +99,7 @@ def test_cycle_scope_expiry_and_replay(client, setup):
 def test_zero_net_warehouse_exchange(client, setup):
     first, a = add(client, setup)
     second, b = add(client, setup, green_stats_ok=False)
-    grade = setup['source']['actual_grade']
+    grade = 1110
     response = stock_preview(client, setup, [batch_row(setup, first, b, grade, 1), batch_row(setup, second, a, grade, 1)])
     assert response.json() == {'unchanged': True, 'changes': [], 'added': 0}
 

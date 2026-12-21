@@ -1,14 +1,13 @@
-import { fixtureSource } from './sourceFixture';
 import { expect, test } from '@playwright/test';
 
 test('切换后保留数量草稿，核对清仓不会写入，重试须独立确认', async ({ page, request }) => {
   const cycle = await (await request.post('/api/cycles', { data: { name: '只读核对周期' } })).json();
-  const sourceId = await fixtureSource(request, cycle.id, 1110);
+  const sourceId = String(1110);
   const account = await (await request.post('/api/accounts', { data: { name: '只读核对账号' } })).json();
   const prefix = `/api/accounts/${account.id}`;
   const stock = await (await request.post(prefix + '/warehouse', { data: {
     request_id: crypto.randomUUID(), quantity: 2,
-    equipment: { source_id: sourceId, equipment_type: 'hat', has_constitution_socket: true, green_stats_ok: true },
+    equipment: { cycle_origin_id:cycle.id,actual_grade:Number(sourceId), equipment_type: 'hat', has_constitution_socket: true, green_stats_ok: true },
   } })).json();
   await page.goto('/');
   await page.getByLabel('游戏账号', { exact: true }).selectOption(account.id);
@@ -46,7 +45,7 @@ test('同名角色、清单独立读取、进度失败恢复和失效账号草�
     return r.json();
   };
   const cycle = await write('cycles',{name:'019校验周期'});
-  const source = await fixtureSource(request, cycle.id, 1110);
+  const source = String(1110);
   const account = await write('accounts',{name:'019重复姓名'});
   const base = 'accounts/'+account.id;
   const one = await write(base+'/characters',{name:'明月'});
@@ -57,7 +56,7 @@ test('同名角色、清单独立读取、进度失败恢复和失效账号草�
   await expect(btn('明月 帽子')).toBeVisible();
   const two = await write(base+'/characters',{name:'明月', sort_order:100});
   await write(base+'/warehouse',{request_id:crypto.randomUUID(),quantity:1,
-    equipment:{source_id:source,equipment_type:'hat',green_stats_ok:true,has_constitution_socket:true}});
+    equipment:{cycle_origin_id:cycle.id,actual_grade:Number(source),equipment_type:'hat',green_stats_ok:true,has_constitution_socket:true}});
   await btn('缺口明细').click();
   await page.locator('.candidate-list button').last().click();
   await expect(page.getByRole('dialog')).toContainText('明月（2）');
@@ -81,12 +80,12 @@ test('同名角色、清单独立读取、进度失败恢复和失效账号草�
   await btn('关闭').click();
   await btn('明月 帽子').click();
   await btn('手动录入').click();
-  await page.getByLabel('来源预设').selectOption(source);
+  await page.getByLabel('真实品级',{exact:true}).fill(source);
   for (const radio of await page.locator('dialog input[type=radio][value=false]').all()) await radio.check();
   await write(base,{archived:true,expected_version:account.version,request_id:crypto.randomUUID()},'PATCH');
   await btn('保存装备').click();
   await expect(page.getByRole('dialog')).toContainText('已停止提交');
-  await expect(page.getByLabel('来源预设')).toHaveValue(source);
+  await expect(page.getByLabel('真实品级',{exact:true})).toHaveValue(source);
   await expect(btn('保存装备')).toBeDisabled();
   expect(one.id).not.toBe(two.id);
 });
@@ -100,8 +99,7 @@ test('五千行数值表分页输入、切表和零值保留', async ({page, req
     await route.fulfill({response,json});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'周期与来源',exact:true}).click();
-  await page.getByRole('button',{name:'数值配置',exact:true}).click();
+  await page.getByRole('button',{name:'装备周期',exact:true}).click();
   const kind = page.getByLabel('数值表',{exact:true});
   await kind.selectOption('rainbow');
   const first = page.getByLabel('第1行体质',{exact:true});

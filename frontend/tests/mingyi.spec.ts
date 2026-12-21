@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
-import { fixtureSource } from './sourceFixture';
 
 function code(positions:number[]) {
   const pieces=positions.map(pos=>{
@@ -17,18 +16,18 @@ test('离线导入拒绝损坏数据，保留未知属性和未选草稿，个�
   const cycle=await (await request.post('/api/cycles',{data:{name:'导入离线测试'}})).json();
   const a=await (await request.post('/api/accounts',{data:{name:'离线测试账号'}})).json();
   const c=await (await request.post('/api/accounts/'+a.id+'/characters',{data:{name:'离线测试角色'}})).json();
-  const source=await fixtureSource(request,cycle.id,321,'离线来源');
-  const t=await (await request.post('/api/templates',{data:{source_id:source,equipment_type:'belt',
+  const source=String(321);
+  const t=await (await request.post('/api/templates',{data:{cycle_origin_id:cycle.id,actual_grade:Number(source),equipment_type:'belt',
     name:'测试腰带',has_constitution_socket:false,green_stats_ok:true,note:'不复制',base_constitution_override:90}})).json();
   let external=0;
   page.on('request',req=>{if(req.url().includes('/catalog/lookup'))external++;});
   await page.goto('/');
   await page.getByLabel('游戏账号',{exact:true}).selectOption(a.id);
   await page.getByRole('button',{name:'离线测试角色 批量录入装备'}).click();
-  await page.getByLabel('帽子批量来源',{exact:true}).selectOption(source);
+  await page.getByLabel('帽子批量品级',{exact:true}).fill(source);
   page.once('dialog',prompt=>prompt.dismiss());
   await page.getByText('粘贴茗伊码',{exact:true}).click();
-  await expect(page.getByLabel('帽子批量来源',{exact:true})).toHaveValue(source);
+  await expect(page.getByLabel('帽子批量品级',{exact:true})).toHaveValue(source);
   page.once('dialog',prompt=>prompt.accept());
   await page.getByText('粘贴茗伊码',{exact:true}).click();
   const input=page.getByLabel('茗伊配装码');
@@ -46,7 +45,7 @@ test('离线导入拒绝损坏数据，保留未知属性和未选草稿，个�
   page.once('dialog',prompt=>prompt.accept());
   await page.getByText('重置候选',{exact:true}).click();
   await expect(page.getByLabel('腰带导入体质孔')).toHaveValue('');
-  await expect(page.getByLabel('腰带导入来源')).toHaveValue('');
+  await expect(page.getByLabel('腰带导入品级')).toHaveValue('');
   await page.getByLabel('腰带个人模板').selectOption(t.id);
   await page.getByRole('button',{name:/预览导入/}).click();
   await expect(page.getByLabel('茗伊导入预览')).toContainText('测试腰带');
@@ -62,7 +61,7 @@ test('离线导入拒绝损坏数据，保留未知属性和未选草稿，个�
   await input.fill(code([8]));
   await page.getByText('解析配装码',{exact:true}).click();
   await page.getByLabel('腰带导入处理').selectOption('edit');
-  await page.getByLabel('腰带导入来源').selectOption(source);
+  await page.getByLabel('腰带导入品级').fill(source);
   await page.getByLabel('腰带导入体质孔').selectOption('true');
   await page.getByLabel('腰带导入绿字').selectOption('true');
   await page.getByRole('button',{name:/预览导入/}).click();
@@ -78,7 +77,7 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
   const a=await (await request.post('/api/accounts',{data:{name:'查询测试账号'}})).json();
   const base='/api/accounts/'+a.id;
   const c=await (await request.post(base+'/characters',{data:{name:'查询测试角色'}})).json();
-  const source=await fixtureSource(request,cycle.id,876,'模拟来源');
+  const source=String(876);
   const calls:number[][]=[];
   const subs=[0,0,1,2,3,4,5,5,6,7,8,9,10];
   const sample=code([4,3,12,8,10,11,5,9,6,7,0,1,2,23]);
@@ -100,9 +99,10 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
     await expect(page.getByLabel(/使用剑三魔盒匹配/)).toBeChecked();
     await page.getByLabel('茗伊配装码').fill(sample);
     await page.getByText('解析配装码',{exact:true}).click();
-    await expect(page.getByLabel('腰带导入来源')).toHaveValue(source);
+    await expect(page.getByLabel('茗伊装备导入')).toBeVisible();
   };
   await open();
+  await expect(page.getByLabel('腰带导入品级')).toHaveValue(source);
   expect(calls.map(x=>x.length)).toEqual([6,2,3]);
   for(const [width,height] of [[390,844],[1366,768]]) {
     await page.setViewportSize({width,height});
@@ -111,9 +111,8 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
     expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(2);
   }
   await page.setViewportSize({width:1440,height:900});
-  await page.getByLabel('戒指1对应位置').selectOption('6');
-  await page.getByLabel('戒指2对应位置').selectOption('7');
-  await page.getByText('新增已核实空位').click();
+  await expect(page.getByLabel('戒指1对应位置')).toHaveValue('6');
+  await expect(page.getByLabel('戒指2对应位置')).toHaveValue('7');
   await page.getByRole('button',{name:/预览导入/}).click();
   await expect(page.getByLabel('茗伊导入预览')).toContainText('修改 12 个部位');
   await page.getByText('确认整批保存并备份').click();
@@ -121,6 +120,8 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
   const m=await (await request.get(base+'/matrix')).json();
   expect(m.cells[c.id].belt.equipment.name).toBe('模拟装108');
   await open();
+  await expect(page.getByText('穿戴无变化，无需保存')).toBeVisible();
+  await page.getByText('展开未变化项').click();
   await page.getByLabel('腰带导入处理').selectOption('new');
   await page.getByRole('button',{name:/预览导入/}).click();
   await expect(page.getByLabel('茗伊导入预览')).toContainText('无需保存');
@@ -128,16 +129,16 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
   expect(leaked).toEqual([]);
 });
 
-test('只换腰带不继承附魔，缺项、分组填值和限流不阻断其他部位',async({page,request})=>{
+test('只换腰带不继承附魔，缺项、多途径和限流不阻断其他部位',async({page,request})=>{
   const cycle=await (await request.post('/api/cycles',{data:{name:'换装测试周期'}})).json();
   const account=await (await request.post('/api/accounts',{data:{name:'换装备忘'}})).json();
   const base='/api/accounts/'+account.id;
   const c=await (await request.post(base+'/characters',{data:{name:'换装测试角色'}})).json();
-  const previous=await fixtureSource(request,cycle.id,654,'兑换样例','兑');
-  const source=await fixtureSource(request,cycle.id,654,'副本样例','副');
+  const previous=String(654);
+  const source=String(654);
   const state=async()=> (await (await request.get(base+'/matrix')).json()).cells[c.id];
   const before=await state();
-  const equipment={equipment_type:'belt',source_id:previous,name:'旧腰带',has_constitution_socket:true,green_stats_ok:false};
+  const equipment={equipment_type:'belt',cycle_origin_id:cycle.id,actual_grade:Number(previous),name:'旧腰带',has_constitution_socket:true,green_stats_ok:false};
   const response=await request.put(base+'/characters/'+c.id+'/equipment/belt',{data:{
     expected_version:before.belt.version,equipment,choices:{enchant:{state:'configured',name:'示意附魔',constitution:12}}
   }});
@@ -160,15 +161,11 @@ test('只换腰带不继承附魔，缺项、分组填值和限流不阻断其�
   await page.getByLabel(/使用剑三魔盒匹配/).check();
   await page.getByLabel('茗伊配装码').fill(code([8,4,0,5]));
   await page.getByText('解析配装码',{exact:true}).click();
-  await expect(page.getByLabel('腰带导入来源')).toHaveValue('');
-  await page.getByLabel('选择填值范围').selectOption('654品 · 副本');
-  await page.getByLabel('导入统一来源').selectOption(source);
-  await page.getByRole('button',{name:/填入勾选行/}).click();
-  await expect(page.getByLabel('腰带导入来源')).toHaveValue(source);
-  await expect(page.getByLabel('腰带导入处理')).toHaveValue('keep');
-  await expect(page.getByLabel('帽子导入来源')).toHaveValue('');
+  await expect(page.getByLabel('腰带导入品级')).toHaveValue(source);
+  await expect(page.getByLabel('腰带导入处理')).toHaveValue('new');
+  await expect(page.getByLabel('帽子导入处理')).toHaveValue('keep');
   await expect(page.getByLabel('帽子导入体质孔')).toHaveValue('');
-  await page.getByLabel('腰带导入处理').selectOption('new');
+  for(const name of ['武器','项链']) {const action=page.getByLabel(name+'导入处理');if(await action.count() && await action.inputValue()!=='keep'){page.once('dialog',d=>d.accept());await action.selectOption('keep');}}
   await page.getByRole('button',{name:/预览导入/}).click();
   const preview=page.getByLabel('茗伊导入预览');
   await expect(preview).toContainText('示意附魔');
@@ -178,7 +175,7 @@ test('只换腰带不继承附魔，缺项、分组填值和限流不阻断其�
   await page.getByText('确认整批保存并备份').click();
   await expect(page.getByText('已处理',{exact:true})).toBeVisible();
   const after=await state();
-  expect(after.belt.equipment).toMatchObject({source_id:source,has_constitution_socket:false,green_stats_ok:true});
+  expect(after.belt.equipment).toMatchObject({cycle_origin_id:cycle.id,actual_grade:Number(source),has_constitution_socket:false,green_stats_ok:true});
   expect(after.belt.choices.enchant.state).toBe('unknown');
   expect(after.hat).toEqual(before.hat);
   expect(await daily()).toEqual(inventory);

@@ -9,9 +9,9 @@ test('需求清单 · 角色标准、共享库存、临时排除、手动复制�
   const cycle = await write('cycles', { name:'清单测试周期' });
   const account = await write('accounts', { name:'清单私有账号' });
   const base = 'accounts/' + account.id;
-  const source = await write('cycles/' + cycle.id + '/sources', { name:'普通', short_label:'pt', actual_grade:1110, source_type:'测试' });
+  const source = {id:'1110'};
   for (const name of ['明月','青山','长风']) await write(base + '/characters', { name });
-  const equipment = { equipment_type:'hat', source_id:source.id, has_constitution_socket:true, green_stats_ok:true };
+  const equipment = { equipment_type:'hat', cycle_origin_id:cycle.id,actual_grade:Number(source.id), has_constitution_socket:true, green_stats_ok:true };
   await write(base + '/warehouse', { equipment, quantity:2, request_id:crypto.randomUUID() });
   const drop = await write(base + '/drops', { equipment, quantity:1, request_id:crypto.randomUUID() });
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value:undefined, configurable:true }));
@@ -33,7 +33,7 @@ test('需求清单 · 角色标准、共享库存、临时排除、手动复制�
   const text = page.getByLabel('待复制清单');
   await open.click();
   await expect(btn('复制清单')).toHaveCount(0);
-  await page.getByLabel('统一 最低来源').selectOption(source.id);
+  await page.getByLabel('统一 最低品级').fill(source.id);
   await page.getByRole('dialog').getByRole('button',{name:'应用',exact:true}).click();
   await expect(page.getByText('还缺 34 件')).toBeVisible();
   await expect(text).not.toHaveValue(/清单私有账号/);

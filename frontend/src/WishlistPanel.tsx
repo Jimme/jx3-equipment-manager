@@ -1,6 +1,5 @@
 import './wishlist.css';
 import { useMemo, useRef, useState } from 'react';
-import { availableSources } from './batchFields';
 import { allocate, characterLabels, requirements, shareText, type Format, type Rule } from './wishlist';
 import type { Data } from './types';
 
@@ -8,7 +7,7 @@ function readRules(key: string): Record<string, Rule> {
   try {
     const value: Record<string, Rule> = JSON.parse(localStorage.getItem(key) || '{}');
     return Object.fromEntries(Object.entries(value).filter(([, r]) =>
-      typeof r?.source === 'string' && Number.isInteger(r.grade) &&
+      Number.isInteger(r?.grade) &&
       typeof r.socket === 'boolean' && typeof r.green === 'boolean'));
   } catch { return {}; }
 }
@@ -18,11 +17,7 @@ export function Wishlist({ data, refresh, pending, error }: {
 }) {
   const key = 'jx3-wishlist-1:' + data.accountId;
   const people = characterLabels(data);
-  const sources = useMemo(() => availableSources(data), [data.sources, data.cycleId]);
-  const cycles = new Map(data.workspace.cycles.map(c => [c.id, c.name]));
-  const byId = new Map(sources.map(s => [s.id, s]));
-  const initial = sources.find(s => s.actual_grade === data.matrix!.account.target_grade);
-  const defaults = { source: initial?.id ?? '', grade: initial?.actual_grade ?? 0, socket: true, green: true };
+  const defaults = {grade:data.matrix!.account.target_grade ?? 0,socket:true,green:true};
   const [saved, setSaved] = useState(() => readRules(key));
   const [failed, setFailed] = useState(false);
   const [uniform, setUniform] = useState(defaults);
@@ -36,16 +31,15 @@ export function Wishlist({ data, refresh, pending, error }: {
   const [notice, setNotice] = useState<{ text: string; message: string }>();
   const preview = useRef<HTMLTextAreaElement>(null);
   const rule = (id: string) => saved[id] ?? defaults;
-  const valid = (r: Rule) => byId.get(r.source)?.actual_grade === r.grade;
+  const valid = (r:Rule) => Number.isInteger(r.grade) && r.grade>0 && r.grade<=2147483647;
   const selected = people.filter(p => ids.includes(p.id));
   const missing = selected.filter(p => !valid(rule(p.id)));
   const blocked = pending ? '正在更新…' : error || (!selected.length ? '请先选择角色' :
-    !sources.length ? '请先在「周期与来源」添加或启用来源' :
-    missing.length ? missing.map(p => p.name).join('、') + ' 请设置有效来源' : '');
+    missing.length ? missing.map(p => p.name).join('、') + ' 请设置有效品级' : '');
   const { rules, needs } = useMemo(() => {
     const rules = Object.fromEntries(selected.filter(p => valid(rule(p.id))).map(p => [p.id, rule(p.id)]));
-    return { rules, needs: requirements(data, rules, byId, waive) };
-  }, [data.matrix, data.workspace, sources, ids, saved, waive]);
+    return { rules, needs: requirements(data, rules, waive) };
+  }, [data.matrix, data.workspace, data.cycleId, ids, saved, waive]);
   const active = useMemo(() => needs.filter(n => !excluded.includes(n.id)), [needs, excluded]);
   const matches = useMemo(() => allocate(active, [
     ...(stock ? data.daily!.warehouse.map(item => ({ item, from:'仓库' })) : []),
@@ -64,13 +58,7 @@ export function Wishlist({ data, refresh, pending, error }: {
   }
   function fields(name: string, r: Rule, update: (r: Rule) => void) {
     return <>
-      <select aria-label={name + ' 最低来源'} value={valid(r) ? r.source : ''} onChange={e => {
-        const s = byId.get(e.target.value);
-        if (s) update({ ...r, source: s.id, grade: s.actual_grade });
-      }}>
-        <option disabled value="">{r.source ? '来源已变化，请重选' : '请选择来源'}</option>
-        {sources.map(s => <option key={s.id} value={s.id}>{s.actual_grade} · {s.name} · {cycles.get(s.cycle_id)}</option>)}
-      </select>
+      <input type="number" min="1" max="2147483647" aria-label={name+' 最低品级'} value={r.grade || ''} onChange={e=>update({...r,grade:Number(e.target.value)})}/>
       <input aria-label={name + ' 体质孔'} type="checkbox" checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/>
       <input aria-label={name + ' 绿字'} type="checkbox" checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/>
     </>;
@@ -93,7 +81,7 @@ export function Wishlist({ data, refresh, pending, error }: {
         <span>已选 {selected.length}/{people.length}</span>
         <button disabled={pending} onClick={() => { setNotice(undefined); void refresh(); }}>刷新装备</button>
       </div>
-      <div className="wish-row wish-head"><span>角色</span><span>最低品级 · 来源</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
+      <div className="wish-row wish-head"><span>角色</span><span>最低品级</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
       {people.length > 1 && <div className="wish-row wish-all"><span>统一已选</span>{fields('统一', uniform, setUniform)}
         <button title="应用到已选角色" disabled={!valid(uniform) || !selected.length}
           onClick={() => save({ ...saved, ...Object.fromEntries(selected.map(p => [p.id, uniform])) })}>应用</button></div>}
@@ -128,7 +116,7 @@ export function Wishlist({ data, refresh, pending, error }: {
           const match = matches.get(n.id);
           return <label className="check" key={n.id}><input type="checkbox" checked={!excluded.includes(n.id)}
             onChange={e => setExcluded(e.target.checked ? excluded.filter(x => x !== n.id) : [...excluded,n.id])}/>
-            {n.slot}{match && ' · ' + match.from + ' ' + match.item.label + ' ' + match.item.equipment.actual_grade}</label>;
+            {n.slot}{match && ' · ' + match.from + ' ' + match.item.label}</label>;
         })}</div>)}
     </details>}
   </div>;

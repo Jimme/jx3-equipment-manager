@@ -77,3 +77,16 @@ def test_private_lookup(client, monkeypatch):
     assert client.post(url, json=query).status_code == 429
     assert client.post(url, json=query).status_code == 429
     assert len(calls) == 2
+
+
+def test_fixed_constitution_is_separate_from_holes_and_ambiguous_values():
+    row = sample()
+    row.update(Magic4Type=1, _Magic4Type={'attr':['atVitalityBase','641','641']})
+    assert catalog.project(row)['amounts'] == {'atVitalityBase':641}
+    assert catalog.project(row)['socket'] is False
+    row.update(Magic5Type=2, _Magic5Type={'attr':['atVitalityBase','20','20']})
+    assert 'amounts' not in catalog.project(row)
+    row['_Magic4Type']['attr'][2] = '900'
+    row['Magic5Type'] = False
+    del row['_Magic5Type']
+    assert 'amounts' not in catalog.project(row)

@@ -1,15 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { fixtureSource } from './sourceFixture';
 
 test('勾选掉落变化或移除后，核对最新件数并保留其他有效选项', async ({ page, request }) => {
   const cycle = await (await request.post('/api/cycles', { data: { name: '0116 掉落周期' } })).json();
   const account = await (await request.post('/api/accounts', { data: { name: '0116 掉落账号' } })).json();
-  const source = await fixtureSource(request, cycle.id, 1110);
+  const source = String(1110);
   const base = '/api/accounts/' + account.id;
   for (const equipment_type of ['hat', 'chest', 'belt']) {
     expect((await request.post(base + '/drops', { data: {
       request_id: crypto.randomUUID(), quantity: 2,
-      equipment: { source_id: source, equipment_type, has_constitution_socket: false, green_stats_ok: false },
+      equipment: { cycle_origin_id:cycle.id,actual_grade:Number(source), equipment_type, has_constitution_socket: false, green_stats_ok: false },
     } })).ok()).toBeTruthy();
   }
   const { drops } = await (await request.get(base + '/daily')).json();

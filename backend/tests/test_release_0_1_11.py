@@ -32,13 +32,10 @@ def test_management_stale_rename_cannot_restore_archive(client, setup, kind):
     assert client.patch(url, json={'expected_version': 1, 'name': '明确采用新版本'}).json()['archived']
 
 
-@pytest.mark.parametrize('kind', ['account', 'character', 'cycle', 'source'])
+@pytest.mark.parametrize('kind', ['account', 'character', 'cycle'])
 def test_creation_replay_and_new_intents_allow_same_names(client, setup, kind):
-    url = {'account': '/api/accounts', 'character': path(setup) + '/characters', 'cycle': '/api/cycles',
-           'source': f"/api/cycles/{setup['cycle']['id']}/sources"}[kind]
+    url = {'account': '/api/accounts', 'character': path(setup) + '/characters', 'cycle': '/api/cycles'}[kind]
     body = {'request_id': identifier(), 'name': '同名示意记录'}
-    if kind == 'source':
-        body.update(source_type='测试', short_label='示', actual_grade=1110)
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda _: client.post(url, json=body), range(2)))
     assert all(response.status_code == 201 for response in responses), [response.text for response in responses]

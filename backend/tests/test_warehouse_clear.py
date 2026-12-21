@@ -6,7 +6,7 @@ from .test_inventory import add, daily, path
 
 def test_clear_checks_full_snapshot_and_preserves_other_records(client, setup):
     hat, _ = add(client, setup, quantity=3)
-    other = {'account': client.post('/api/accounts', json={'name': '另一个账号'}).json(), 'cycle': setup['cycle'], 'source': setup['source']}
+    other = {'account': client.post('/api/accounts', json={'name': '另一个账号'}).json(), 'cycle': setup['cycle'], }
     add(client, other, quantity=5)
     add(client, setup, target='drops', quantity=4)
     client.put(equipment_url(setup), json={'expected_version': 0, 'equipment': equipment_payload(setup)})

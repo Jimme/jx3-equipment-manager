@@ -87,8 +87,9 @@ class SourceInput(Input):
 
 
 class TemplateInput(Input):
-    source_id: Annotated[str, StringConstraints(min_length=1)]
-    expected_source_grade: Grade | None = None
+    cycle_origin_id: Annotated[str, StringConstraints(min_length=1)]
+    actual_grade: Grade
+    catalog_constitution: Nonnegative | None = None
     equipment_type: Literal["hat", "chest", "belt", "weapon", "ranged", "wrist", "legs", "feet", "necklace", "pendant", "ring"]
     has_constitution_socket: bool
     green_stats_ok: bool
@@ -339,7 +340,6 @@ class CycleCsvPreviewInput(Input):
 class CycleCopyInput(Input):
     expected_version: Nonnegative
     name: Name
-    source_ids: set[str] = Field(default_factory=set)
 
 
 class CycleArchiveInput(Input):

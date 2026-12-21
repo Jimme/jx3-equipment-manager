@@ -30,7 +30,7 @@ TRANSIENT = {'cycle_change_previews', 'data_change_previews'}
 TABLES = [table for table in Base.metadata.sorted_tables if table.name not in TRANSIENT]
 TABLE_MAP = {table.name: table for table in TABLES}
 FORMAT = 'jx3-equipment-workspace'
-REVISION = '0012'
+REVISION = '0013'
 
 
 def now():
@@ -51,7 +51,7 @@ def fingerprint(tables):
 
 def summary(tables):
     return {'游戏账号': len(tables['game_accounts']), '角色': len(tables['characters']), '周期': len(tables['equipment_cycles']),
-            '来源': len(tables['equipment_sources']), '当前穿戴件数': sum(r['config_id'] is not None for r in tables['character_equipment']),
+            '当前穿戴件数': sum(r['config_id'] is not None for r in tables['character_equipment']),
             '共享仓库件数': sum(r['quantity'] for r in tables['warehouse_stacks']), '团本掉落件数': sum(r['quantity'] for r in tables['raid_drop_notes']),
             '数值配置行数': sum(len(tables[model.__tablename__]) for model, *_ in SPECS.values())}
 
@@ -172,8 +172,6 @@ def validate_business(tables):
     templates = {r['id']: r for r in tables['equipment_templates']}
     for row in templates.values():
         check(TemplateInput, {k: v for k, v in row.items() if k != 'id'}, '装备模板')
-        if row['source_id'] not in sources:
-            reject('装备模板引用不存在的来源')
     configs = {r['id']: r for r in tables['equipment_configs']}
     for row in configs.values():
         template = templates.get(row['template_id'])
@@ -252,11 +250,21 @@ def fill_tables(session, tables):
 def validate_document(payload, directory):
     if not isinstance(payload, dict) or set(payload) != {'format', 'format_version', 'schema_revision', 'exported_at', 'tables'}:
         reject('不是完整的工作空间 JSON 文件')
-    if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] != REVISION:
-        reject('请使用当前版本导出的数据文件（来源与品级绑定格式）')
+    if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] not in (REVISION, '0012'):
+        reject('请使用结构版本 0012 或 0013 的 数据文件')
     if not isinstance(payload['exported_at'], str):
         reject('导出时间格式无效')
     tables = payload['tables']
+    if payload['schema_revision'] == '0012':
+        try:
+            old = {r['id']: r for r in tables['equipment_sources']}
+            for row in tables['equipment_templates']:
+                if {'cycle_origin_id', 'actual_grade', 'catalog_constitution'} & row.keys():
+                    reject('旧版装备字段不匹配')
+                origin = old[row.pop('source_id')]
+                row.update(cycle_origin_id=origin['cycle_id'], actual_grade=origin['actual_grade'], catalog_constitution=None)
+        except (KeyError, TypeError, AttributeError):
+            reject('旧版装备引用不完整')
     validate_types(tables)
     validate_business(tables)
     with tempfile.TemporaryDirectory(prefix='jx3-validate-') as temporary:
@@ -298,16 +306,21 @@ def sqlite_document(raw, directory):
                 if connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                     reject('备份完整性检查失败')
                 revisions = connection.execute('SELECT version_num FROM alembic_version').fetchall()
-                if revisions != [(REVISION,)]:
-                    reject('请使用当前版本的 SQLite 备份（来源与品级绑定格式）')
+                if revisions not in ([(REVISION,)], [('0012',)]):
+                    reject('请使用结构版本 0012 或 0013 的 SQLite 备份')
                 objects = connection.execute("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','view','trigger')").fetchall()
                 expected = {(name, 'table') for name in set(Base.metadata.tables) | {'alembic_version'}}
-                expected.add(('bound_source_grade', 'trigger'))
+                if revisions == [('0012',)]:
+                    expected.add(('bound_source_grade', 'trigger'))
                 if {(name, kind) for name, kind, _ in objects} != expected or any('VIRTUAL TABLE' in sql.upper() for _, kind, sql in objects if kind == 'table'):
                     reject('备份结构不匹配或包含非应用数据对象')
                 tables = {}
                 for table in TABLES:
                     columns = list(table.columns)
+                    if revisions == [('0012',)] and table.name == 'equipment_templates':
+                        from sqlalchemy import Column, String
+                        columns = [c for c in columns if c.name not in ('cycle_origin_id', 'actual_grade', 'catalog_constitution')]
+                        columns.append(Column('source_id', String))
                     if {r[1] for r in connection.execute(f'PRAGMA table_info("{table.name}")')} != {c.name for c in columns}:
                         reject('备份字段与当前版本不一致')
                     values = connection.execute('SELECT ' + ','.join('"'+c.name+'"' for c in columns) + ' FROM "'+table.name+'"').fetchall()

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from .database import ROOT, get_data_dir, make_engine, migrate
 from .domain import SLOT_KEYS, SLOTS, compare, equipment_type, label
-from .models import Account, AuditEvent, Character, CharacterCalculation, Cycle, CycleBaseStat, EquipmentConfig, RaidDrop, SlotSetting, Source, Template, WarehouseStack, Workspace, WornEquipment
+from .models import Account, AuditEvent, Character, CharacterCalculation, Cycle, CycleBaseStat, EquipmentConfig, RaidDrop, SlotSetting, Template, WarehouseStack, Workspace, WornEquipment
 from .services import BASE_STAT_MATCH, new_id, dump, require, audit, create_template, create_config, choices_for, template_snapshot, template_view
 from .inventory import make_inventory_router, read_daily
 from .models import CreationReceipt, MutationReceipt
@@ -28,7 +28,7 @@ from .management import edit_entity, make_management_router
 from . import raid_cd
 from .catalog import router as catalog_router
 from .raid_cd import make_raid_router, raid_state, reconcile, sync_raid_cd
-from .schemas import AccountPreferences, AccountPreferencesPatch, ActiveCycle, CycleInput, EquipInput, ManagementPatch, MutationInput, NamedInput, RaidCheckInput, SourceInput, TemplateInput
+from .schemas import AccountPreferences, AccountPreferencesPatch, ActiveCycle, CycleInput, EquipInput, ManagementPatch, MutationInput, NamedInput, RaidCheckInput, TemplateInput
 
 
 def create_app(data_dir: Path | None = None):
@@ -58,7 +58,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.20", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.21", lifespan=lifespan)
     app.include_router(catalog_router)
     app.state.engine = engine
 
@@ -270,74 +270,22 @@ def create_app(data_dir: Path | None = None):
         session.commit()
         return {"cleared": payload.cleared, 'raid_version': character.raid_version, 'period': period}
 
-    @app.get("/api/sources")
-    def all_sources(session: Session = DB):
-        return [dump(source) for source in session.scalars(select(Source).order_by(Source.name, Source.id))]
+    @app.get("/api/grades")
+    def grades(session: Session = DB):
+        return list(session.scalars(select(Template.actual_grade).distinct().order_by(Template.actual_grade.desc())))
 
-    @app.get("/api/cycles/{cycle_id}/sources")
-    def sources(cycle_id: str, session: Session = DB):
-        require(session, Cycle, cycle_id)
-        return [dump(s) for s in session.scalars(select(Source).where(Source.cycle_id == cycle_id).order_by(Source.name, Source.id))]
-
-    @app.post("/api/cycles/{cycle_id}/sources", status_code=201)
-    def add_source(cycle_id: str, payload: SourceInput, session: Session = WRITE):
-        fingerprint, replay = begin_creation(session, 'source:' + cycle_id, payload)
-        if replay is not None:
-            return replay
-        cycle = require(session, Cycle, cycle_id)
-        if cycle.archived:
-            raise HTTPException(409, '归档周期只读，请先恢复再编辑')
-        if payload.expected_version is not None and cycle.version != payload.expected_version:
-            raise HTTPException(409, '周期配置已变化，请重新读取后编辑')
-        source = Source(id=new_id(), cycle_id=cycle_id, **payload.model_dump(exclude={'expected_version', 'request_id'}))
-        session.add(source)
-        session.flush()
-        session.execute(update(Cycle).where(Cycle.id == cycle_id).values(version=Cycle.version + 1))
-        audit(session, "create_source", source.id, None, dump(source))
-        return finish_creation(session, payload, fingerprint, dump(source))
-
-    @app.put("/api/cycles/{cycle_id}/sources/{source_id}")
-    def edit_source(cycle_id: str, source_id: str, payload: SourceInput, session: Session = WRITE):
-        cycle = require(session, Cycle, cycle_id)
-        if cycle.archived:
-            raise HTTPException(409, '归档周期只读，请先恢复再编辑')
-        if payload.expected_version is not None and cycle.version != payload.expected_version:
-            raise HTTPException(409, '周期配置已变化，请重新读取后编辑')
-        source = require(session, Source, source_id)
-        if source.cycle_id != cycle_id:
-            raise HTTPException(404, "此周期下没有该来源")
-        if source.actual_grade != payload.actual_grade and session.scalar(select(Template.id).where(Template.source_id == source_id).limit(1)):
-            raise HTTPException(409, '已有装备引用此来源，品级已锁定。可新增来源并更正装备。')
-        before = dump(source)
-        for key, value in payload.model_dump(exclude={'expected_version', 'request_id'}).items():
-            setattr(source, key, value)
-        session.execute(update(Cycle).where(Cycle.id == cycle_id).values(version=Cycle.version + 1))
-        audit(session, "edit_source", source.id, before, dump(source))
-        session.commit()
-        return dump(source)
-
-    @app.delete("/api/cycles/{cycle_id}/sources/{source_id}")
-    def delete_source(cycle_id: str, source_id: str, expected_version: int = Query(ge=0), session: Session = WRITE):
-        cycle = require(session, Cycle, cycle_id)
-        if cycle.archived:
-            raise HTTPException(409, '归档周期只读，请先恢复再编辑')
-        if cycle.version != expected_version:
-            raise HTTPException(409, '周期配置已变化，请重新读取后编辑')
-        source = require(session, Source, source_id)
-        if source.cycle_id != cycle_id:
-            raise HTTPException(404, '此周期下没有该来源')
-        if session.scalar(select(Template.id).where(Template.source_id == source_id).limit(1)):
-            raise HTTPException(409, '已有装备引用此来源，可停用以从录入列表隐藏')
-        audit(session, 'delete_source', source_id, dump(source), None)
-        session.delete(source)
-        cycle.version += 1
-        session.commit()
-        return {'deleted': True}
+    @app.post("/api/template-origins")
+    def template_origins(names: list[str], session: Session = DB):
+        if len(names) > 12 or any(not name or len(name) > 100 for name in names):
+            raise HTTPException(422, '请核对装备名称')
+        query = select(Template.name, Template.equipment_type, Template.actual_grade,
+                       Template.cycle_origin_id).where(Template.name.in_(names)).distinct()
+        return [dict(row) for row in session.execute(query).mappings()]
 
     @app.get("/api/templates")
     def templates(equipment_type: str | None = None, include_history: bool = True, session: Session = DB):
         query = (select(Template, CycleBaseStat.constitution, Cycle.socket_exempt_types)
-                 .join(Source, Source.id == Template.source_id).join(Cycle, Cycle.id == Source.cycle_id)
+                 .join(Cycle, Cycle.id == Template.cycle_origin_id)
                  .outerjoin(CycleBaseStat, BASE_STAT_MATCH))
         if equipment_type:
             query = query.where(Template.equipment_type == equipment_type)
@@ -346,7 +294,7 @@ def create_app(data_dir: Path | None = None):
                 select(WarehouseStack.config_id).where(WarehouseStack.quantity > 0), select(RaidDrop.config_id))
             query = query.where(Template.id.in_(select(EquipmentConfig.template_id).where(EquipmentConfig.id.in_(held))))
         return [template_snapshot(template, base, available) for template, base, available in session.execute(
-            query.order_by(Source.actual_grade.desc(), Template.id))]
+            query.order_by(Template.actual_grade.desc(), Template.id))]
 
     @app.post("/api/templates", status_code=201)
     def add_template(payload: TemplateInput, session: Session = WRITE):
@@ -366,7 +314,7 @@ def create_app(data_dir: Path | None = None):
         return {"workspace": read_workspace(session, raid_cd.utc_now()),
                 "daily": read_daily(session, account_id, include_gaps=gaps),
                 "matrix": read_matrix(session, account_id, True),
-                "sources": all_sources(session)}
+                "grades": grades(session)}
 
     @app.get("/api/receipts/{request_id}")
     def receipt(request_id: str, account_id: str | None = None, session: Session = DB):
@@ -434,12 +382,7 @@ def create_app(data_dir: Path | None = None):
         if replay is not None:
             return replay
         worn = writable_slot(session, account_id, character_id, slot)
-        config = session.get(EquipmentConfig, worn.config_id) if worn.config_id else None
-        previous = session.get(Template, config.template_id) if config else None
-        current_source = previous.source_id if previous else None
-        template = require(session, Template, payload.template_id) if payload.template_id else create_template(session, payload.equipment, current_source)
-        if not template.source.active and template.source_id != current_source:
-            raise HTTPException(409, '此来源已停用，请选择仍在使用的来源')
+        template = require(session, Template, payload.template_id) if payload.template_id else create_template(session, payload.equipment)
         if template.equipment_type != equipment_type(slot):
             raise HTTPException(422, "装备模板与角色部位不匹配")
         config = create_config(session, template, payload.choices)

@@ -667,3 +667,8 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .stock-cell { position:relative; }
 .stock-cell:has(.stock-quick) .stock-entry { padding-right:64px; }
 .stock-quick { position:absolute; right:3px; top:3px; min-height:22px; padding:2px 5px; font-size:var(--detail-size); }
+
+.batch-inline.batch-source input[type=number] { flex:1; min-width:74px; max-width:126px; }
+.batch-common-source input, .my-import .batch-toolbar input[type=number] { width:96px; }
+.batch-inline select { min-width:0; text-overflow:ellipsis; }
+.my-import .batch-toolbar select { max-width:134px; }

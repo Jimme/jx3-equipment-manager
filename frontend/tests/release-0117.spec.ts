@@ -11,18 +11,14 @@ test('宽屏矩阵、改善候选及仓库整批校验', async ({ page, request 
   const cycle = await write('cycles', { name: '示意周期' });
   const account = await write('accounts', { name: '宽屏示例' });
   const base = 'accounts/' + account.id;
-  const sources = [];
-  for (const [name, short_label, actual_grade] of [['十人','10',965],['普通','pt',1110],['英雄','yx',1200]]) {
-    const source = await write('cycles/' + cycle.id + '/sources', { name, short_label, actual_grade, source_type:'测试' });
-    sources.push(source.id);
-  }
+  const grades=[965,1110,1200];
   await write(base + '/preferences', { target_grade:1110, comparison_mode:'combined' }, 'PATCH');
   const slots = 'hat chest belt weapon ranged wrist legs feet necklace pendant ring1 ring2'.split(' ');
   for (const [j, name] of ['明月','暮雪','青山'].entries()) {
     const c = await write(base + '/characters', { name, sort_order:j });
     for (const [i, slot] of slots.entries()) {
       const equipment = { equipment_type:slot.startsWith('ring') ? 'ring' : slot,
-        source_id:sources[(i+j) % 3], has_constitution_socket:i < 10 && i % 3 !== 2, green_stats_ok:i % 2 === 0 };
+        cycle_origin_id:cycle.id,actual_grade:Number(grades[(i+j) % 3]), has_constitution_socket:i < 10 && i % 3 !== 2, green_stats_ok:i % 2 === 0 };
       if ((i+j) % 7 !== 5) await write(base + '/characters/' + c.id + '/equipment/' + slot, { expected_version:0, equipment }, 'PUT');
       if ((i+j) % 3 !== 2) await write(base + '/warehouse', { equipment, quantity:j+1, request_id:crypto.randomUUID() });
       if (!j && i % 3 === 1) await write(base + '/drops', { equipment, quantity:1, request_id:crypto.randomUUID() });
@@ -99,7 +95,7 @@ test('宽屏矩阵、改善候选及仓库整批校验', async ({ page, request 
 test('进度冲突仅补读一次，批量核对只刷新未修改行', async ({ page, request }) => {
   const post = async (path:string, data:object) => (await request.post('/api/' + path, { data })).json();
   const cycle = await post('cycles', {name:'核对周期'});
-  const source = await post('cycles/' + cycle.id + '/sources', {source_type:'测试', name:'核对来源', short_label:'核', actual_grade:1110});
+  const source = {id:'1110'};
   const account = await post('accounts', {name:'核对账号'});
   const base = 'accounts/' + account.id;
   const role = await post(base + '/characters', {name:'核对角色'});
@@ -117,16 +113,16 @@ test('进度冲突仅补读一次，批量核对只刷新未修改行', async ({
   expect(paths.filter(p=>p.endsWith('/raid-progress'))).toHaveLength(1);
   await page.getByRole('button',{name:'核对角色 批量录入装备'}).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('上衣批量来源').selectOption(source.id);
+  await dialog.getByLabel('上衣批量品级').fill(source.id);
   await dialog.getByLabel('上衣更多属性').click();
   await dialog.getByLabel('上衣批量体质覆盖').fill('-1');
   await dialog.getByLabel('上衣更多属性').click();
   await dialog.getByText(/对勾选行统一设置/).click();
-  const equipment = { source_id:source.id,equipment_type:'hat',has_constitution_socket:true,green_stats_ok:true };
+  const equipment = { cycle_origin_id:cycle.id,actual_grade:Number(source.id),equipment_type:'hat',has_constitution_socket:true,green_stats_ok:true };
   expect((await request.put('/api/' + base + '/characters/' + role.id + '/equipment/hat', {data:{expected_version:0,equipment}})).ok()).toBe(true);
   await dialog.getByText('读取最新状态核对').click();
-  await expect(dialog.getByLabel('帽子批量来源')).toHaveValue(source.id);
-  await expect(dialog.getByLabel('上衣批量来源')).toHaveValue(source.id);
+  await expect(dialog.getByLabel('帽子批量品级')).toHaveValue(source.id);
+  await expect(dialog.getByLabel('上衣批量品级')).toHaveValue(source.id);
   await dialog.getByText('预览整批更改').click();
   await expect(dialog.getByLabel('上衣批量体质覆盖')).toHaveValue('-1');
   await dialog.getByLabel('勾选上衣').uncheck();

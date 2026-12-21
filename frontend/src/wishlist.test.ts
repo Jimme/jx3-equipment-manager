@@ -3,7 +3,7 @@ import { allocate, characterLabels, matches, shareText, type Need, type Supply }
 import type { Data, InventoryItem, Template } from './types';
 
 function need(id: string, socket=true, green=true, type='hat'): Need {
-  return { id, character:id, name:id, source:'test', grade:100, socket, showSocket:socket && type !== 'ring',
+  return { id, character:id, name:id, grade:100, socket, showSocket:socket && type !== 'ring',
     green, type, slot:type, label:type === 'ring' ? '戒指' : '帽子' };
 }
 function stock(socket=true, green=true, quantity=1, type='hat', grade=100): Supply {

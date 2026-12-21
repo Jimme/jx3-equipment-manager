@@ -17,7 +17,7 @@ from .database import backup_database
 from .domain import SLOTS
 from .models import (Account, Character, Cycle, CycleBaseStat, CycleBuffThreshold, CycleChangePreview,
                      CycleEnchantStat, CycleRainbowStat, CycleRefineStat, CycleStoneStat,
-                     EquipmentConfig, RaidDrop, Source, Template, WarehouseStack, Workspace, WornEquipment)
+                     EquipmentConfig, RaidDrop, Template, WarehouseStack, Workspace, WornEquipment)
 from .schemas import (BaseStatInput, BuffThresholdInput, CycleArchiveInput, CycleCopyInput,
                       CycleCsvPreviewInput, CycleTablePreviewInput, EnchantStatInput,
                       RainbowStatInput, RefineStatInput, StoneStatInput)
@@ -151,7 +151,7 @@ def impact_for(session, cycle_id, kind, changes, references=None):
         after = change['after']['constitution'] if change['after'] else None
         if before != after:
             affected[(row['actual_grade'], row['equipment_type'])] = (before, after)
-    templates = {t.id: t for t in session.scalars(select(Template).join(Source).where(Source.cycle_id == cycle_id, Template.base_constitution_override.is_(None))) if (t.actual_grade, t.equipment_type) in affected}
+    templates = {t.id: t for t in session.scalars(select(Template).where(Template.cycle_origin_id == cycle_id, Template.base_constitution_override.is_(None), Template.catalog_constitution.is_(None))) if (t.actual_grade, t.equipment_type) in affected}
     worn, warehouse, drops = [], [], []
     if templates:
         records = session.execute(select(WornEquipment, Character, EquipmentConfig).join(Character, Character.id == WornEquipment.character_id).join(EquipmentConfig, EquipmentConfig.id == WornEquipment.config_id).where(EquipmentConfig.template_id.in_(templates))).all()
@@ -188,8 +188,7 @@ def socket_scope(session, cycle_id, types):
         for item in session.scalars(select(model)
                 .join(EquipmentConfig, model.config_id == EquipmentConfig.id)
                 .join(Template, EquipmentConfig.template_id == Template.id)
-                .join(Source, Source.id == Template.source_id)
-                .where(Source.cycle_id == cycle_id, Template.equipment_type.in_(types))):
+                .where(Template.cycle_origin_id == cycle_id, Template.equipment_type.in_(types))):
             count = 1 if name == 'worn' else item.quantity
             if count:
                 refs.append((name, json.dumps(dump(item), sort_keys=True)))
@@ -239,9 +238,7 @@ def make_cycle_data_router(engine, read_database):
     @router.get('/{cycle_id}/data')
     def cycle_data(cycle_id: str, session: Session = READ):
         cycle = require(session, Cycle, cycle_id)
-        referenced = select(Template.id).where(Template.source_id == Source.id).exists()
-        rows = session.execute(select(Source, referenced).where(Source.cycle_id == cycle_id).order_by(Source.name, Source.id))
-        return {'cycle': dump(cycle), 'sources': [{**dump(s), 'referenced': used} for s, used in rows],
+        return {'cycle': dump(cycle),
                 'tables': {kind: rows_for(session, cycle_id, kind) for kind in SPECS}}
 
     @router.get('/{cycle_id}/base-stat')
@@ -281,14 +278,11 @@ def make_cycle_data_router(engine, read_database):
         cycle = require(session, Cycle, cycle_id)
         check_version(cycle, payload.expected_version)
         counts = {kind: len(rows_for(session, cycle_id, kind)) for kind in SPECS}
-        allowed = set(session.scalars(select(Source.id).where(Source.cycle_id == cycle_id)))
-        if not payload.source_ids <= allowed:
-            raise HTTPException(422, '请选择该周期的来源')
         prune_previews(session, CycleChangePreview)
-        token = CycleChangePreview(id=new_id(), cycle_id=cycle_id, expected_version=cycle.version, kind='copy', rows_json=json.dumps({'name': payload.name, 'source_ids': sorted(payload.source_ids)}, ensure_ascii=False), created_at=datetime.now(timezone.utc).isoformat(), result_json=None)
+        token = CycleChangePreview(id=new_id(), cycle_id=cycle_id, expected_version=cycle.version, kind='copy', rows_json=json.dumps({'name': payload.name}, ensure_ascii=False), created_at=datetime.now(timezone.utc).isoformat(), result_json=None)
         session.add(token)
         session.commit()
-        return {'preview_id': token.id, 'kind': 'copy', 'name': payload.name, 'sources': len(payload.source_ids), 'table_counts': counts, 'message': '复制所选来源和数值配置，并切换到新周期。仍启用的旧来源可继续选择。'}
+        return {'preview_id': token.id, 'kind': 'copy', 'name': payload.name, 'table_counts': counts, 'message': '复制数值配置和免孔设置，并切换到新周期。'}
 
     @router.post('/{cycle_id}/changes/{preview_id}/apply')
     def apply_preview(cycle_id: str, preview_id: str, session: Session = WRITE):
@@ -325,10 +319,6 @@ def make_cycle_data_router(engine, read_database):
             copied = Cycle(id=new_id(), name=rows['name'], archived=False, version=0, copied_from_id=cycle_id, has_constitution_sockets=cycle.has_constitution_sockets, socket_exempt_types=cycle.socket_exempt_types)
             session.add(copied)
             session.flush()
-            for source in session.scalars(select(Source).where(Source.cycle_id == cycle_id, Source.id.in_(rows['source_ids']))):
-                values = dump(source)
-                values.update(id=new_id(), cycle_id=copied.id)
-                session.add(Source(**values))
             for kind, (model, _, _, _) in SPECS.items():
                 for row in rows_for(session, cycle_id, kind):
                     session.add(model(cycle_id=copied.id, **row))

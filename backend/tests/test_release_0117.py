@@ -34,11 +34,9 @@ def test_batch_query_budget_and_rollback(client, setup):
 def test_gaps_minimal_and_reference_status(client, setup):
     base = path(setup)
     cycle_path = '/api/cycles/' + setup['cycle']['id'] + '/data'
-    assert not client.get(cycle_path).json()['sources'][0]['referenced']
     for i in range(12):
         add(client, setup, note=str(i))
         add(client, setup, 'drops', note=str(i))
-    assert client.get(cycle_path).json()['sources'][0]['referenced']
     client.patch(base + '/preferences', json={'target_grade': 1110})
     full = client.get(base + '/daily')
     small = client.get(base + '/daily?skip_unconfigured_gaps=true&gaps_only=true')

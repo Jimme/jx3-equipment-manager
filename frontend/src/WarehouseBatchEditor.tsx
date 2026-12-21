@@ -1,13 +1,15 @@
+import {baseSummary} from './BatchChanges';
+import {GradeOptions,Origin} from './GradeFields';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api, optionalInteger } from './api';
-import { availableSources, equipmentInput, fieldsFor, focusBatchDetail, invalidDetail, rowSourcesFor, socketApplicable, sourceLabel, type Fields } from './batchFields';
+import { equipmentInput, fieldsFor, focusBatchDetail, invalidDetail, socketApplicable, type Fields } from './batchFields';
 import { ChoicesFields, choiceSummary, draftChoices, serializeChoices, type ChoicesDraft } from './ChoicesFields';
 import { requestId } from './requestId';
-import type { DailyData, Data, EquipmentChoices, InventoryItem, Template, Run, Source, Workspace } from './types';
+import type { DailyData, Data, EquipmentChoices, InventoryItem, Template, Run, Workspace } from './types';
 
 type Row = {
   id: string; original?: InventoryItem; type: string; selected: boolean; changed: boolean;
-  fields: Fields; choices: ChoicesDraft; quantity: string; sourceOverride: boolean;
+  fields: Fields; choices: ChoicesDraft; quantity: string; gradeOverride: boolean;
 };
 type Configuration = { equipment: Template; choices: EquipmentChoices };
 type Preview = { preview_id: string; unchanged: boolean; added: number; changes: {
@@ -18,7 +20,7 @@ type Preview = { preview_id: string; unchanged: boolean; added: number; changes:
 function stockRow(item: InventoryItem): Row {
   return { id: item.id, original: item, type: item.equipment.equipment_type, selected: false, changed: false,
     fields: fieldsFor(item.equipment), choices: draftChoices(item.choices),
-    quantity: String(item.quantity), sourceOverride: false };
+    quantity: String(item.quantity), gradeOverride: false };
 }
 
 export function WarehouseBatchEditor({ data, run, pending, close, savedClose, onDirty }: {
@@ -26,7 +28,7 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
 }) {
   const [working, setWorking] = useState(data);
   const [rows, setRows] = useState(() => data.daily!.warehouse.map(stockRow));
-  const [commonSource, setCommonSource] = useState('');
+  const [commonGrade,setCommonGrade] = useState('');
   const [newType, setNewType] = useState('hat');
   const [filterGrade, setFilterGrade] = useState('');
   const [filterType, setFilterType] = useState('');
@@ -37,8 +39,6 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
   const [details, setDetails] = useState<string | null>(null);
   const endpoint = `/accounts/${data.accountId}/warehouse-batch`;
   const latest = useMemo(() => new Map(working.daily!.warehouse.map(item => [item.id, item])), [working.daily]);
-  const activeSources = useMemo(() => availableSources(working), [working]);
-  const sourceById = useMemo(() => new Map(working.sources.map(source => [source.id, source])), [working.sources]);
   const types = working.workspace.slots.filter(slot => slot.key !== 'ring2').map(slot => slot.key === 'ring1' ? { key: 'ring', name: '戒指' } : slot);
   const names = new Map(types.map(type => [type.key, type.name]));
   const position = new Map(types.map((type, index) => [type.key, index]));
@@ -60,9 +60,9 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
   function field(row: Row, values: Partial<Fields>) {
     update(row, { fields: { ...row.fields, ...values } });
   }
-  function adoptCommon(row: Row, sourceId: string): Row {
-    if (!sourceId || row.sourceOverride || row.fields.source_id === sourceId) return row;
-    return { ...row, fields: { ...row.fields, source_id: sourceId }, changed: true };
+  function adoptCommon(row: Row, gradeId: string): Row {
+    if (!gradeId || row.gradeOverride || row.fields.grade === gradeId) return row;
+    return { ...row, fields: { ...row.fields, catalog_constitution:null, base_constitution_override:'', grade: gradeId }, changed: true };
   }
   function selectStock(ids: Set<string>, entire = false) {
     setWhole(entire);
@@ -70,13 +70,13 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
     setRows(old => old.map(row => {
       if (!row.original) return row;
       if (!ids.has(row.id)) return { ...row, selected: false };
-      return { ...adoptCommon(row, commonSource), selected: true };
+      return { ...adoptCommon(row, commonGrade), selected: true };
     }));
   }
   function addRows(keys: string[]) {
     setRows(old => [...old, ...keys.map(type => adoptCommon({ id: requestId(), type, selected: true, changed: true,
-      fields: fieldsFor(null), choices: draftChoices(), quantity: '1', sourceOverride: false,
-    }, commonSource))]);
+      fields: {...fieldsFor(null),cycle_origin_id:working.cycleId}, choices: draftChoices(), quantity: '1', gradeOverride: false,
+    }, commonGrade))]);
   }
   const remaining = rows.filter(row => !row.selected && row.changed).length;
   const [partial, setPartial] = useState(false);
@@ -96,9 +96,9 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
     setAllStock(null);
   }, [partial]);
   async function reread() {
-    const [daily, workspace, sources] = await Promise.all([api<DailyData>(`/accounts/${data.accountId}/daily?include_gaps=false`), api<Workspace>('/workspace'), api<Source[]>('/sources')]);
+    const [daily, workspace, grades] = await Promise.all([api<DailyData>(`/accounts/${data.accountId}/daily?include_gaps=false`), api<Workspace>('/workspace'), api<number[]>('/grades')]);
     if (!workspace.accounts.some(account => account.id === data.accountId && !account.archived)) throw new Error('账号已移除或归档，请保留草稿并返回核对');
-    setWorking(old => ({ ...old, daily, workspace, sources }));
+    setWorking(old => ({ ...old, daily, workspace, grades }));
     const current = new Map(daily.warehouse.map(item => [item.id, item]));
     setRows(old => {
       const previous = new Set(old.map(row => row.id));
@@ -112,10 +112,10 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
     if (!config) return '新库存';
     const item = config.equipment;
     const hole = socketApplicable(item.equipment_type) ? (item.has_constitution_socket ? '有孔' : '无孔') : '孔不适用';
-    return <><strong>{names.get(item.equipment_type)} · {item.actual_grade} 品 · {item.source_name}</strong>
+    return <><strong>{names.get(item.equipment_type)} · {item.actual_grade} 品</strong>
       <small>{working.workspace.cycles.find(cycle => cycle.id === item.cycle_origin_id)?.name} · {hole} · {item.green_stats_ok ? '绿字达标' : '绿字未达标'}</small>
       <small>{choiceSummary(config.choices, item.equipment_type === 'weapon')}</small>
-      <small>名称 {item.name || '未填'} · 基础体质覆盖 {item.base_constitution_override ?? '按周期默认'}{item.note && ` · ${item.note}`}</small></>;
+      <small>名称 {item.name || '未填'} · 基础体质 {baseSummary(item)}{item.note && ` · ${item.note}`}</small></>;
   }
   if (preview) return <section aria-label="仓库批量预览">
     {remaining > 0 && <p className="replacement-note">另有 {remaining} 行未选草稿，保存后保留在此窗口。</p>}
@@ -139,10 +139,10 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
       requestAnimationFrame(() => document.getElementById('qty-' + invalidQuantity.id)?.focus());
       return;
     }
-    const missingSource = changes.find(row => !row.fields.source_id);
-    if (missingSource) {
+    const missingGrade = changes.find(row => !row.fields.grade);
+    if (missingGrade) {
       setFilterType(''); setFilterGrade('');
-      requestAnimationFrame(() => (document.getElementById('source-' + missingSource.id) as HTMLSelectElement | null)?.reportValidity());
+      requestAnimationFrame(() => (document.getElementById('source-' + missingGrade.id) as HTMLInputElement | null)?.reportValidity());
       return;
     }
     void run(async () => {
@@ -156,18 +156,22 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
       }
       const next = await api<Preview>(endpoint + '/preview', 'POST', { all_stock: whole ? allStock : null, rows: changes.map(row => ({
         item_id: row.original?.id ?? null, expected_version: row.original?.version ?? null, quantity: optionalInteger(row.quantity),
-        equipment: equipmentInput(row.fields, row.type, sourceById.get(row.fields.source_id)?.actual_grade), choices: serializeChoices(row.choices),
+        equipment: equipmentInput(row.fields, row.type), choices: serializeChoices(row.choices),
       })) });
       setOperation(requestId()); setPreview(next);
     }, '', undefined, false);
   }}>
     <fieldset disabled={pending}>
       <div className="batch-toolbar">
-        <label className="batch-common-source">统一来源<select aria-label="统一来源" value={commonSource} onChange={e => {
+        <GradeOptions data={working}/><label className="batch-common-source">统一品级<input type="number" list="used-grades" min="1" max="2147483647" aria-label="统一品级" value={commonGrade} onChange={e=>{
           const value = e.target.value;
-          setCommonSource(value);
+          setCommonGrade(value);
           if (value) setRows(old => old.map(row => row.selected ? adoptCommon(row, value) : row));
-        }}><option value="">请选择来源</option>{activeSources.map(source => <option key={source.id} value={source.id}>{sourceLabel(working, source)}</option>)}</select></label>
+        }}/></label>
+        {working.workspace.cycles.length>1 && <label>统一原周期<select value="" onChange={e=>{
+          const id=e.target.value;
+          if(id) setRows(old=>old.map(row=>row.selected?{...row,changed:true,fields:{...row.fields,cycle_origin_id:id}}:row));
+        }}><option value="">应用到选中行</option>{working.workspace.cycles.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
         <button type="button" disabled={!latest.size} onClick={() => selectStock(new Set(latest.keys()), true)}>选择全仓</button>
         <button type="button" onClick={() => addRows(types.map(type => type.key))}>新增各部位一行</button>
         <label>新增部位<select value={newType} onChange={e => setNewType(e.target.value)}>{types.map(type => <option key={type.key} value={type.key}>{type.name}</option>)}</select></label>
@@ -182,30 +186,28 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
       <p className="hint">已选 {selected.length} 行，{invalidQuantity ? <span role="alert" className="error">{names.get(invalidQuantity.type)}件数待校验，请填写范围内的正整数</span> : `共 ${selected.reduce((total, row) => total + Number(row.quantity), 0)} 件`}{hidden > 0 && `，含 ${hidden} 个筛选隐藏项`}{whole && !allStock && '。已读取最新记录，请重新选择全仓。'}</p>
       <div className="batch-scroll"><table className="daily-table batch-table warehouse-batch-table">
         <colgroup><col className="batch-part-col"/><col/><col className="batch-grade-col"/><col className="batch-quantity-col"/><col className="batch-check-col"/><col className="batch-check-col"/></colgroup>
-        <thead><tr><th>部位／装备</th><th>来源</th><th>品级</th><th>件数</th><th>有体质孔</th><th>绿字达标</th></tr></thead>
+        <thead><tr><th>部位／装备</th><th>品级</th><th>原周期</th><th>件数</th><th>有体质孔</th><th>绿字达标</th></tr></thead>
         <tbody>{visible.map(row => {
           const name = names.get(row.type)!;
           const item = latest.get(row.id);
           const conflict = row.original && item?.version !== row.original.version;
           const required = row.selected && row.changed;
-          const source = sourceById.get(row.fields.source_id);
-          const rowSources = rowSourcesFor(activeSources, row.original && sourceById.get(row.original.equipment.source_id));
           return <Fragment key={row.id}><tr className={conflict ? 'batch-conflict' : required ? 'batch-changed' : undefined}>
             <th><div className="batch-inline"><label className="check batch-part"><input type="checkbox" checked={row.selected} onChange={e => {
               const checked = e.target.checked;
               if (row.original) { setWhole(false); setAllStock(null); }
-              update(row, { ...(checked ? adoptCommon(row, commonSource) : row), selected: checked }, false);
-            }}/>{name}</label>{row.original ? <small className="batch-current">{row.original.label} · {row.original.equipment.actual_grade}</small>
+              update(row, { ...(checked ? adoptCommon(row, commonGrade) : row), selected: checked }, false);
+            }}/>{name}</label>{row.original ? <small className="batch-current">{row.original.label}</small>
               : <button type="button" className="quiet-button batch-more" onClick={() => setRows(old => old.filter(item => item.id !== row.id))}>移除</button>}</div>
               {conflict && <small>{item ? `最新 ${item.quantity} 件` : '库存已耗尽或移除'} {item && <button type="button" onClick={() => update(row, { original: item }, false)}>核对后采用最新件数上限</button>}</small>}
             </th>
-            <td><div className="batch-inline batch-source"><select id={'source-' + row.id} aria-label={`${name}仓库来源`} required={required} value={row.fields.source_id} onChange={e => {
-              update(row, { sourceOverride: true, fields: { ...row.fields, source_id: e.target.value } });
-            }}><option value="">请选择来源</option>{rowSources.map(item => <option key={item.id} value={item.id}>{sourceLabel(working, item)}</option>)}</select>
+            <td><div className="batch-inline batch-source"><input type="number" list="used-grades" min="1" max="2147483647" id={'source-' + row.id} aria-label={name+'仓库品级'} required={required} value={row.fields.grade} onChange={e=>{
+              update(row, { gradeOverride: true, fields: { ...row.fields, catalog_constitution:null, base_constitution_override:'', grade: e.target.value } });
+            }}/>
               <button className="quiet-button batch-more" type="button" aria-label={`${name}更多属性`} aria-expanded={details === row.id} onClick={() => setDetails(open => open === row.id ? null : row.id)}>更多</button>
             </div></td>
-            <td><div className="batch-inline"><span aria-label={`${name}仓库品级`}>{source?.actual_grade ?? '—'}</span>
-              {row.sourceOverride && commonSource && <button type="button" className="quiet-button" onClick={() => update(row, adoptCommon({ ...row, sourceOverride: false, selected: true }, commonSource))}>恢复统一</button>}</div></td>
+            <td><div className="batch-inline"><Origin data={working} label={name+'原周期'} value={row.fields.cycle_origin_id} change={id=>update(row,{fields:{...row.fields,cycle_origin_id:id}})}/>
+              {row.gradeOverride && commonGrade && <button type="button" className="quiet-button" onClick={() => update(row, adoptCommon({ ...row, gradeOverride: false, selected: true }, commonGrade))}>恢复统一</button>}</div></td>
             <td><div className="batch-inline"><input id={'qty-' + row.id} aria-invalid={invalidQuantity?.id === row.id} aria-label={`${name}仓库件数`} required={required} type="number" min="1" max={item?.quantity ?? row.original?.quantity ?? 2147483647} value={row.quantity} onChange={e => update(row, { quantity: e.target.value })}/>{row.original && <small className="batch-current">/ {row.original.quantity}</small>}</div></td>
             <td className="batch-check">{socketApplicable(row.type) ? <input aria-label={`${name}仓库体质孔`} type="checkbox" checked={row.fields.has_constitution_socket === 'true'} onChange={e => field(row, { has_constitution_socket: String(e.target.checked) })}/> : <small>不适用</small>}</td>
             <td className="batch-check"><input aria-label={`${name}仓库绿字`} type="checkbox" checked={row.fields.green_stats_ok === 'true'} onChange={e => field(row, { green_stats_ok: String(e.target.checked) })}/></td>
@@ -213,7 +215,7 @@ export function WarehouseBatchEditor({ data, run, pending, close, savedClose, on
             <label>名称<input maxLength={100} value={row.fields.name} onChange={e => field(row, { name: e.target.value })}/></label>
             <label>基础体质覆盖<input type="number" min="0" max="2147483647" value={row.fields.base_constitution_override} onChange={e => field(row, { base_constitution_override: e.target.value })}/></label>
             <label>备注<input maxLength={2000} value={row.fields.note} onChange={e => field(row, { note: e.target.value })}/></label>
-          </div><ChoicesFields value={row.choices} onChange={choices => update(row, { choices })} weapon={row.type === 'weapon'} cycleId={source?.cycle_id ?? ''} equipmentType={row.type}/></td></tr>}</Fragment>;
+          </div><ChoicesFields value={row.choices} onChange={choices => update(row, { choices })} weapon={row.type === 'weapon'} cycleId={row.fields.cycle_origin_id} equipmentType={row.type}/></td></tr>}</Fragment>;
         })}</tbody>
       </table></div>
     </fieldset>

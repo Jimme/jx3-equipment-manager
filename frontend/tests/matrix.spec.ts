@@ -1,7 +1,6 @@
-import { selectSource } from './sourceFixture';
 import { expect, test } from '@playwright/test';
 
-test('空白工作空间、录入、比较、来源快照与 1/3/6 角色及窄屏', async ({ page, request }) => {
+test('空白工作空间、录入、比较、原周期保留与 1/3/6 角色及窄屏', async ({ page, request }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
@@ -47,20 +46,13 @@ test('空白工作空间、录入、比较、来源快照与 1/3/6 角色及窄�
     }
   }
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
-  await page.getByRole('button', { name: '周期与来源', exact: true }).click();
+  await page.getByRole('button', { name: '装备周期', exact: true }).click();
   if (!(await dialog.getByLabel('周期名称').isVisible())) await dialog.getByRole('button', { name: '＋ 新建周期', exact: true }).click();
   await dialog.getByLabel('周期名称').fill('浏览器测试周期');
   await dialog.getByRole('button', { name: '创建周期', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: '当前周期：浏览器测试周期' })).toBeVisible();
   await expect(dialog.getByLabel('周期名称')).toHaveCount(0);
   await expect(dialog.getByLabel('来源名称', { exact: true })).toHaveCount(0);
-  await dialog.getByRole('button', { name: '＋ 添加来源', exact: true }).click();
-  await expect(dialog.getByLabel('来源类型')).toHaveCount(0);
-  await dialog.getByLabel('来源名称', { exact: true }).fill('测试普通来源');
-  await dialog.getByLabel('来源简称', { exact: true }).fill('pt');
-  await dialog.getByLabel('来源真实品级').fill('1110');
-  await dialog.getByRole('button', { name: '保存来源', exact: true }).click();
-  await expect(dialog.getByText('pt · 1110 品')).toBeVisible();
   await expect(dialog.getByLabel('来源名称', { exact: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await page.getByLabel('目标真实品级', { exact: true }).fill('1110');
@@ -69,15 +61,15 @@ test('空白工作空间、录入、比较、来源快照与 1/3/6 角色及窄�
   await page.getByRole('button', { name: '测试角色1 帽子', exact: true }).click();
   await expect(dialog.getByLabel('基础体质覆盖')).not.toBeVisible();
   await expect(dialog.getByLabel('装备名称', { exact: true })).not.toBeVisible();
-  await selectSource(dialog.getByLabel('来源预设', { exact: true }), '测试普通来源');
+  await dialog.getByLabel('真实品级',{exact:true}).fill('1110');
   await expect(dialog.getByLabel('装备来源名称')).toHaveCount(0);
-  await expect(dialog.getByLabel('真实品级', { exact: true })).toHaveText('1110');
+  await expect(dialog.getByLabel('真实品级', { exact: true })).toHaveValue('1110');
   await dialog.getByRole('group', { name: '是否有体质孔' }).getByRole('radio', { name: '无', exact: true }).check();
   await dialog.getByRole('group', { name: '绿字是否达标' }).getByRole('radio', { name: '达标', exact: true }).check();
   await dialog.getByRole('button', { name: /^保存(装备|记录)$/ }).click();
   await expect(dialog).not.toBeVisible();
   let cell = page.getByRole('button', { name: '测试角色1 帽子', exact: true });
-  await expect(cell).toContainText('pt-+');
+  await expect(cell).toContainText('1110-+');
   await expect(cell).toHaveAccessibleDescription(/待提升/);
   const targetInput = page.getByLabel('目标真实品级', { exact: true });
   await targetInput.fill('1200');
@@ -100,15 +92,7 @@ test('空白工作空间、录入、比较、来源快照与 1/3/6 角色及窄�
   await dialog.getByRole('button', { name: /^保存(装备|记录)$/ }).click();
   await expect(dialog).not.toBeVisible();
   await expect(cell).toHaveAccessibleDescription(/已达标/);
-  await page.getByRole('button', { name: '周期与来源', exact: true }).click();
-  await dialog.getByRole('button', { name: '编辑来源', exact: true }).click();
-  await expect(dialog.getByLabel('来源真实品级')).not.toBeEditable();
-  await expect(dialog).toContainText('品级已锁定');
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: '删除来源', exact: true })).toHaveCount(0);
-  await dialog.getByRole('button', { name: '停用来源' }).click();
-  await dialog.getByRole('button', { name: '恢复来源' }).click();
-  await expect(dialog.getByRole('button', { name: '停用来源' })).toBeVisible();
+  await page.getByRole('button', { name: '装备周期', exact: true }).click();
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(cell).toHaveAccessibleDescription(/1110 品/);
   await page.reload();
@@ -127,7 +111,7 @@ test('空白工作空间、录入、比较、来源快照与 1/3/6 角色及窄�
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await page.getByLabel('游戏账号', { exact: true }).selectOption({ label: '浏览器测试账号' });
   await expect(cell).toHaveAccessibleDescription(/1110 品/);
-  await page.getByRole('button', { name: '周期与来源', exact: true }).click();
+  await page.getByRole('button', { name: '装备周期', exact: true }).click();
   await dialog.getByRole('button', { name: '＋ 新建周期', exact: true }).click();
   await dialog.getByLabel('周期名称').fill('下一测试周期');
   await dialog.getByRole('button', { name: '创建周期', exact: true }).click();
@@ -136,11 +120,11 @@ test('空白工作空间、录入、比较、来源快照与 1/3/6 角色及窄�
   await expect(page.getByLabel('装备周期', { exact: true }).locator('option:checked')).toHaveText('下一测试周期');
   await expect(cell).toHaveAccessibleDescription(/1110 品/);
   await cell.click();
-  await expect(dialog.getByLabel('来源预设').locator('option:checked')).toContainText('浏览器测试周期');
+  await expect(dialog.getByLabel('原周期').locator('option:checked')).toContainText('浏览器测试周期');
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('button', { name: '测试角色2 帽子', exact: true }).click();
   await dialog.getByText('复制已有装备', { exact: true }).click();
-  const copyOption = dialog.getByLabel('从已有模板复制').locator('option').filter({ hasText: '测试普通来源' }).first();
+  const copyOption = dialog.getByLabel('从已有模板复制').locator('option').filter({ hasText: '1110' }).first();
   await expect(copyOption).toBeAttached();
   const templateId = await copyOption.getAttribute('value');
   await dialog.getByLabel('从已有模板复制').selectOption(templateId!);
@@ -164,7 +148,7 @@ test('空白工作空间、录入、比较、来源快照与 1/3/6 角色及窄�
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
   await dialog.screenshot({ path: '../.tools/screenshots/compact-equipment-mobile.png' });
   await expect(page.getByRole('dialog').getByRole('button', { name: /^保存(装备|记录)$/ })).toBeVisible();
-  await selectSource(dialog.getByLabel('来源预设', { exact: true }), '测试普通来源');
+  await dialog.getByLabel('真实品级',{exact:true}).fill('1110');
   await expect(dialog.getByRole('group', { name: '是否有体质孔' })).toHaveCount(0);
   await expect(dialog.getByText('戒指无体质孔', { exact: true })).toBeVisible();
   await dialog.getByRole('group', { name: '绿字是否达标' }).getByRole('radio', { name: '达标', exact: true }).check();

@@ -7,35 +7,9 @@ test('周期设置验收：未保存输入保护、多表草稿及 CSV 替换边
   const cycle = await (await request.post('/api/cycles', { data: { name: '交互审核周期' } })).json();
   const other = await (await request.post('/api/cycles', { data: { name: '交互审核另一周期' } })).json();
   await request.put('/api/workspace/active-cycle', { data: { cycle_id: cycle.id } });
-  const source = await (await request.post(`/api/cycles/${cycle.id}/sources`, { data: { source_type: '其他', name: '原来源', short_label: '原', actual_grade: 1110 } })).json();
-  await request.post(`/api/cycles/${cycle.id}/sources`, { data: { source_type: '其他', name: '另一个来源', short_label: '另', actual_grade: 1110 } });
   await page.goto('/');
-  await page.getByRole('button', { name: '周期与来源', exact: true }).click();
+  await page.getByRole('button', { name: '装备周期', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: '编辑来源', exact: true }).first().click();
-  await dialog.getByLabel('来源名称', { exact: true }).fill('尚未保存的来源');
-  await expect(dialog.getByRole('button', { name: '复制为新周期', exact: true })).toBeDisabled();
-  page.once('dialog', prompt => prompt.dismiss());
-  await dialog.getByRole('button', { name: '编辑来源', exact: true }).last().click();
-  await expect(dialog.getByLabel('来源名称', { exact: true })).toHaveValue('尚未保存的来源');
-  await dialog.getByText('管理周期', { exact: true }).click();
-  await expect(dialog.getByRole('button', { name: '修改周期名称', exact: true })).toBeDisabled();
-  page.once('dialog', prompt => prompt.dismiss());
-  await dialog.getByRole('button', { name: '重新读取', exact: true }).click();
-  await expect(dialog.getByLabel('来源名称', { exact: true })).toHaveValue('尚未保存的来源');
-  page.once('dialog', prompt => prompt.dismiss());
-  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
-  await expect(dialog.getByLabel('来源名称', { exact: true })).toHaveValue('尚未保存的来源');
-  page.once('dialog', prompt => prompt.dismiss());
-  await dialog.getByLabel('查看周期').selectOption(other.id);
-  await expect(dialog.getByLabel('查看周期')).toHaveValue(cycle.id);
-  await dialog.getByRole('button', { name: '数值配置', exact: true }).click();
-  await dialog.getByRole('button', { name: '常用来源', exact: true }).click();
-  await expect(dialog.getByLabel('来源名称', { exact: true })).toHaveValue('尚未保存的来源');
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  expect((await (await request.get(`/api/cycles/${cycle.id}/data`)).json()).sources[0].name).toBe(source.name);
-
-  await dialog.getByRole('button', { name: '数值配置', exact: true }).click();
   await dialog.getByLabel('数值表', { exact: true }).selectOption('stone');
   await dialog.getByLabel('五行石1级体质').fill('0');
   await dialog.getByLabel('数值表', { exact: true }).selectOption('rainbow');
@@ -82,10 +56,7 @@ test('周期设置验收：未保存输入保护、多表草稿及 CSV 替换边
   await dialog.getByRole('button', { name: '关闭', exact: true }).click(); // No dirty prompt after save.
   await expect(dialog).toHaveCount(0);
 
-  await page.getByRole('button', { name: '周期与来源', exact: true }).click();
-  await dialog.getByRole('button', { name: '编辑来源', exact: true }).first().click();
-  await dialog.getByLabel('来源名称', { exact: true }).fill('旧来源草稿');
-  await dialog.getByRole('button', { name: '数值配置', exact: true }).click();
+  await page.getByRole('button', { name: '装备周期', exact: true }).click();
   await dialog.getByLabel('数值表', { exact: true }).selectOption('stone');
   await dialog.getByLabel('五行石1级体质').fill('7');
   await dialog.getByText('管理周期', { exact: true }).click();
@@ -101,8 +72,8 @@ test('周期设置验收：未保存输入保护、多表草稿及 CSV 替换边
   })).json();
   expect((await request.post(`/api/cycles/${cycle.id}/changes/${external.preview_id}/apply`)).ok()).toBeTruthy();
   const latestVersion = (await (await request.get(`/api/cycles/${cycle.id}/data`)).json()).cycle.version;
-  expect((await request.put(`/api/cycles/${cycle.id}/sources/${source.id}`, {
-    data: { source_type: '其他', name: '另一页保存的来源', short_label: '原', actual_grade: 1110, expected_version: latestVersion },
+  expect((await request.put(`/api/cycles/${cycle.id}`, {
+    data: { name: '另一页保存的周期', expected_version: latestVersion },
   })).ok()).toBeTruthy();
   await dialog.getByRole('button', { name: '重试读取', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('本表的已保存数据已变化');
@@ -110,9 +81,5 @@ test('周期设置验收：未保存输入保护、多表草稿及 CSV 替换边
   await expect(dialog.getByRole('button', { name: '预览更改', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: '放弃本表草稿', exact: true }).click();
   await expect(dialog.getByLabel('五行石1级体质')).toHaveValue('8');
-  await dialog.getByRole('button', { name: '常用来源', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('该来源已在别处修改或删除');
-  await expect(dialog.getByLabel('来源名称', { exact: true })).toHaveValue('旧来源草稿');
-  await expect(dialog.getByRole('button', { name: '保存来源', exact: true })).toBeDisabled();
   expect(errors).toEqual([]);
 });

@@ -17,7 +17,6 @@ function operationName(path: string, method: string) {
   if (path.endsWith('/characters')) return '角色创建';
   if (path.endsWith('/accounts')) return '账号创建';
   if (path.endsWith('/cycles')) return '周期创建';
-  if (path.endsWith('/sources')) return '来源创建';
   return '装备或库存操作';
 }
 

@@ -11,7 +11,7 @@ export function CyclePreviewPanel({ cycleId, preview, run, pending, cancel, appl
   const noChange = !copying && changes.length === 0;
   return <section className="cycle-preview" aria-label="变更预览">
     <h3>{copying ? `复制为「${preview.name}」` : `${STAT_LABELS[preview.kind as StatKind]}变更预览`}</h3>
-    {copying ? <><p className="hint">{preview.message}只复制已保存的配置。</p><p>来源 {preview.sources} 项；{Object.entries(preview.table_counts ?? {}).map(([kind,count]) => `${STAT_LABELS[kind as StatKind]} ${count} 行`).join('，')}。</p></> : <>
+    {copying ? <><p className="hint">{preview.message}只复制已保存的配置。</p><p>{Object.entries(preview.table_counts ?? {}).map(([kind,count]) => `${STAT_LABELS[kind as StatKind]} ${count} 行`).join('，')}。</p></> : <>
       <p className="hint">替换本周期的这一张表，其他表不变。空白是未录入，0 是明确为零。</p>
       <p>新增 {preview.counts?.added} 行 · 修改 {preview.counts?.changed} 行 · 删除 {preview.counts?.deleted} 行</p>
       {!!preview.counts?.deleted && <p className="replacement-note">有旧配置将被删除。对应默认值可能变为未知，请核对下表。</p>}

@@ -2,7 +2,7 @@ const keys = ['nPos','dwTabType','dwTabIndex','dwTabSubIndex','nStrengthLevel','
   'nQuality','nStackNum','nDurability','nMaxDurability','dwItemFEAEnchantID','dwTemporaryEnchantID',
   'dwPermanentEnchantID'] as const;
 export type Item = Record<typeof keys[number], number> & { aDiamondEnchant: number[] };
-export type Detail = { id:number; subtype:number; name:string; grade:number; hint:string; socket:boolean|null; green:boolean|null };
+export type Detail = { amounts?:Record<string,number|null>; id:number; subtype:number; name:string; grade:number; hint:string; socket:boolean|null; green:boolean|null };
 export const positions: Record<number, string> = {
   0:'weapon', 1:'weapon', 2:'ranged', 3:'chest', 4:'hat', 5:'necklace', 6:'ring', 7:'ring',
   8:'belt', 9:'pendant', 10:'legs', 11:'feet', 12:'wrist',

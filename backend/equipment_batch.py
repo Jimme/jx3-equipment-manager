@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .database import backup_database
 from .domain import SLOTS, equipment_type, label, socket_applicable, socket_required
 from .inventory import check_version, finish_operation, owned, start_operation
-from .models import WornEquipment, Source, Character, Cycle, DataChangePreview, EquipmentConfig, Template, WarehouseStack
+from .models import WornEquipment, Character, Cycle, CycleBaseStat, DataChangePreview, EquipmentConfig, Template, WarehouseStack
 from .schemas import BatchEquipmentApply, BatchEquipmentInput, EquipmentChoices
 from .services import active_account, choices_for, config_fields, dump, equipment_details, template_fields, new_id, replace_worn, require, writable_slot
 
@@ -30,7 +30,7 @@ def prepare(session, account_id, character_id, payload):
         raise HTTPException(409, '角色已移除或不属于当前账号')
     state = {'account': {'id': account.id, 'archived': account.archived},
              'character': {'id': character.id, 'account_id': character.account_id, 'archived': character.archived},
-             'worn': [], 'stock': {}, 'cycles': {}, 'sources': {}}
+             'worn': [], 'stock': {}, 'cycles': {}}
     rows, changes, needed = [], [], Counter()
     # Keep scoped objects alive in the session identity map through validation.
     slots = list(session.scalars(select(WornEquipment).where(WornEquipment.character_id == character_id)))
@@ -40,9 +40,9 @@ def prepare(session, account_id, character_id, payload):
     ids = {r.config_id for r in slots + stocks if r.config_id}
     existing = session.execute(select(EquipmentConfig, Template).join(Template, Template.id == EquipmentConfig.template_id)
                                .where(EquipmentConfig.id.in_(ids))).all() if ids else []
-    source_ids = {r.equipment.source_id for r in payload.rows if r.equipment} | {t.source_id for _, t in existing}
-    sources = list(session.scalars(select(Source).where(Source.id.in_(source_ids))))
-    cycles = list(session.scalars(select(Cycle).where(Cycle.id.in_({s.cycle_id for s in sources}))))
+    cycle_ids = {r.equipment.cycle_origin_id for r in payload.rows if r.equipment}
+    cycle_ids.update(t.cycle_origin_id for _, t in existing)
+    cycles = list(session.scalars(select(Cycle).where(Cycle.id.in_(cycle_ids))))
     for entry in payload.rows:
         worn = writable_slot(session, account_id, character_id, entry.slot)
         if worn.version != entry.expected_version:
@@ -51,7 +51,6 @@ def prepare(session, account_id, character_id, payload):
         previous = session.get(Template, config.template_id) if config else None
         state['worn'].append(dump(worn))
         stock = None
-        source = None
         if entry.action == 'warehouse':
             stock = owned(session, WarehouseStack, account_id, entry.warehouse_id)
             check_version(stock.version, entry.expected_stock_version)
@@ -61,34 +60,31 @@ def prepare(session, account_id, character_id, payload):
             template = require(session, Template, new_config.template_id)
             choices = entry.choices or EquipmentChoices.model_validate(choices_for(new_config))
             values = dump(template)
-            source = template.source
         elif entry.action in ('edit', 'new'):
             if entry.action == 'edit' and previous is None:
                 raise HTTPException(422, f'{dict(SLOTS)[entry.slot]}没有当前装备，不能纠错')
-            values, source = template_fields(session, entry.equipment, previous.source_id if previous and entry.action == 'edit' else None)
+            values = template_fields(session, entry.equipment)
             choices = entry.choices or (EquipmentChoices.model_validate(choices_for(config)) if entry.action == 'edit' else EquipmentChoices())
         else:
             values, choices = None, None
         if values is not None:
             if values['equipment_type'] != equipment_type(entry.slot):
                 raise HTTPException(422, f'{dict(SLOTS)[entry.slot]}装备部位不匹配')
-            state['sources'][source.id] = dump(source)
-            cycle = require(session, Cycle, source.cycle_id)
+            cycle = require(session, Cycle, values['cycle_origin_id'])
             state['cycles'][cycle.id] = dump(cycle)
             applicable = socket_required(values['equipment_type'], cycle.socket_exempt_types)
             if not socket_applicable(values['equipment_type']):
                 values['has_constitution_socket'] = False
             if values['equipment_type'] != 'weapon' and choices.rainbow.state != 'unknown':
                 raise HTTPException(422, '只有武器可以记录五彩石')
-            after_label = f"{label(source.short_label, values['has_constitution_socket'], values['green_stats_ok'], applicable)} · {source.actual_grade} 品"
+            after_label = f"{label(str(values['actual_grade']), values['has_constitution_socket'], values['green_stats_ok'], applicable)}"
         else:
             after_label = '清除穿戴'
         if previous:
-            state['sources'][previous.source_id] = dump(previous.source)
             cycle = require(session, Cycle, previous.cycle_origin_id)
             state['cycles'][cycle.id] = dump(cycle)
             applicable = socket_required(previous.equipment_type, cycle.socket_exempt_types)
-            before_label = f"{label(previous.short_label, previous.has_constitution_socket, previous.green_stats_ok, applicable)} · {previous.actual_grade} 品"
+            before_label = f"{label(previous.short_label, previous.has_constitution_socket, previous.green_stats_ok, applicable)}"
         else:
             before_label = '未装备'
         unchanged = entry.action == 'clear' and previous is None
@@ -97,13 +93,23 @@ def prepare(session, account_id, character_id, payload):
             previous_values['has_constitution_socket'] = socket_applicable(previous.equipment_type) and previous.has_constitution_socket
             unchanged = all(previous_values[key] == value for key, value in values.items() if key != 'id') and choices.model_dump() == choices_for(config)
         if not unchanged:
-            rows.append((entry, worn, stock, choices, template if stock else None, values, source))
+            rows.append((entry, worn, stock, choices, template if stock else None, values))
             changes.append({'slot': entry.slot, 'name': dict(SLOTS)[entry.slot], 'action': entry.action,
                             'before': before_label, 'after': after_label, 'warehouse_id': stock.id if stock else None,
-                            'before_equipment': equipment_details(dump(previous), previous.source) if previous else None,
-                            'after_equipment': equipment_details(values, source) if source else None,
+                            'before_equipment': equipment_details(dump(previous)) if previous else None,
+                            'after_equipment': equipment_details(values) if values else None,
                             'before_choices': choices_for(config) if config else None,
                             'after_choices': choices.model_dump() if choices else None})
+    # Resolve table values in one read, only when previewing a catalog match.
+    matches = [row['after_equipment'] for row in changes
+               if row['after_equipment'] and row['after_equipment']['catalog_constitution'] is not None]
+    if matches:
+        defaults = {(s.cycle_id, s.actual_grade, s.equipment_type): s.constitution
+                    for s in session.scalars(select(CycleBaseStat).where(
+                        CycleBaseStat.cycle_id.in_(cycle_ids),
+                        CycleBaseStat.actual_grade.in_({m['actual_grade'] for m in matches})))}
+        for item in matches:
+            item['cycle_default'] = defaults.get((item['cycle_origin_id'], item['actual_grade'], item['equipment_type']))
     for stock_id, quantity in needed.items():
         if state['stock'][stock_id]['quantity'] < quantity:
             raise HTTPException(409, f'同一库存需要 {quantity} 件，当前不足；整批未保存')
@@ -111,21 +117,20 @@ def prepare(session, account_id, character_id, payload):
 
 
 def resolve_configs(session, rows):
-    sources = {source.id for *_, source in rows if source}
     templates = {}
-    for template in session.scalars(select(Template).where(Template.source_id.in_(sources),
+    for template in session.scalars(select(Template).where(Template.cycle_origin_id.in_({v['cycle_origin_id'] for *_, v in rows if v}),
             Template.equipment_type.in_({equipment_type(row[0].slot) for row in rows})).order_by(Template.id)):
         fields = dump(template)
         fields.pop('id')
         templates.setdefault(tuple(sorted(fields.items())), template)
     pending = {}
-    for entry, _, _, choices, template, values, source in rows:
-        if not source:
+    for entry, _, _, choices, template, values in rows:
+        if not values:
             continue
         if template is None:
             key = tuple(sorted(values.items()))
             if key not in templates:
-                templates[key] = Template(id=new_id(), source=source, **values)
+                templates[key] = Template(id=new_id(), **values)
                 session.add(templates[key])
             template = templates[key]
         pending[entry.slot] = config_fields(template, choices)
