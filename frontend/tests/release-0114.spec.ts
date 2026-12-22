@@ -38,7 +38,7 @@ test('换周期后可逐行指定原周期和真实品级', async ({ page, reque
   await expect(rows).toHaveCount(12);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(await scroll.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  expect(await scroll.evaluate(node => node.scrollWidth <= node.clientWidth + 2)).toBe(true);
   await page.setViewportSize({ width: 1366, height: 768 });
   await form.getByRole('button', { name: '预览整批更改' }).click();
   await expect(form.getByLabel('角色批量预览')).toContainText('示意旧版');

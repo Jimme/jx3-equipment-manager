@@ -712,3 +712,34 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 @media(max-width:800px){
  .matrix .role-meta {font-size:10px}
 }
+
+/* Daily actions and narrow dialogs */
+.undo-changes { overflow:auto; max-height:55dvh; overflow-wrap:anywhere }
+.transfer-notice { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); z-index:20; width:max-content; max-width:95vw; padding:6px 10px; background:white; border:1px solid var(--line); border-radius:8px; box-shadow:0 2px 14px #142e2926 }
+.remove-actions summary { cursor:pointer; padding:5px; color:var(--muted) }
+.wish-copy { grid-column:1/-1; justify-content:flex-end }
+@media(max-width:940px), (max-height:850px) {
+  dialog[open]:has(.wish,.growth-summary) { max-height:94dvh; padding:10px; scroll-padding-block:54px }
+  dialog:has(.wish,.growth-summary) .dialog-heading { position:sticky; top:-10px; background:white; z-index:5; padding-top:6px }
+  .wish-copy, form:has(.growth-summary) .dialog-actions { position:sticky; bottom:-10px; background:white; padding:6px 0 10px; z-index:4; border-top:1px solid var(--line) }
+  .config-scroll:has(.growth-table) { max-height:none; overflow:visible }
+  .growth-table :is(th,td) { white-space:normal; padding:4px; min-width:0; overflow-wrap:anywhere }
+  .config-table tbody td:first-child { position:sticky; left:0; background:white }
+  .config-table thead th:first-child { left:0; z-index:2 }
+}
+@media(max-width:680px) {
+  .batch-table, .batch-table tbody { display:block; min-width:0 }
+  .batch-table colgroup,.batch-table thead { display:none }
+  .batch-table tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-bottom:1px solid var(--line); padding-block:3px }
+  .batch-table tr > :is(th,td) { min-width:0; border:0; padding:3px; white-space:normal }
+  .batch-table tr > th:first-child { grid-column:span 2; position:static }
+  .batch-table .batch-expanded td { grid-column:1/-1 }
+  .batch-table tr:not(.batch-expanded) > td:nth-child(2) { grid-column:3 }
+  .batch-table tr:not(.batch-expanded) > td:nth-child(3) { grid-column:span 2 }
+  .batch-table .batch-check { grid-row:3 }
+  .batch-table .batch-check:nth-child(5)::before { content:'体质孔 ' }
+  .batch-table .batch-check:nth-child(6)::before { content:'绿字 ' }
+  .warehouse-batch-table td:nth-child(4)::before { content:'件数' }
+  .batch-table .batch-inline { flex-wrap:wrap }
+  .batch-table .batch-inline input[type=number] { min-width:0; width:100%; max-width:100% }
+}

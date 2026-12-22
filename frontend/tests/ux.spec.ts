@@ -142,6 +142,7 @@ test('精简流程：格子选库存、纠错保留附魔、显式换装、单�
   await expect(page.getByRole('region', { name: '装备明细' }).locator('tbody tr')).toHaveCount(23);
   await page.getByRole('button', { name: '共享仓库', exact: true }).click();
   page.once('dialog', prompt => prompt.accept());
+  await page.locator('.remove-actions summary').click();
   await page.getByRole('button', { name: /^删除(库存|整组)/ }).click();
   await expect(page.getByText('共享仓库还没有库存。')).toBeVisible();
   await request.post(`${prefix}/warehouse`, { data: { request_id: crypto.randomUUID(), equipment: { ...equipment, equipment_type: 'ring' }, quantity: 2 } });

@@ -14,7 +14,7 @@ type Match = Pick<Fields,'cycle_origin_id'|'catalog_constitution'|'name'|'green_
 };
 type Draft = {
   item:Item; target:string; marked:boolean; action:'keep'|'edit'|'new'; version:number;
-  choices:ChoicesDraft; note:string; override:string; skipped?:boolean; manualTarget?:boolean; done?:boolean; unchanged?:boolean; cycle?:string;
+  choices:ChoicesDraft; note:string; override:string; overrideFor?:string; previousAction?:Draft["action"]; skipped?:boolean; manualTarget?:boolean; done?:boolean; unchanged?:boolean; cycle?:string;
 };
 type Props = {data:Data; character:Character; pending:boolean; run:Run; savedClose:()=>void; onDirty:(dirty:boolean)=>void; back:()=>void};
 const bool = (value:boolean|null|undefined) => value == null ? '' : String(value);
@@ -185,7 +185,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
     const cell=cells[r.target];
     const old=action==='edit'?cell.equipment:null;
     patch(r,{action,skipped:action==='keep' && r.version===cell.version,unchanged:false,cycle:old?.cycle_origin_id??(r.action==='edit'?undefined:r.cycle),choices:draftChoices(old?cell.choices:null),note:old?.note??'',
-      override:old?.base_constitution_override?.toString()??'',version:cell.version});
+      override:old?.base_constitution_override?.toString()??'',overrideFor:undefined,previousAction:undefined,version:cell.version});
   }
   function chooseTemplate(r:Draft,t:Template) {
     const m=info[itemKey(r.item)];
@@ -261,13 +261,25 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   function finishLater(){
     if(!dirty || window.confirm('放弃尚未保存的草稿并返回装备表？已保存的装备会保留。'))savedClose();
   }
+  function identity(r:Draft) {
+    const m=info[itemKey(r.item)], old=cells[r.target]?.equipment;
+    return JSON.stringify([m.grade,m.name.trim()||old?.name||'']);
+  }
+  function mismatch(r:Draft) {
+    const old=cells[r.target]?.equipment;
+    return r.action==='edit' && old && identity(r)!==JSON.stringify([old.actual_grade,old.name||'']);
+  }
+  function effectiveOverride(r:Draft) {
+    return r.overrideFor ? (r.overrideFor===identity(r)?r.override:'') : mismatch(r)?'':r.override;
+  }
   function fields(r:Draft) {
     const m=info[itemKey(r.item)];
     const old=cells[r.target].equipment;
     const name=m.name.trim() || (r.action==='edit' ? cells[r.target].equipment?.name : '') || '';
     return {...fieldsFor(null),name,grade:String(m.grade),cycle_origin_id:r.cycle??m.cycle_origin_id,catalog_constitution:m.catalog_constitution??(r.action==='edit'&&old&&old.actual_grade===m.grade&&old.name===name?old.catalog_constitution:null),has_constitution_socket:m.has_constitution_socket,
-      green_stats_ok:m.green_stats_ok,note:r.note,base_constitution_override:r.override};
+      green_stats_ok:m.green_stats_ok,note:r.note,base_constitution_override:effectiveOverride(r)};
   }
+  const blockedRows=selected.filter(r=>problem(r)||invalidDetail(fields(r),r.choices,r.target==='weapon'));
   function review() {
     void run(async()=>{
       const changes=selected.map(r=>{
@@ -382,13 +394,18 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
         <td data-label="品级"><input required aria-label={name+'导入品级'} type="number" min="1" max="2147483647" value={m.grade||''} onChange={e=>amend(r,{grade:Number(e.target.value),catalog_constitution:null,origin:'手填'})}/></td>
         <Flags m={m} set={p=>amend(r,{...p,origin:'手填'})} name={name} ring={kind==='ring'} cells/>
         <td className="my-action" data-label="保存方式"><select aria-label={name+'导入处理'} value={r.skipped?'skip':r.action} onChange={e=>{
-          if(r.action!=='keep' && (r.note||r.override||JSON.stringify(r.choices)!==JSON.stringify(draftChoices())) && !window.confirm('切换处理方式将重置本格备注、体质覆盖和附加配置，继续？'))return;
-          if(e.target.value==='skip')selectAction(r,'keep');
-          else if(e.target.value==='keep')patch(r,{skipped:false,action:'keep'});
+          if(e.target.value==='skip'){patch(r,{skipped:true,previousAction:r.action,action:'keep'});return;}
+          if((r.action!=='keep'||r.skipped) && (r.note||r.override||JSON.stringify(r.choices)!==JSON.stringify(draftChoices())) && !window.confirm('切换处理方式将重置本格备注、体质覆盖和附加配置，继续？'))return;
+          if(e.target.value==='keep')patch(r,{skipped:false,action:'keep'});
           else selectAction(r,e.target.value as Draft['action']);
         }}>
           <option value="keep" disabled>未采用</option><option value="skip">跳过 · 保留原件</option><option value="new">{cell.equipment?'换新件':'新增'}</option>
           {cell.equipment&&<option value="edit">纠正同件</option>}</select>
+          {r.skipped&&<button onClick={()=>patch(r,{skipped:false,action:r.previousAction??'keep'})}>撤回跳过</button>}
+          {mismatch(r)&&<small className="my-warning">名称或品级不同，建议换新。纠正沿用原周期、备注与附加配置。
+            {cell.equipment?.base_constitution_override!=null&&<label className="check"><input type="checkbox" checked={effectiveOverride(r)===String(cell.equipment.base_constitution_override)}
+              onChange={e=>patch(r,{override:e.target.checked?String(cell.equipment!.base_constitution_override):'',overrideFor:identity(r)})}/>沿用体质 {cell.equipment.base_constitution_override}</label>}
+          </small>}
           {issue?<button className="my-warning" onClick={()=>{setOpen(key);locate(r);}}>{issue}</button>:
           !r.skipped&&!r.unchanged&&r.action==='keep'&&<button onClick={()=>selectAction(r,'new')}>{cell.equipment?'换新件':'采用'}</button>}</td>
       </tr>{open===key&&<tr className="batch-expanded"><td colSpan={bulk?7:6}>
@@ -403,14 +420,15 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
           <button onClick={()=>resetMatch(r)}>重置候选</button>
           <label>名称<input maxLength={100} value={m.name} placeholder={r.action==='edit'?cell.equipment?.name:undefined} onChange={e=>amend(r,{name:e.target.value,origin:'手填'})}/></label>
           {r.action!=='keep'&&<><label>备注<input maxLength={2000} value={r.note} onChange={e=>patch(r,{note:e.target.value})}/></label>
-          <label>体质覆盖<input type="number" min="0" value={r.override} onChange={e=>patch(r,{override:e.target.value})}/></label></>}</div>
+          <label>体质覆盖<input type="number" min="0" value={effectiveOverride(r)} onChange={e=>patch(r,{override:e.target.value,overrideFor:identity(r)})}/></label></>}</div>
         {r.action!=='keep'&&<ChoicesFields value={r.choices} onChange={choices=>patch(r,{choices})} weapon={kind==='weapon'} cycleId={r.cycle??m.cycle_origin_id} equipmentType={kind}/>}
       </td></tr>}</Fragment>;
     })}</tbody></table></div>
     <div className="dialog-actions">
       <button onClick={finishLater}>{saved.length||!dirty?'完成并返回':'取消导入'}</button>
+      <small>可预览 {selected.length-blockedRows.length} · 待补或核对 {pendingCount+blockedRows.length} · 跳过 {skipped.length}</small>
       {selected.length>0&&<small>其余 {12-selected.length} 格不改动</small>}
-      <button className="primary" disabled={!selected.length} onClick={review}>预览导入 ({selected.length})</button>
+      <button className="primary" disabled={!selected.length} onClick={review}>{blockedRows.length?'预览导入前先核对 '+blockedRows.length+' 项（补齐或跳过）':'预览导入 ('+selected.length+')'}</button>
     </div>
     </fieldset>
   </section>;

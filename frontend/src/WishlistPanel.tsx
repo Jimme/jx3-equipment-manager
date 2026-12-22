@@ -7,7 +7,7 @@ function readRules(key: string): Record<string, Rule> {
   try {
     const value: Record<string, Rule> = JSON.parse(localStorage.getItem(key) || '{}');
     return Object.fromEntries(Object.entries(value).filter(([, r]) =>
-      Number.isInteger(r?.grade) &&
+      Number.isInteger(r?.grade) && r.grade>0 && r.grade<=2147483647 &&
       typeof r.socket === 'boolean' && typeof r.green === 'boolean'));
   } catch { return {}; }
 }
@@ -50,10 +50,16 @@ export function Wishlist({ data, refresh, pending, error }: {
   const text = blocked ? '' : shareText(remaining, format, short, waive) ||
     (skipped ? '除手动排除的部位外，暂无其他需求' : '已选角色均已满足需求');
 
+  function resetRules(targets:string[]) {
+    save(Object.fromEntries(Object.entries(saved).filter(([id])=>!targets.includes(id))));
+  }
   function save(next: Record<string, Rule>) {
     setNotice(undefined);
     setSaved(next);
-    try { localStorage.setItem(key, JSON.stringify(next)); setFailed(false); }
+    try {
+      const prior=readRules(key);
+      const persist=Object.fromEntries(Object.entries(next).flatMap(([id,r])=>valid(r)?[[id,r]]:prior[id]?[[id,prior[id]]]:[]));
+      localStorage.setItem(key, JSON.stringify(persist)); setFailed(false); }
     catch { setFailed(true); }
   }
   function fields(name: string, r: Rule, update: (r: Rule) => void) {
@@ -78,7 +84,7 @@ export function Wishlist({ data, refresh, pending, error }: {
       <div className="wish-bar">
         <button onClick={() => { setNotice(undefined); setIds(people.map(p => p.id)); }}>全选</button>
         <button onClick={() => { setNotice(undefined); setIds(people.filter(p => !ids.includes(p.id)).map(p => p.id)); }}>反选</button>
-        <span>已选 {selected.length}/{people.length}</span>
+        <button disabled={!ids.some(id=>saved[id])} onClick={()=>resetRules(ids)}>所选恢复默认</button><span>已选 {selected.length}/{people.length}</span>
         <button disabled={pending} onClick={() => { setNotice(undefined); void refresh(); }}>刷新装备</button>
       </div>
       <div className="wish-row wish-head"><span>角色</span><span>最低品级</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
@@ -87,7 +93,7 @@ export function Wishlist({ data, refresh, pending, error }: {
           onClick={() => save({ ...saved, ...Object.fromEntries(selected.map(p => [p.id, uniform])) })}>应用</button></div>}
       {people.map(({ id, name }) => <div key={id} className="wish-row" data-invalid={ids.includes(id) && !valid(rule(id))}>
         <div><label className="check"><input type="checkbox" checked={ids.includes(id)}
-          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}</div>
+          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}{saved[id]&&<button aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])}>恢复默认</button>}</div>
         {fields(name, rule(id), r => save({ ...saved, [id]:r }))}
         <strong>{!blocked && rules[id] ? remaining.filter(n => n.character === id).length : '—'}</strong>
       </div>)}
@@ -96,7 +102,7 @@ export function Wishlist({ data, refresh, pending, error }: {
         <label className="check"><input type="checkbox" checked={stock} onChange={e => setStock(e.target.checked)}/>扣除仓库</label>
         <label className="check"><input type="checkbox" checked={drops} onChange={e => setDrops(e.target.checked)}/>扣除掉落</label>
       </div>
-      <small>{failed ? '浏览器无法保存，标准仅本次有效。' : '标准记在当前浏览器和网址。'}抵扣仅模拟，不占用装备。</small>
+      <small>{failed ? '浏览器无法保存，标准仅本次有效。' : '有效标准保存在本浏览器，默认跟随账号目标并要求孔和绿字。'}抵扣仅模拟，不占用装备。</small>
     </section>
     <section>
       <div className="menu-tabs">{(['角色','部位','合并'] as const).map(f => <button key={f} aria-pressed={format === f}
@@ -106,8 +112,7 @@ export function Wishlist({ data, refresh, pending, error }: {
       {blocked ? <p role="status">{blocked}</p> : <>
         <div className="wish-bar"><strong>还缺 {remaining.length} 件</strong><span>已抵扣 {matches.size} · 已排除 {skipped}</span></div>
         <textarea readOnly ref={preview} rows={8} aria-label="待复制清单" value={text}/>
-        <div className="wish-bar"><button className="primary" onClick={copy}>复制清单</button>
-          <span role="status">{notice?.text === text && notice.message}</span></div>
+
       </>}
     </section>
     {!blocked && needs.length > 0 && <details><summary>核对抵扣与临时排除（取消勾选即排除）</summary>
@@ -119,5 +124,6 @@ export function Wishlist({ data, refresh, pending, error }: {
             {n.slot}{match && ' · ' + match.from + ' ' + match.item.label}</label>;
         })}</div>)}
     </details>}
+    {!blocked&&<div className="wish-bar wish-copy"><button className="primary" onClick={copy}>复制清单</button><span role="status">{notice?.text === text && notice.message}</span></div>}
   </div>;
 }

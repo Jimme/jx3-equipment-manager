@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { guardQuantities } from './InventoryQuantity';
 import { api } from './api';
 import { ChoicesFields, draftChoiceSummary, draftChoices, serializeChoices } from './ChoicesFields';
 import { compareEquipment } from './equipmentUtils';
@@ -16,14 +17,14 @@ export function WarehouseEquip({ data, item, requestId, initialCharacter, initia
   const [choices, setChoices] = useState(() => draftChoices(item.choices));
   const [baseline, setBaseline] = useState({ item, matrix: data.matrix! });
   const [latest, setLatest] = useState<typeof baseline | null>(null);
-  const initial = useRef(JSON.stringify([characterId, slot, choices]));
-  const dirty = JSON.stringify([characterId, slot, choices]) !== initial.current;
+  const initial = useRef(JSON.stringify(choices));
+  const dirty = JSON.stringify(choices) !== initial.current;
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
   const cell = baseline.matrix.cells[characterId]?.[slot];
   const character = baseline.matrix.characters.find(c => c.id === characterId);
   const slotName = data.workspace.slots.find(s => s.key === slot)?.name;
   const downgrade = cell?.equipment && compareEquipment(baseline.item.equipment, cell.equipment, data.matrix!.account.comparison_mode) < 0;
-  return <form onSubmit={e => { e.preventDefault(); if (!cell) return; void run(() => api(`/accounts/${item.account_id}/warehouse/${item.id}/equip`, 'POST', {
+  return <form onSubmit={e => { e.preventDefault(); if (!cell) return; void guardQuantities(run,'warehouse',[baseline.item])(() => api(`/accounts/${item.account_id}/warehouse/${item.id}/equip`, 'POST', {
     request_id: requestId, expected_version: baseline.item.version, expected_equipment_version: cell.version, character_id: characterId, slot, choices: serializeChoices(choices),
   }), '已穿戴', savedClose ?? close); }}><fieldset disabled={pending}>
     <button type="button" className="verify-stock" hidden={!cell} disabled={!cell} onClick={() => void run(async () => {

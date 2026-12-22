@@ -237,7 +237,9 @@ def test_quantity_corrections_are_versioned_and_audited(client, setup):
     current = daily(client, setup)['warehouse'][0]
     assert client.post(url, json={'request_id': request_id(), 'expected_version': current['version'], 'quantity': 0}).status_code == 200
     assert daily(client, setup)['warehouse'] == []
-    assert client.get(path(setup) + '/history').json()[0]['title'] == '修正仓库数量'
+    event = client.get(path(setup) + '/history').json()[0]
+    assert event['title'] == '删除整组库存'
+    assert '2 → 0 件' in event['summary'] and '帽子' in event['summary']
 
 
 def test_gaps_use_mode_and_show_shared_candidate_without_allocating(client, setup):
@@ -274,3 +276,17 @@ def test_inventory_backup_restore_preserves_receipts_and_unknowns(client, setup,
         assert state['drops'][0]['quantity'] == 2
         assert restored_client.post(path(setup) + '/warehouse', json=body).json() == stock
         assert daily(restored_client, setup)['warehouse'][0]['quantity'] == 1
+
+
+def test_drop_merge_summary_and_transfer_receipt(client, setup):
+    add(client, setup, target='drops', quantity=2)
+    note, _ = add(client, setup, target='drops', quantity=3)
+    root = path(setup)
+    event = client.get(root + '/history').json()[0]
+    assert '2 → 5 件' in event['summary'] and '帽子' in event['summary']
+    url = root + '/drops/' + note['id'] + '/transfer'
+    data = {'request_id': request_id(), 'quantity': 1, 'expected_version': note['version']}
+    receipt = client.post(url, json=data).json()
+    assert client.post(url, json=data).json() == receipt
+    assert client.get(root + '/history').json()[0]['id'] == receipt['event_id']
+    assert client.get(root + '/history/' + receipt['event_id'] + '/undo').is_success

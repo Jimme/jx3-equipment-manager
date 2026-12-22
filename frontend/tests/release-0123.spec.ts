@@ -14,8 +14,8 @@ test('连续掉落、部分入库、穿戴、恢复、减件和整组误删',asy
     if(await history.getAttribute('aria-pressed')!=='true')await history.click();
     const latest=page.locator('.history-list li').first();
     await expect(latest.getByText('撤销并恢复')).toBeVisible();
-    accept();
     await latest.getByText('撤销并恢复').click();
+    await btn('确认恢复').click();
     await expect(latest.getByText('已撤销',{exact:true})).toBeVisible();
   };
   await page.goto('/');

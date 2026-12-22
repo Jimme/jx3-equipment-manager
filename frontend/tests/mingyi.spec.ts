@@ -129,8 +129,8 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
   await page.getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'操作记录',exact:true}).click();
   const first=page.locator('.history-list li').first();
-  page.once('dialog',d=>d.accept());
   await first.getByText('撤销并恢复').click();
+  await page.getByRole('button',{name:'确认恢复'}).click();
   await expect(first.getByText('已撤销',{exact:true})).toBeVisible();
   const restored=await (await request.get(base+'/matrix')).json();
   expect(restored.cells[c.id].belt.equipment).toBeNull();
@@ -301,4 +301,38 @@ test('戒指组忽略顺序，单枚有歧义才选格，换新不影响另一�
   expect(after.ring2.choices.enchant.state).toBe('unknown');
   await parse('丙','甲');
   await expect(page.getByText('穿戴无变化，无需保存')).toBeVisible();
+});
+
+test('异名跨品纠正不静默带入旧覆盖，撤回跳过保留草稿',async({page,request})=>{
+  const cycle=await (await request.post('/api/cycles',{data:{name:'异名纠正周期'}})).json();
+  const a=await (await request.post('/api/accounts',{data:{name:'异名纠正账号'}})).json();
+  const base='/api/accounts/'+a.id;
+  const c=await (await request.post(base+'/characters',{data:{name:'纠正角色'}})).json();
+  const equipment={cycle_origin_id:cycle.id,actual_grade:950,name:'旧帽',equipment_type:'hat',
+    has_constitution_socket:true,green_stats_ok:true,base_constitution_override:123};
+  expect((await request.put(base+'/characters/'+c.id+'/equipment/hat',{data:{equipment,expected_version:0}})).ok()).toBeTruthy();
+  await page.route('**/api/catalog/status',r=>r.fulfill({json:{enabled:true}}));
+  await page.route('**/api/catalog/lookup',r=>r.fulfill({json:[{id:104,name:'新帽',grade:1110,hint:'',subtype:3,socket:true,green:true}]}));
+  const btn=(name:string)=>page.getByRole('button',{name,exact:true});
+  await page.goto('/');
+  await page.getByLabel('游戏账号',{exact:true}).selectOption(a.id);
+  await btn('纠正角色 导入茗伊配装码').click();
+  await page.getByRole('textbox',{name:'茗伊配装码'}).fill(code([4,8]));
+  await btn('解析配装码').click();
+  const action=page.getByLabel('帽子导入处理');
+  await action.selectOption('edit');
+  await btn('帽子详情').click();
+  const override=page.getByLabel('体质覆盖',{exact:true});
+  await expect(override).toHaveValue('');
+  await page.getByLabel('沿用体质 123').check();
+  await action.selectOption('skip');
+  await btn('撤回跳过').click();
+  await expect(override).toHaveValue('123');
+  await page.getByLabel('帽子导入品级').fill('1111');
+  await expect(override).toHaveValue('');
+  await btn('预览导入 (1)').click();
+  await btn('确认整批保存并备份').click();
+  await expect(page.getByText('已保存 1 格')).toBeVisible();
+  const m=await (await request.get(base+'/matrix')).json();
+  expect(m.cells[c.id].hat.equipment.base_constitution_override).toBeNull();
 });

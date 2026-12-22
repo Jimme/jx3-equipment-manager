@@ -1,7 +1,7 @@
 import { requestId as newRequestId } from './requestId';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 
-type QuantityDraft = { quantity: string; version: number; requestId: string; original: string };
+type QuantityDraft = { label?:string; quantity: string; version: number; requestId: string; original: string };
 const drafts = new Map<string, QuantityDraft>();
 if (typeof window !== 'undefined') window.addEventListener('beforeunload', event => {
   if (drafts.size) { event.preventDefault(); event.returnValue = ''; }
@@ -9,15 +9,53 @@ if (typeof window !== 'undefined') window.addEventListener('beforeunload', event
 import { api, isMutationUncertain, optionalInteger } from './api';
 import type { InventoryItem, Run } from './types';
 
+type Target='warehouse'|'drops';
+export function guardQuantities(run:Run,target:Target,items:InventoryItem[]):Run {
+  return async(action,success,close,reload)=>{
+    const affected=items.flatMap(item=>{
+      const key=[item.account_id,target,item.id].join('/');
+      const draft=drafts.get(key);
+      return draft?[{item,key,draft}]:[];
+    });
+    if(affected.some(a=>isMutationUncertain(a.draft.requestId))){
+      window.alert('数量修改结果未确定，请先核对上一笔操作。');return false;
+    }
+    if(affected.length&&!window.confirm(affected.map(({item,draft})=>
+      item.label+' 已存 '+item.quantity+' 件，草稿 '+(draft.quantity||'空')).join('\n')+'\n按已存数量操作，成功后放弃上述草稿？'))return false;
+    return run(async()=>{
+      await action();
+      for(const {key,draft} of affected)if(drafts.get(key)===draft){
+        drafts.delete(key);
+        window.dispatchEvent(new CustomEvent('jx3-discard-quantity',{detail:key}));
+      }
+    },success,close,reload);
+  };
+}
+
+export function MissingQuantities({accountId,daily}:{accountId:string;daily:Record<Target,InventoryItem[]>}){
+  const [,render]=useState(0);
+  if(!drafts.size)return null;
+  const present=new Set(['warehouse','drops'].flatMap(t=>daily[t as Target].map(item=>[accountId,t,item.id].join('/'))));
+  return <>{Array.from(drafts).map(([key,draft])=>key.startsWith(accountId+'/')&&!present.has(key)&&
+    <div role="status" key={key}>{key.includes('/drops/')?'掉落':'库存'} {draft.label} 原记录已移除，数量草稿 {draft.quantity||'空'}
+      <button disabled={isMutationUncertain(draft.requestId)} onClick={()=>{drafts.delete(key);render(n=>n+1)}}>放弃草稿</button>
+    </div>)}</>;
+}
+
 export function InventoryQuantity({ accountId, target, item, pending, run }: { accountId: string; target: 'warehouse' | 'drops'; item: InventoryItem; pending: boolean; run: Run }) {
   const key = [accountId, target, item.id].join('/');
   const [editor, update] = useState<QuantityDraft | null>(() => drafts.get(key) ?? null);
+  useEffect(()=>{
+    const discard=(event:Event)=>{if((event as CustomEvent<string>).detail===key)update(null)};
+    window.addEventListener('jx3-discard-quantity',discard);
+    return ()=>window.removeEventListener('jx3-discard-quantity',discard);
+  },[key]);
   function setEditor(value: QuantityDraft | null) {
-    if (value && value.quantity !== value.original) drafts.set(key, value);
+    if (value && (value.quantity !== value.original || isMutationUncertain(value.requestId))) drafts.set(key, value);
     else drafts.delete(key);
     update(value);
   }
-  if (!editor) return <button className="quantity-button" title="点击修改数量" aria-label={`修改${item.label}数量`} disabled={pending} onClick={() => setEditor({ original: String(item.quantity), quantity: String(item.quantity), version: item.version, requestId: newRequestId() })}>{item.quantity} 件 <span aria-hidden="true">✎</span></button>;
+  if (!editor) return <button className="quantity-button" title="点击修改数量" aria-label={`修改${item.label}数量`} disabled={pending} onClick={() => setEditor({ label:item.label+" "+item.equipment.name, original: String(item.quantity), quantity: String(item.quantity), version: item.version, requestId: newRequestId() })}>{item.quantity} 件 <span aria-hidden="true">✎</span></button>;
   return <form className="inline-quantity" onSubmit={e => {
     e.preventDefault();
     if (!isMutationUncertain(editor.requestId) && Number(editor.quantity) === item.quantity && editor.version === item.version) { setEditor(null); return; }

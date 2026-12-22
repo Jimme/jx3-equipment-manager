@@ -369,25 +369,28 @@ function App() {
     {progressError && <p role="alert" className="message error">副本进度未更新 · {progressError}</p>}
     {workspace.raid_cd.clock_warning && <p role="alert" className="message error">服务时间异常，自动重置与进度修改已暂停，请核对服务器时钟。</p>}
     {error && !panel && !editing && <div role="alert" className="message error">{error}</div>}
-    <section className="toolbar" aria-label="装备比较设置">
-      <label>账号<select aria-label="游戏账号" value={accountId} disabled={pending} onChange={e => { const id = e.target.value; void run(() => load(id), '', undefined, false); }}>
+    {account&&<section className="toolbar" aria-label="装备比较设置">
+      <label>账号<select aria-label="游戏账号" value={accountId} disabled={pending} onChange={e => { const id = e.target.value;
+        if(target!==(account.target_grade?.toString()??'')&&!window.confirm('目标品级尚未应用。放弃修改并切换账号？'))return;
+        void run(() => load(id), '', undefined, false); }}>
         {!accountId && <option value="">请添加账号</option>}{workspace.accounts.filter(a => !a.archived).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select></label>
-      <label>周期<select aria-label="装备周期" value={cycleId} disabled={pending} onChange={e => { const id = e.target.value; void run(() => api('/workspace/active-cycle', 'PUT', { cycle_id: id }), '已切换周期'); }}>
+      {cycleId&&<label>周期<select aria-label="装备周期" value={cycleId} disabled={pending} onChange={e => { const id = e.target.value; void run(() => api('/workspace/active-cycle', 'PUT', { cycle_id: id }), '已切换周期'); }}>
         {!cycleId && <option value="">请创建周期</option>}{workspace.cycles.filter(c => !c.archived).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </select></label>
+      </select></label>}
       <form className="target-form" onSubmit={e => { e.preventDefault(); if (account) void run(async () => {
         if (targetDraft && (targetDraft.grade !== account.target_grade || targetDraft.version !== account.version)
             && !window.confirm(`该账号设置已变化，最新目标为 ${account.target_grade ?? '未设置'}，仍要应用当前输入？`)) return;
         await api(`/accounts/${accountId}/preferences`, 'PATCH', { target_grade: optionalInteger(target), expected_target_grade: account.target_grade, expected_version: account.version });
         setTargetDraft(null);
       }, '已更新目标'); }}>
-        <label>目标品级<input aria-label="目标真实品级" type="number" min="1" max="2147483647" step="1" list="configured-grades" placeholder="未设置" value={target} onChange={e => setTargetDraft({ accountId, value: e.target.value, grade: account!.target_grade, version: account!.version })} disabled={!account || pending}/></label>
+        <label>目标品级<input aria-label="目标真实品级" type="number" min="1" max="2147483647" step="1" list="configured-grades" placeholder="未设置" value={target} onKeyDown={e=>{if(e.key==='Escape')setTargetDraft(null)}} onChange={e => setTargetDraft({ accountId, value: e.target.value, grade: account!.target_grade, version: account!.version })} disabled={!account || pending}/></label>
         <datalist id="configured-grades">{grades.map(g => <option key={g} value={g}/>)}</datalist><button disabled={!account || pending || target === (account.target_grade?.toString() ?? '')}>应用</button>
+        {target!==(account.target_grade?.toString()??'')&&<small role="status">未应用 · {account.target_grade?'当前按 '+account.target_grade+' 品':'当前未设置'} <button type="button" onClick={()=>setTargetDraft(null)}>还原</button></small>}
       </form>
       <label>比较模式<select aria-label="比较模式" value={account?.comparison_mode ?? 'strict'} disabled={!account || pending} onChange={e => { const mode = e.target.value; void run(() => api(`/accounts/${accountId}/preferences`, 'PATCH', { comparison_mode: mode, expected_comparison_mode: account?.comparison_mode, expected_version: account?.version }), ''); }}><option value="strict">严格达标</option><option value="grade">仅品级</option><option value="combined">综合达标</option></select></label>
-    </section>
-    {!account ? <section className="empty"><h2>从第一个游戏账号开始</h2><p>添加账号和角色，即可建立你的 12 部位装备表。体质数据可以以后再补。</p><button className="primary" onClick={() => setPanel('people')}>添加账号与角色</button></section> : <section className="matrix-section">
+    </section>}
+    {!account ? <section className="empty"><h2>从第一个游戏账号开始</h2><p>添加账号和角色，再创建装备周期即可录入。体质数据可以以后再补。</p><button className="primary" onClick={() => setPanel('people')}>添加账号与角色</button></section> : <section className="matrix-section">
       <div className="section-heading"><h2>{account.name}<span>装备矩阵</span></h2>
         <div className="legend">{account.target_grade === null ? <span>{comparisonHelp}</span> : <>{account.comparison_mode === 'combined' ? <><span><i className="dot complete-dot"/>完全达标</span><span><i className="dot gap-dot"/>仅品级达标</span><span><i className="dot insufficient-dot"/>品级不足／空缺</span></> : <><span><i className="dot gap-dot"/>未达标／空缺</span><span><i className="dot met-dot"/>已达标</span></>}<details className="matrix-help"><summary>规则</summary><p>{comparisonHelp}。适用体质孔但缺孔时加「-」，绿字达标加「+」。</p></details></>}</div>
         <div className="matrix-controls">
@@ -401,7 +404,7 @@ function App() {
         </nav>}
       </div>
       {matrix!.characters.length === 0 && <div className="matrix-empty-roles"><span>这个账号还没有角色</span><button disabled={pending} onClick={() => setPanel('add-character')}>添加角色</button></div>}
-      {!cycleId && <p className="matrix-empty-roles hint">先在「装备周期」创建周期，即可添加库存或记录掉落。</p>}
+      {!cycleId && matrix!.characters.length>0 && <p className="matrix-empty-roles hint">先创建周期，即可导入、穿戴、添加库存或记录掉落。<button disabled={pending} onClick={()=>setPanel("sources")}>创建装备周期</button></p>}
       <div className="matrix-scroll" ref={scrollRef} key={accountId} tabIndex={0} aria-label="可横向滚动的装备矩阵"><table className={`matrix mode-${account.comparison_mode} ${gapsOnly ? 'focus-gaps' : ''}`}>
         <thead><tr><th scope="col" rowSpan={2}>装备部位</th>{matrix!.characters.map(c => <th scope="col" rowSpan={2} key={c.id}>
           <div className="character-heading">
@@ -467,7 +470,7 @@ function App() {
       </table></div>
     </section>}
     {account && <InventoryWorkspace invalidDraft={invalidDraft} refresh={refreshSnapshot} snapshotError={snapshotError} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
-    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.23</span></footer>
+    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.24</span></footer>
     {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '装备周期'} close={closePanel} wide={panel === 'sources'} busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       <fieldset disabled={pending}>{peoplePanel ? <People data={data} run={run} selectAccount={load} onDirty={setPeopleDirty} addCharacter={panel === 'add-character'}/> : panel === 'data' ? <DataManager run={run} pending={pending} close={closePanel} replaced={()=>setLastEquipment(null)}/> : <CycleSettings data={data} run={run} pending={pending} onDirty={setCycleDirty}/>}</fieldset>

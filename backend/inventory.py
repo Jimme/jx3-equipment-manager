@@ -104,7 +104,10 @@ def start_operation(session, account_id, operation, payload):
 
 
 def finish_operation(session, account_id, operation, entity_id, payload, fingerprint, before, after, summary, result):
-    session.add(AuditEvent(id=new_id(), created_at=datetime.now(timezone.utc).isoformat(), account_id=account_id,
+    event_id = new_id()
+    if operation in ('drop_transfer', 'drops_batch_transfer'):
+        result = {**result, 'event_id': event_id}
+    session.add(AuditEvent(id=event_id, created_at=datetime.now(timezone.utc).isoformat(), account_id=account_id,
                            operation=operation, entity_id=entity_id,
                            snapshots=json.dumps({'before': before, 'after': after, 'summary': summary, **undo_metadata(session, account_id, operation, before, after)}, ensure_ascii=False)))
     session.add(MutationReceipt(account_id=account_id, request_id=payload.request_id, fingerprint=fingerprint,
@@ -314,7 +317,10 @@ def make_inventory_router(engine, read_database):
         note = add_drop(session, account_id, config.id, payload.quantity)
         memo_state(session, account_id).version += 1
         item = describe_item(session, note)
-        return finish_operation(session, account_id, 'drop_add', note.id, payload, fingerprint, None, dump(note),
+        before = {**dump(note), 'quantity': note.quantity - payload.quantity} if note.quantity > payload.quantity else None
+        if before:
+            before['version'] -= 1
+        return finish_operation(session, account_id, 'drop_add', note.id, payload, fingerprint, before, dump(note),
                                 f"记录掉落：{item['label']} × {note.quantity}；尚未计入库存", item)
 
     @router.post('/drops/{note_id}/quantity')
@@ -418,6 +424,12 @@ def make_inventory_router(engine, read_database):
         config_ids = set()
         for row in rows:
             data = snapshots[row.id]
+            if row.operation in ('warehouse_quantity', 'drop_quantity', 'drop_add', 'warehouse_add', 'drop_transfer'):
+                entry = data.get('before') or data.get('after') or {}
+                if row.operation == 'drop_transfer':
+                    entry = entry.get('drop') or {}
+                if entry.get('config_id'):
+                    config_ids.add(entry['config_id'])
             if row.operation in ('replace_equipment', 'warehouse_equip'):
                 for side in ('before', 'after'):
                     worn = data[side]['worn'] if row.operation == 'warehouse_equip' else data[side]
@@ -463,8 +475,26 @@ def make_inventory_router(engine, read_database):
                 summary = f'{names.get(row.entity_id, "历史角色")}：更新部位精炼、五行石或体质计算口径；穿戴与库存不变'
             elif row.operation == 'warehouse_equip':
                 summary += f"；穿戴：{equipment_name(snapshot['before']['worn']['config_id'])} → {equipment_name(snapshot['after']['worn']['config_id'])}"
+            title = titles.get(row.operation)
+            if row.operation in ('warehouse_quantity', 'drop_quantity', 'drop_add', 'warehouse_add', 'drop_transfer'):
+                before, after = snapshot.get('before') or {}, snapshot.get('after') or {}
+                if row.operation == 'drop_transfer':
+                    before, after = before.get('drop') or {}, after.get('drop') or {}
+                cid = (before or after).get('config_id')
+                if cid in equipment_records:
+                    _, t = equipment_records[cid]
+                    part = dict(SLOTS).get(t.equipment_type, '戒指')
+                    start, end = before.get('quantity', 0), after.get('quantity', 0)
+                    if row.operation.endswith('_quantity') and start > end:
+                        title = ('删除整组' if end == 0 else '减件') + ('库存' if row.operation.startswith('warehouse') else '掉落')
+                    name = f'{t.name} · ' if t.name else ''
+                    # Older drop additions have no before snapshot and may already include merged quantities.
+                    amount = f'合计 {end} 件' if row.operation == 'drop_add' and not before else f'{start} → {end} 件'
+                    summary = f"{part} · {name}{equipment_name(cid)} · {amount}"
+                    if row.operation == 'drop_transfer':
+                        summary += f' · 入库 {start-end} 件'
             if row.operation in titles:
-                result.append({'id': row.id, 'created_at': row.created_at, 'title': titles[row.operation], 'summary': summary,
+                result.append({'id': row.id, 'created_at': row.created_at, 'title': title, 'summary': summary,
                                'undoable': bool(snapshot.get('undoable') and not snapshot.get('undone')),
                                'undone': bool(snapshot.get('undone'))})
         return result

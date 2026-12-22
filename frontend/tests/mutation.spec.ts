@@ -31,5 +31,5 @@ test('数量已保存但响应丢失：修改草稿先核对旧操作，显式�
   await expect(page.getByLabel('实际数量')).toHaveCount(0);
   expect((await (await request.get(prefix + '/daily')).json()).warehouse[0].quantity).toBe(2);
   const history = await (await request.get(prefix + '/history')).json();
-  expect(history.filter((row: { title: string }) => row.title === '修正仓库数量')).toHaveLength(2);
+  expect(history.filter((row: { title: string }) => ['修正仓库数量','减件库存'].includes(row.title))).toHaveLength(2);
 });

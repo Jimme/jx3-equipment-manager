@@ -51,6 +51,12 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
     }
   }, [type]);
   const cycleId = fields.cycle_origin_id;
+  const [gradeHint,setGradeHint]=useState('');
+  function changeGrade(grade:string) {
+    if(grade===fields.grade)return;
+    if(fields.catalog_constitution!=null||fields.base_constitution_override) setGradeHint('品级已变，已清除原装备基础体质及覆盖值，请核对。');
+    setFields({...fields,grade,catalog_constitution:null,base_constitution_override:''});
+  }
   const actualGrade = Number(fields.grade) || undefined;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [baseDefault, setBaseDefault] = useState<{ value: number | null; status: string } | null>(null);
@@ -82,6 +88,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
   const canCopyLast = allowCopy && lastEquipment?.equipment_type === type && (!initialGrade || initialGrade === lastEquipment.actual_grade);
   function copyEquipment(equipment: Template) {
     if (dirty && !window.confirm('复制会替换本次未保存的录入，确定继续？')) return;
+    setGradeHint('');
     setFields(fieldsFor(equipment));
     setChoices(draftChoices());
   }
@@ -94,7 +101,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
     <fieldset disabled={pending}>
       {description && <p className="hint">{description}</p>}
       {leadingFields}
-      {onContinue&&data.grades.length>0&&<div className="button-row recent-grade">已用品级{data.grades.slice(0,5).map(g=><button key={g} type="button" aria-pressed={String(g)===fields.grade} onClick={()=>setFields({...fields,grade:String(g),catalog_constitution:null,base_constitution_override:''})}>{g}</button>)}</div>}
+      {onContinue&&data.grades.length>0&&<div className="button-row recent-grade">已用品级{data.grades.slice(0,5).map(g=><button key={g} type="button" aria-pressed={String(g)===fields.grade} onClick={()=>changeGrade(String(g))}>{g}</button>)}</div>}
       {allowCopy && type && <div className="equipment-copy">
         {canCopyLast && <button type="button" onClick={() => copyEquipment(lastEquipment)}>复制上一条</button>}
         <details className="menu-disclosure" onToggle={e => setCopyOpen(e.currentTarget.open)}><summary>复制已有装备</summary>
@@ -107,20 +114,21 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
         </details>
       </div>}
       <div className="form-grid">
-        <label>真实品级<GradeOptions data={data}/><input aria-label="真实品级" type="number" min="1" max="2147483647" list="used-grades" required value={fields.grade} onChange={e=>setFields({...fields,grade:e.target.value,catalog_constitution:null,base_constitution_override:''})}/></label>
+        <label>真实品级<GradeOptions data={data}/><input aria-label="真实品级" type="number" min="1" max="2147483647" list="used-grades" required value={fields.grade} onChange={e=>changeGrade(e.target.value)}/></label>
         <label>原周期<Origin data={data} label="原周期" value={cycleId} change={id=>setFields({...fields,cycle_origin_id:id})}/></label>
-        {socketApplicable ? <BinaryChoice title="是否有体质孔" value={fields.has_constitution_socket} yes="有" no="无" onChange={value => setFields({ ...fields, has_constitution_socket: value })}/> : <p className="fixed-field"><span>体质孔</span><strong>戒指无体质孔</strong></p>}
-        <BinaryChoice title="绿字是否达标" value={fields.green_stats_ok} yes="达标" no="未达标" hint="内防＋外防＋加速" onChange={value => setFields({ ...fields, green_stats_ok: value })}/>
+        {type&& (socketApplicable ? <BinaryChoice title="是否有体质孔" value={fields.has_constitution_socket} yes="有" no="无" onChange={value => setFields({ ...fields, has_constitution_socket: value })}/> : <p className="fixed-field"><span>体质孔</span><strong>戒指无体质孔</strong></p>)}
+        {type&&<BinaryChoice title="绿字是否达标" value={fields.green_stats_ok} yes="达标" no="未达标" hint="内防＋外防＋加速" onChange={value => setFields({ ...fields, green_stats_ok: value })}/> }
       </div>
-      <details className="optional-fields menu-disclosure" onToggle={e => setDetailsOpen(e.currentTarget.open)}><summary>更多信息</summary>
+      {gradeHint&&<small role="status">{gradeHint}</small>}
+      {type&&<details className="optional-fields menu-disclosure" onToggle={e => setDetailsOpen(e.currentTarget.open)}><summary>更多信息</summary>
         <h3>{type === 'weapon' ? '附魔与五彩石' : '附魔'}</h3><ChoicesFields value={choices} onChange={setChoices} weapon={type === 'weapon'} cycleId={cycleId} equipmentType={type}/>
         <div className="form-grid">
           <label>装备名称（可空）<input aria-label="装备名称" maxLength={100} value={fields.name} onChange={e => setFields({ ...fields, name: e.target.value })}/></label>
           <label>基础体质覆盖（可空）<input aria-label="基础体质覆盖" type="number" min="0" max="2147483647" value={fields.base_constitution_override} onChange={e => setFields({ ...fields, base_constitution_override: e.target.value })}/><small className="base-default">装备基础：{fields.catalog_constitution ?? '未知'}，周期默认：{baseDefault?.status === 'known' ? baseDefault.value : baseDefault?.status === 'unavailable' ? '读取失败，请稍后重试' : '未录入'}；留空优先用装备基础值，其次用周期默认。</small></label>
         </div>
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
-      </details>
-      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button>{onContinue&&<button value="continue" disabled={!type||!actualGrade||!cycleId}>保存并继续</button>}<button className="primary"  disabled={!type || !actualGrade || !cycleId || !changed}>{submitLabel}</button></div>
+      </details>}
+      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button><button className="primary" disabled={!type || !actualGrade || !cycleId || !changed}>{submitLabel}</button>{onContinue&&<button value="continue" disabled={!type||!actualGrade||!cycleId}>保存并继续</button>}</div>
     </fieldset>
   </form>;
 }

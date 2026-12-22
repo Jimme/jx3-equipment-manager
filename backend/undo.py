@@ -121,7 +121,19 @@ def _plan(session, account_id, event_id, token):
         template = require(session, Template, config.template_id)
         ensure(not slot or template.equipment_type == equipment_type(slot))
         label = dict(SLOTS).get(template.equipment_type, '戒指') + (' · ' + template.name if template.name else '')
-        return f'{label} {template.actual_grade}品'
+        parts = ['有孔' if template.has_constitution_socket else '无孔', '绿字达标' if template.green_stats_ok else '绿字未达标']
+        for kind, name in [('enchant', '附魔'), ('rainbow', '五彩石')]:
+            state = getattr(config, kind + '_state')
+            if state == 'configured':
+                value = getattr(config, kind + '_constitution')
+                parts.append(name + ' ' + getattr(config, kind + '_name') + (f' 体质 {value}' if value is not None else ''))
+            elif state != 'not_applicable':
+                parts.append(name + ('无' if state == 'none' else '未录入'))
+        if template.base_constitution_override is not None:
+            parts.append(f'体质覆盖 {template.base_constitution_override}')
+        if template.note:
+            parts.append(template.note)
+        return f"{label} {template.actual_grade}品（{'，'.join(parts)}）"
 
     for kind, old, current in pairs(event.operation, data['before'], data['after']):
         if kind == 'worn':
