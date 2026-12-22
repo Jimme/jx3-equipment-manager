@@ -20,7 +20,7 @@ export function BinaryChoice({ title, value, yes, no, hint, onChange }: { title:
 }
 
 type Props = {
-  data: Data; type: string; current?: Template | null; initialChoices?: EquipmentChoices | null; initialGrade?: number;
+  data: Data; type: string; current?: Template | null; initialChoices?: EquipmentChoices | null; initialGrade?: number; initialCycle?:string; onContinue?:(grade:number,cycle:string)=>void;
   pending: boolean; run: Run; close: () => void; savedClose?: () => void;
   onSave: (equipment: EquipmentInput, choices: EquipmentChoices) => Promise<unknown>;
   lastEquipment?: Template | null; description?: string; leadingFields?: ReactNode; actions?: ReactNode;
@@ -29,9 +29,9 @@ type Props = {
   submitLabel?: string; success?: string;
 };
 
-export function EquipmentForm({ data, type, current = null, initialChoices = null, initialGrade, pending, run, close, savedClose, onSave, lastEquipment, description, leadingFields, actions, allowCopy = true, onDirty, onSpecificDirty, extraDirty = false, submitLabel = '保存装备', success = '装备已保存' }: Props) {
+export function EquipmentForm({ data, type, current = null, initialChoices = null, initialGrade, initialCycle, onContinue, pending, run, close, savedClose, onSave, lastEquipment, description, leadingFields, actions, allowCopy = true, onDirty, onSpecificDirty, extraDirty = false, submitLabel = '保存装备', success = '装备已保存' }: Props) {
   const fieldsFor = (t: Template | null) => ({
-    grade:String(t?.actual_grade ?? initialGrade ?? ''), cycle_origin_id:t?.cycle_origin_id ?? data.cycleId, catalog_constitution:t?.catalog_constitution ?? null, has_constitution_socket:t?String(t.has_constitution_socket):'',green_stats_ok:t?String(t.green_stats_ok):'',
+    grade:String(t?.actual_grade ?? initialGrade ?? ''), cycle_origin_id:t?.cycle_origin_id ?? initialCycle ?? data.cycleId, catalog_constitution:t?.catalog_constitution ?? null, has_constitution_socket:t?String(t.has_constitution_socket):'',green_stats_ok:t?String(t.green_stats_ok):'',
     base_constitution_override: t?.base_constitution_override?.toString() ?? '', name: t?.name ?? '', note: t?.note ?? '',
   });
   const [fields, setFields] = useState(() => fieldsFor(current));
@@ -58,7 +58,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
     let active = true;
     setBaseDefault(null);
     const grade = actualGrade;
-    if (!detailsOpen || !cycleId || grade === undefined) return;
+    if (!detailsOpen || !type || !cycleId || grade === undefined) return;
     const timer=window.setTimeout(() => { api<{value:number|null;status:string}>(`/cycles/${cycleId}/base-stat?actual_grade=${grade}&equipment_type=${type}`).then(value=>{if(active)setBaseDefault(value);}).catch(()=>{if(active)setBaseDefault({value:null,status:'unavailable'});}); },150);
     return () => {active=false;window.clearTimeout(timer);};
   },[detailsOpen,cycleId,actualGrade,type]);
@@ -85,14 +85,17 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
     setFields(fieldsFor(equipment));
     setChoices(draftChoices());
   }
-  return <form onSubmit={e => { e.preventDefault(); void run(async () => {
+  return <form onSubmit={e => { e.preventDefault();
+    const more=(e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='continue';
+    void run(async () => {
     const equipment = equipmentInput(fields, type);
     await onSave(equipment, serializeChoices(choices));
-  }, success, savedClose ?? close); }}>
+  }, success, more && onContinue ? ()=>onContinue(Number(fields.grade),cycleId) : savedClose ?? close); }}>
     <fieldset disabled={pending}>
       {description && <p className="hint">{description}</p>}
       {leadingFields}
-      {allowCopy && <div className="equipment-copy">
+      {onContinue&&data.grades.length>0&&<div className="button-row recent-grade">已用品级{data.grades.slice(0,5).map(g=><button key={g} type="button" aria-pressed={String(g)===fields.grade} onClick={()=>setFields({...fields,grade:String(g),catalog_constitution:null,base_constitution_override:''})}>{g}</button>)}</div>}
+      {allowCopy && type && <div className="equipment-copy">
         {canCopyLast && <button type="button" onClick={() => copyEquipment(lastEquipment)}>复制上一条</button>}
         <details className="menu-disclosure" onToggle={e => setCopyOpen(e.currentTarget.open)}><summary>复制已有装备</summary>
           <label className="check"><input type="checkbox" checked={includeHistory} onChange={e => setIncludeHistory(e.target.checked)}/>包含历史模板（默认仅显示仍有穿戴、库存或掉落的装备）</label>
@@ -117,7 +120,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
         </div>
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
       </details>
-      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button><button className="primary" disabled={!actualGrade || !cycleId || !changed}>{submitLabel}</button></div>
+      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button>{onContinue&&<button value="continue" disabled={!type||!actualGrade||!cycleId}>保存并继续</button>}<button className="primary"  disabled={!type || !actualGrade || !cycleId || !changed}>{submitLabel}</button></div>
     </fieldset>
   </form>;
 }

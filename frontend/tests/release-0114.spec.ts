@@ -54,7 +54,7 @@ test('换周期后可逐行指定原周期和真实品级', async ({ page, reque
     choices: { enchant: { state: 'configured', name: '示意附魔' } },
   } })).ok()).toBeTruthy();
   await page.getByRole('button', { name: '刷新', exact: true }).click();
-  const weapon = page.getByRole('button', { name: '编辑武器共享仓库配置1' });
+  const weapon = page.getByRole('button', { name: '使用武器共享仓库配置1' });
   await expect(weapon).toContainText('×1');
   await expect(weapon).toContainText('1200');
   await expect(weapon).toHaveAccessibleDescription(/1200 品/);

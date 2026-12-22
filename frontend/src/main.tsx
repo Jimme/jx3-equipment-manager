@@ -348,6 +348,12 @@ function App() {
     warehouse: warehouse.reduce((sum, group) => sum + group.width, 1),
     drops: Math.max(1, ...[...drops.values()].map(items => items.length + 1)),
   };
+  const dropTotal=data.daily?.drops.reduce((n,item)=>n+item.quantity,0)??0;
+  const possible=account?.target_grade!=null&&showImprovements?matrix!.characters.filter(c=>
+    workspace.slots.some(s=>{
+      const best=bestByType.get(s.key.startsWith('ring')?'ring':s.key);
+      return best&&improves(matrix!.cells[c.id][s.key],best,account.comparison_mode);
+    })).length:null;
   const comparisonHelp = account?.target_grade == null ? '未设目标，暂不比较' : account.comparison_mode === 'grade' ? '仅比较真实品级' : '高于目标即达标；同品级需绿字达标，适用时还需体质孔';
   function openInventory(selection: InventorySelection) {
     setInventorySelection(selection);
@@ -357,7 +363,7 @@ function App() {
   return <RunContext.Provider value={run}><main>
     <header className="masthead">
       <div className="app-heading"><h1><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="currentColor" d="M16 1 31 6 29 23 16 35 3 23 1 6Z"/><path fill="none" stroke="white" strokeWidth="2" d="M16 6 26 9 25 21 16 29 7 21 6 9Z"/><path fill="white" d="M16 10 22 12 21 19 16 24Z"/></svg>坦克装备簿</h1>{notice && !panel && <span role="status" className="app-notice">{notice}</span>}</div>
-      <div className="header-actions"><button onClick={refresh} disabled={pending}>刷新</button><button onClick={()=>{setError('');setPanel('data');}}>数据与备份</button><button onClick={() => setPanel('sources')}>装备周期</button><button className="primary" onClick={() => setPanel('people')}>账号与角色</button></div>
+      <div className="header-actions"><button onClick={refresh} disabled={pending}>刷新</button><button onClick={()=>{setError('');setPanel('data');}}>数据与备份</button><button onClick={() => setPanel('sources')}>装备周期</button><button onClick={() => setPanel('people')}>账号与角色</button></div>
     </header>
     {!panel && !editing && !growthCharacter && !batchCharacter && !inventoryDialog && <RecoveryNotice/>}
     {progressError && <p role="alert" className="message error">副本进度未更新 · {progressError}</p>}
@@ -399,18 +405,21 @@ function App() {
       <div className="matrix-scroll" ref={scrollRef} key={accountId} tabIndex={0} aria-label="可横向滚动的装备矩阵"><table className={`matrix mode-${account.comparison_mode} ${gapsOnly ? 'focus-gaps' : ''}`}>
         <thead><tr><th scope="col" rowSpan={2}>装备部位</th>{matrix!.characters.map(c => <th scope="col" rowSpan={2} key={c.id}>
           <div className="character-heading">
-            <button className="growth-entry" title={matrix!.growth[c.id]?.equipment_total == null ? '养成与体质 · 体质待完善' : '养成与体质'} disabled={pending} onClick={() => { setError(''); setGrowthCharacter(c); }} aria-label={`${c.name} 养成与体质`}>{c.name}</button>
+            <button className="growth-entry" title={c.name+" · "+(matrix!.growth[c.id]?.equipment_total == null ? '养成与体质 · 体质待完善' : '养成与体质')} disabled={pending} onClick={() => { setError(''); setGrowthCharacter(c); }} aria-label={`${c.name} 养成与体质`}>{c.name}</button>
             <button className="batch-entry" disabled={pending || !cycleId} onClick={() => { setError(''); setBatchCharacter(c); }} aria-label={`${c.name} 批量录入装备`}>批量</button>
             <button className="batch-entry import-entry" disabled={pending || !cycleId} title="导入茗伊配装码" aria-label={c.name+' 导入茗伊配装码'} onClick={()=>{setError('');setDirectImport(true);setBatchCharacter(c);}}>导入</button>
+            <div className="role-meta">
+              {account.target_grade!==null&&<span>缺 {Object.values(matrix!.cells[c.id]).filter(cell=>cell.status!=='met'&&cell.status!=='unset').length}</span>}
             <fieldset className="raid-checks" disabled={pending} aria-label={`${c.name} 副本完成记录`}>
               {raidChecks.map(([difficulty, label]) => <label className="check" key={difficulty}>
                 <input type="checkbox" checked={c[`raid_${difficulty}`]} onChange={event => setRaidCheck(c, difficulty, event.target.checked)}/>{label}
               </label>)}
-            </fieldset>
+            </fieldset></div>
           </div>
           {matrix!.growth[c.id]?.equipment_total != null && <small>装备体质 {matrix!.growth[c.id].equipment_total}</small>}
         </th>)}{stockColumns.map(([key, label, addLabel]) => <th className="stock-column" data-section={key} scope="colgroup" rowSpan={key === 'drops' ? 2 : undefined} colSpan={stockWidths[key]} key={key}>
           <button className="stock-heading-button" disabled={pending} aria-controls="daily-panel" onClick={() => openInventory({ tab: key })}>{label}</button>
+          {key==='drops'?<small className="stock-total">待处理 {dropTotal} 件</small>:possible!==null&&<small className="stock-total">可改善 {possible} 人</small>}
           <button className="stock-add" disabled={pending || !cycleId} onClick={() => { setError(''); setInventoryDialog({ kind: 'add', target: key, requestId: newRequestId() }); }}>{addLabel}</button>
           {key === 'warehouse' && <button className="stock-add" disabled={pending || !cycleId} onClick={() => { setError(''); setBatchWarehouse(data); }}>批量更改仓库</button>}
         </th>)}</tr><tr className="stock-grade-headings">
@@ -443,12 +452,14 @@ function App() {
           return columns.map(({ item, grade, start, add, id }) => {
             if (item) number++;
             return <td className={`stock-cell${key === 'warehouse' ? ' warehouse-cell' : ''}${start ? ' stock-grade-start' : ''}${id === 'new' ? ' stock-new-column' : ''}`} data-stock-grade={grade ?? undefined} key={`${key}-${id}`} rowSpan={slot.key === 'ring1' ? 2 : undefined}>{item ?
-            <><button className="stock-entry" disabled={pending} aria-label={`编辑${slot.name}${label}配置${number}`} title={`${item.equipment.name} · ${item.equipment.actual_grade} 品 · ${socketSummary(item.equipment)}`} aria-description={`${item.equipment.actual_grade} 品 · ${item.quantity} 件 · ${socketSummary(item.equipment)}`} onClick={() => {
-              setError(''); setInventoryDialog({ kind: 'edit', target: key, item, requestId: newRequestId() });
+            <><button className="stock-entry" disabled={pending} aria-label={`${key==='warehouse'?'使用':'编辑'}${slot.name}${label}配置${number}`} title={`${item.equipment.name} · ${item.equipment.actual_grade} 品 · ${socketSummary(item.equipment)}`} aria-description={`${item.equipment.actual_grade} 品 · ${item.quantity} 件 · ${socketSummary(item.equipment)}`} onClick={() => {
+              setError(''); setInventoryDialog(key==='warehouse'&&matrix!.characters.length?
+                {kind:'equip',item,requestId:newRequestId()}:{kind:'edit',target:key,item,requestId:newRequestId()});
             }}>
-              <span className="stock-main">{item.label} ×{item.quantity}</span>
+              <span className="stock-main">{item.label}{(key==='warehouse'||item.quantity>1)&&' ×'+item.quantity}</span>
+              {item.equipment.name&&<small className="stock-name">{item.equipment.name}</small>}
               {slot.key === 'ring1' && number === 1 && <small>两格通用</small>}
-            </button>{key === 'drops' && <button className="stock-quick" disabled={pending} aria-label={`一键入库${slot.name}掉落配置${number}`} onClick={() => quickTransferDrop(item, run)}>入库 ×{item.quantity}</button>}</> :
+            </button>{key==='drops'&&item.quantity>1&&<button className="stock-quick" disabled={pending} aria-label={`入库1件${slot.name}掉落配置${number}`} onClick={()=>quickTransferDrop(item,run,undefined,1)}>入库1</button>}{key === 'drops' && <button className="stock-quick" disabled={pending} aria-label={`一键入库${slot.name}掉落配置${number}`} onClick={() => quickTransferDrop(item, run)}>{item.quantity===1?'入库':'全部'}</button>}</> :
             add ? <button className={`stock-entry${grade !== null ? ' stock-empty-grade' : ''}`} aria-label={`${slot.name}：${addLabel}${grade !== null ? ` ${grade} 品` : ''}`} disabled={pending || !cycleId} onClick={() => { setError(''); setInventoryDialog({ kind: 'add', target: key, equipmentType, grade: grade ?? undefined, requestId: newRequestId() }); }}><span aria-hidden="true">＋</span></button> : null}
           </td>;
           });
@@ -456,7 +467,7 @@ function App() {
       </table></div>
     </section>}
     {account && <InventoryWorkspace invalidDraft={invalidDraft} refresh={refreshSnapshot} snapshotError={snapshotError} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
-    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.22</span></footer>
+    <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v0.1.23</span></footer>
     {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '装备周期'} close={closePanel} wide={panel === 'sources'} busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       <fieldset disabled={pending}>{peoplePanel ? <People data={data} run={run} selectAccount={load} onDirty={setPeopleDirty} addCharacter={panel === 'add-character'}/> : panel === 'data' ? <DataManager run={run} pending={pending} close={closePanel} replaced={()=>setLastEquipment(null)}/> : <CycleSettings data={data} run={run} pending={pending} onDirty={setCycleDirty}/>}</fieldset>

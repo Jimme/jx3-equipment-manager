@@ -125,6 +125,15 @@ test('魔盒模拟匹配，分组去重、独立戒指、同品换装与不重�
   await page.getByRole('button',{name:/预览导入/}).click();
   await expect(page.getByLabel('茗伊导入预览')).toContainText('无需保存');
   await expect(page.getByText('确认整批保存并备份')).toBeDisabled();
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'操作记录',exact:true}).click();
+  const first=page.locator('.history-list li').first();
+  page.once('dialog',d=>d.accept());
+  await first.getByText('撤销并恢复').click();
+  await expect(first.getByText('已撤销',{exact:true})).toBeVisible();
+  const restored=await (await request.get(base+'/matrix')).json();
+  expect(restored.cells[c.id].belt.equipment).toBeNull();
   expect(leaked).toEqual([]);
 });
 
@@ -164,7 +173,7 @@ test('只换腰带不继承附魔，缺项、多途径和限流不阻断其他�
   await expect(page.getByLabel('腰带导入处理')).toHaveValue('new');
   await expect(page.getByLabel('帽子导入处理')).toHaveValue('keep');
   await expect(page.getByLabel('帽子导入体质孔')).toHaveValue('');
-  for(const name of ['武器','项链']) {const action=page.getByLabel(name+'导入处理');if(await action.count() && await action.inputValue()!=='keep'){page.once('dialog',d=>d.accept());await action.selectOption('keep');}}
+  for(const name of ['武器','项链']) {const action=page.getByLabel(name+'导入处理');if(await action.count() && await action.inputValue()!=='keep'){page.once('dialog',d=>d.accept());await action.selectOption('skip');}}
   await page.getByRole('button',{name:/预览导入/}).click();
   const preview=page.getByLabel('茗伊导入预览');
   await expect(preview).toContainText('示意附魔');

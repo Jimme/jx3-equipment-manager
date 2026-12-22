@@ -36,7 +36,9 @@ def audit(session, operation, entity_id, before, after, account_id=None):
     session.add(AuditEvent(
         id=new_id(), created_at=datetime.now(timezone.utc).isoformat(), account_id=account_id,
         operation=operation, entity_id=entity_id,
-        snapshots=json.dumps({"before": before, "after": after}, ensure_ascii=False),
+        snapshots=json.dumps({"before": before, "after": after, **(
+            {"undoable": True} if operation == "replace_equipment" and before["config_id"] and not after["config_id"] else {}
+        )}, ensure_ascii=False),
     ))
 
 

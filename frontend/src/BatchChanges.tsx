@@ -17,7 +17,7 @@ export function BatchChanges({preview, working}: {preview:Preview; working:Data}
     {preview.unchanged ? <p>内容与当前记录相同，无需保存。</p> : <div className="config-scroll"><table className="daily-table">
       <thead><tr><th>部位</th><th>操作</th><th>当前</th><th>更改为</th></tr></thead>
       <tbody>{preview.changes.map(change => <tr key={change.slot}><th>{change.name}</th>
-        <td>{({ edit: '纠错', new: '手动换装', warehouse: '库存穿戴', clear: '清除' } as Record<string, string>)[change.action]}{change.warehouse_id && ' · 库存扣 1 件'}</td>
+        <td>{({ edit: '纠错', new: change.before_equipment?'换新':'新增', warehouse: '库存穿戴', clear: '清除' } as Record<string, string>)[change.action]}{change.warehouse_id && ' · 库存扣 1 件'}</td>
         <td>{change.before}{change.before_equipment && <small>{working.workspace.cycles.find(c => c.id === change.before_equipment!.cycle_origin_id)?.name} {change.before_equipment.note}</small>}
           {change.before_equipment && <small>名称：{change.before_equipment.name || '未填写'}；基础体质：{baseSummary(change.before_equipment)}</small>}
           {change.before_choices && <small>{choiceSummary(change.before_choices, typeFor(change.slot) === 'weapon')}</small>}</td>

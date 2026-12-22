@@ -196,15 +196,18 @@ def make_batch_router(engine):
             old, new = replace_worn(session, worn, config_id, entry.expected_version)
             before.append(old)
             after.append(new)
+        old_stocks, new_stocks = [], []
         for stock_id, quantity in needed.items():
             stock = require(session, WarehouseStack, stock_id)
+            old_stocks.append(dump(stock))
             stock.quantity -= quantity
             stock.version += 1
+            new_stocks.append(dump(stock))
         result = {'changed': True, 'rows': len(changes), 'backup': backup.name}
         token.payload_json = json.dumps({k: v for k, v in data.items() if k != 'input'})
         token.result_json = json.dumps(result)
         return finish_operation(session, account_id, 'equipment_batch', character_id, payload, fingerprint,
-                                {'worn': before}, {'worn': after, 'deductions': needed, 'backup': backup.name},
+                                {'worn': before, 'stocks': old_stocks}, {'worn': after, 'stocks': new_stocks, 'deductions': needed, 'backup': backup.name},
                                 f"批量更新 {len(changes)} 个部位，仓库扣减 {sum(needed.values())} 件；旧装备不回库", result)
 
     return router

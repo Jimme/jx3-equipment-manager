@@ -14,7 +14,7 @@ type Match = Pick<Fields,'cycle_origin_id'|'catalog_constitution'|'name'|'green_
 };
 type Draft = {
   item:Item; target:string; marked:boolean; action:'keep'|'edit'|'new'; version:number;
-  choices:ChoicesDraft; note:string; override:string; manualTarget?:boolean; done?:boolean; unchanged?:boolean; cycle?:string;
+  choices:ChoicesDraft; note:string; override:string; skipped?:boolean; manualTarget?:boolean; done?:boolean; unchanged?:boolean; cycle?:string;
 };
 type Props = {data:Data; character:Character; pending:boolean; run:Run; savedClose:()=>void; onDirty:(dirty:boolean)=>void; back:()=>void};
 const bool = (value:boolean|null|undefined) => value == null ? '' : String(value);
@@ -48,7 +48,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   const generation = useRef(0);
   const base = '/accounts/'+data.accountId+'/characters/'+character.id+'/equipment-batch';
   const cells = data.matrix!.cells[character.id];
-  const dirty = !!code || rows.some(r=>!r.done&&!r.unchanged) || busy;
+  const dirty = !!code || rows.some(r=>!r.done&&!r.unchanged&&!r.skipped) || busy;
   const openType = typeFor(open);
   useEffect(()=>{
     if (!openType || templates[openType]) return;
@@ -184,7 +184,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   function selectAction(r:Draft,action:Draft['action']) {
     const cell=cells[r.target];
     const old=action==='edit'?cell.equipment:null;
-    patch(r,{action,unchanged:false,cycle:old?.cycle_origin_id??(r.action==='edit'?undefined:r.cycle),choices:draftChoices(old?cell.choices:null),note:old?.note??'',
+    patch(r,{action,skipped:action==='keep' && r.version===cell.version,unchanged:false,cycle:old?.cycle_origin_id??(r.action==='edit'?undefined:r.cycle),choices:draftChoices(old?cell.choices:null),note:old?.note??'',
       override:old?.base_constitution_override?.toString()??'',version:cell.version});
   }
   function chooseTemplate(r:Draft,t:Template) {
@@ -217,6 +217,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
   }
   function problem(r:Draft) {
     const m=info[itemKey(r.item)];
+    if(r.skipped)return '';
     if (!r.target) return '待选位置';
     if (cells[r.target].version!==r.version) return '记录已变动';
     if (m.conflict) return '待核对';
@@ -227,7 +228,7 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
     if (!m.has_constitution_socket || !m.green_stats_ok) return '待补属性';
     return '';
   }
-  const todo=rows.filter(r=>!r.done && r.target && (!!problem(r) || (!r.unchanged && r.action==='keep')));
+  const todo=rows.filter(r=>!r.done && !r.skipped && r.target && (!!problem(r) || (!r.unchanged && r.action==='keep')));
   const saved=rows.filter(r=>r.done);
   const available=(r:Draft)=>data.workspace.slots.find(s=>typeFor(s.key)===positions[r.item.nPos] && !rows.some(x=>x.target===s.key))?.key;
   const unresolved=rows.filter(r=>!r.done&&!r.target&&available(r));
@@ -280,22 +281,36 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
     },'',undefined,false);
   }
   function finish() {
-    if (!todo.length && !unresolved.length) {savedClose();return;}
+    if (!todo.some(r=>r.action==='keep') && !unresolved.length) {savedClose();return;}
     setBulk(false);
     setRows(old=>old.map(r=>r.action==='keep'?r:{...r,done:true,action:'keep',marked:false}));
     setPreview(null);setOpen('');setNotice('已保存所选部位，可继续处理剩余装备。');
   }
   const title=<strong className="my-target">{data.matrix!.account.name} · {character.name}</strong>;
   const lower=preview?.changes.filter(c=>c.before_equipment && c.after_equipment && c.before_equipment.actual_grade>c.after_equipment.actual_grade)??[];
+  const skipped=rows.filter(r=>r.skipped&&!r.done);
+  const pendingCount=todo.filter(r=>r.action==='keep').length+unresolved.length;
   const retained=preview?data.workspace.slots.filter(s=>!preview.changes.some(c=>c.name===s.name)):[];
   if (preview) return <section className="batch-editor my-preview" aria-label="茗伊导入预览">
     <div className="my-bar">{title}<strong>③ 确认保存</strong>修改 {preview.changes.length} 个部位，保留 {12-preview.changes.length} 个部位</div>
     {lower.length>0&&<div className="my-warning" role="alert"><strong>有 {lower.length} 件品级降低，请核对目标角色和套装页。</strong>
       {lower.map(c=>c.name+' '+c.before_equipment!.actual_grade+' → '+c.after_equipment!.actual_grade).join('、')}</div>}
-    <p className="hint">只改穿戴，旧件不回库，新件不继承附魔和五彩石。仓库、掉落和部位养成不变。</p>
+    <div className="my-bar">
+      新增 {preview.changes.filter(c=>!c.before_equipment).length} · 换新 {preview.changes.filter(c=>c.before_equipment&&c.action==='new').length} · 纠正 {preview.changes.filter(c=>c.action==='edit').length} · 待补 {pendingCount} · 跳过 {skipped.length}
+      <small>只改穿戴，旧件不回库，换新不继承附魔与五彩石。</small>
+    </div>
     <div className="batch-scroll">
-    {retained.length>0&&<p className="hint">本次不改动 · {retained.map(s=>s.name).join('、')}</p>}
-    <BatchChanges preview={preview} working={data}/></div>
+    {retained.length>0&&<details className="hint"><summary>本次不改动 · {retained.length} 个部位</summary>
+      {retained.map(s=>{const row=rows.find(r=>r.target===s.key);
+        return <span key={s.key}>{s.name}（{row?.skipped?'已跳过':row?.done?'已处理':row?.unchanged?'无变化':row?'待核对':unresolved.some(u=>positions[u.item.nPos]===typeFor(s.key))?'待定位':'未提供'}） </span>})}</details>}
+    <div className="import-changes">{preview.changes.map(c=>{
+      const loss=c.action==='new'&&c.before_choices&&(c.before_choices.enchant.state==='configured'||c.before_choices.rainbow.state==='configured');
+      return <div key={c.slot}><b>{c.name}</b><span>{!c.before_equipment?'新增':c.action==='edit'?'纠正':'换新'}</span>
+        <span>{c.before} {c.before_equipment?.name} → <b>{c.after} {c.after_equipment?.name}</b></span>
+        {loss&&<strong className="my-warning">旧件配置不继承 · {c.before_choices?.enchant.name} {c.before_choices?.rainbow.name}</strong>}
+      </div>
+    })}</div>
+    {preview.unchanged?<p>内容与当前记录相同，无需保存。</p>:<details><summary>完整配置对照</summary><BatchChanges preview={preview} working={data}/></details>}</div>
     <div className="dialog-actions"><button disabled={pending} onClick={()=>setPreview(null)}>返回修改</button>
       <button className="primary" disabled={pending||preview.unchanged} onClick={()=>void run(()=>api(base+'/apply','POST',
         {request_id:id,preview_id:preview.preview_id}),'茗伊穿戴已保存',finish)}>确认整批保存并备份</button></div>
@@ -366,14 +381,16 @@ export function MingyiImport({data,character,pending,run,savedClose,onDirty,back
           {!m.detail&&<small>{m.grade&&m.green_stats_ok&&m.has_constitution_socket?'补录 · 请核对':'未匹配，可手填或在详情选模板'}</small>}</td>
         <td data-label="品级"><input required aria-label={name+'导入品级'} type="number" min="1" max="2147483647" value={m.grade||''} onChange={e=>amend(r,{grade:Number(e.target.value),catalog_constitution:null,origin:'手填'})}/></td>
         <Flags m={m} set={p=>amend(r,{...p,origin:'手填'})} name={name} ring={kind==='ring'} cells/>
-        <td className="my-action" data-label="保存方式"><select aria-label={name+'导入处理'} value={r.action} onChange={e=>{
+        <td className="my-action" data-label="保存方式"><select aria-label={name+'导入处理'} value={r.skipped?'skip':r.action} onChange={e=>{
           if(r.action!=='keep' && (r.note||r.override||JSON.stringify(r.choices)!==JSON.stringify(draftChoices())) && !window.confirm('切换处理方式将重置本格备注、体质覆盖和附加配置，继续？'))return;
-          selectAction(r,e.target.value as Draft['action']);
+          if(e.target.value==='skip')selectAction(r,'keep');
+          else if(e.target.value==='keep')patch(r,{skipped:false,action:'keep'});
+          else selectAction(r,e.target.value as Draft['action']);
         }}>
-          <option value="keep">保留</option><option value="new">{cell.equipment?'换新件':'新增'}</option>
+          <option value="keep" disabled>未采用</option><option value="skip">跳过 · 保留原件</option><option value="new">{cell.equipment?'换新件':'新增'}</option>
           {cell.equipment&&<option value="edit">纠正同件</option>}</select>
           {issue?<button className="my-warning" onClick={()=>{setOpen(key);locate(r);}}>{issue}</button>:
-          !r.unchanged&&r.action==='keep'&&<button onClick={()=>selectAction(r,'new')}>{cell.equipment?'换新件':'采用'}</button>}</td>
+          !r.skipped&&!r.unchanged&&r.action==='keep'&&<button onClick={()=>selectAction(r,'new')}>{cell.equipment?'换新件':'采用'}</button>}</td>
       </tr>{open===key&&<tr className="batch-expanded"><td colSpan={bulk?7:6}>
         <p>位置 {item.nPos} · 编号 {item.dwTabType}/{item.dwTabIndex}/{item.dwTabSubIndex} · 精炼 {item.nStrengthLevel}/{item.nMaxStrengthLevel} · 镶嵌 {item.aDiamondEnchant.join('/')||'—'} · 永久附魔 {item.dwPermanentEnchantID} · 临时附魔 {item.dwTemporaryEnchantID}{kind==='weapon'&&' · 五彩石 '+item.dwItemFEAEnchantID}（仅供核对，不自动写入）</p>
         {m.conflict&&<p role="alert">{m.conflict} <button onClick={()=>amend(r,{conflict:''})}>已核对当前值</button></p>}

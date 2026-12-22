@@ -58,12 +58,12 @@ test('宽屏矩阵、改善候选及仓库整批校验', async ({ page, request 
   await page.getByLabel('仓库可改善', { exact:true }).check();
   await arrow.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('.item-heading')).toContainText('1110 品');
+  await expect(dialog.locator('.item-heading')).toContainText('1110+');
   await expect(dialog.getByRole('radio')).toHaveCount(0);
   await button('确认穿戴').click();
   await expect(dialog).toBeHidden();
   await expect(arrow).toHaveCount(0);
-  await expect(button('编辑帽子共享仓库配置1')).toContainText('×1');
+  await expect(button('使用帽子共享仓库配置1')).toContainText('×1');
   await button('批量更改仓库').click();
   const preview = button('预览整批更改');
   const inDialog = async () => expect(await preview.evaluate(el =>

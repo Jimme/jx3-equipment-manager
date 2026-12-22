@@ -53,3 +53,8 @@
   .my-preview .daily-table :is(td,th) { font-size:12px; padding:3px; white-space:normal; overflow-wrap:anywhere }
   .my-preview .daily-table :is(td,th):nth-child(-n+2) { width:15% }
 }
+
+.import-changes {margin:6px 0}
+.import-changes>div {display:grid;grid-template-columns:48px 44px 1fr;gap:4px;padding:6px;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.import-changes .my-warning {grid-column:1/-1}
+.my-preview details summary {cursor:pointer;padding:5px 0;color:var(--accent)}

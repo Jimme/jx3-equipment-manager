@@ -20,7 +20,7 @@ export type Workspace = { active_cycle_id: string | null; cycles: Cycle[]; accou
 export type InventoryItem = { id: string; account_id: string; config_id: string; quantity: number; version: number; label: string; equipment: Template; choices: EquipmentChoices };
 export type Gap = { character_id: string; character_name: string; slot: string; slot_name: string; current_label: string; actual_grade: number | null; expected_version: number; target_grade: number | null; status: Cell['status']; reasons: string[]; candidate_ids: string[] };
 export type DailyData = { warehouse: InventoryItem[]; drops: InventoryItem[]; drop_version: number; gaps: Gap[] };
-export type HistoryItem = { id: string; created_at: string; title: string; summary: string };
+export type HistoryItem = { undoable?: boolean; undone?: boolean; id: string; created_at: string; title: string; summary: string };
 export type Data = { workspace: Workspace; matrix: Matrix | null; characters: Character[]; grades: number[]; templates: Template[]; accountId: string; cycleId: string; daily: DailyData | null };
 export type Run = (action: () => Promise<unknown>, success?: string, close?: () => void, reload?: boolean) => Promise<boolean>;
 export type StatKind = 'base' | 'refine' | 'stone' | 'enchant' | 'rainbow' | 'buff';

@@ -672,3 +672,43 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .batch-common-source input, .my-import .batch-toolbar input[type=number] { width:96px; }
 .batch-inline select { min-width:0; text-overflow:ellipsis; }
 .my-import .batch-toolbar select { max-width:134px; }
+
+/* Keep character actions aligned even with long names. */
+.matrix .character-heading {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:3px;width:146px;max-width:100%}
+.matrix .growth-entry {display:block;min-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.matrix .character-heading .import-entry {background:var(--accent);color:white;border-color:var(--accent)}
+.role-meta {display:flex;grid-column:1/-1;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted)}
+.role-meta .raid-checks {flex-wrap:nowrap;gap:2px}
+.stock-total {margin-inline:4px;white-space:nowrap;color:var(--muted)}
+.stock-entry .stock-name {display:block;max-width:90px;overflow:hidden;text-overflow:ellipsis}
+.equip-choices {max-height:35dvh;overflow:auto;margin:6px 0}
+.equip-choices>div {display:flex;gap:4px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)}
+.equip-choices b {flex:1;min-width:0;overflow-wrap:anywhere}
+.equip-choices button {padding:5px 8px;font-size:13px}
+.equip-choices strong {color:var(--accent)}
+.equip-choices .lower {color:#ae3225}
+.equip-choices button[aria-pressed=true],.recent-grade button[aria-pressed=true] {background:#dbf3e9;border-color:var(--accent);color:#103d33}
+.remove-actions,.stock-tools {display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.stock-tools {margin:12px 0 0;border-top:1px solid var(--line);padding-top:10px;justify-content:space-between}
+.recent-grade {margin:6px 0;color:var(--muted);font-size:12px}
+.recent-grade button,.stock-tools button {padding:3px 7px;min-height:26px;font-size:12px}
+@media(max-width:800px){
+ .matrix .character-heading .batch-entry {padding-inline:3px}
+ .role-meta .raid-checks label {font-size:10px;gap:1px}
+ .role-meta .raid-checks {gap:2px}
+ .equip-choices button {font-size:12px;padding:5px 3px;max-width:40%}
+}
+
+.matrix thead th small.stock-total {display:inline-block;font-size:11px}
+.matrix .stock-column {white-space:normal}
+.matrix .role-meta>span {white-space:nowrap;font-size:10px}
+.matrix .raid-checks label {gap:1px}
+.matrix .stock-cell:has(.stock-quick + .stock-quick) {min-width:190px}
+.matrix .stock-cell:has(.stock-quick + .stock-quick) .stock-entry {padding-right:104px}
+.stock-quick:has(+ .stock-quick) {right:52px}
+.stock-cell:not(.warehouse-cell) .stock-entry {flex-wrap:wrap;justify-content:flex-start}
+.verify-stock[hidden] {display:none}
+.verify-stock {float:right;font-size:12px;padding:3px 6px}
+@media(max-width:800px){
+ .matrix .role-meta {font-size:10px}
+}

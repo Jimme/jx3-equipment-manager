@@ -5,6 +5,7 @@ import type { Run } from './types';
 export const RunContext = createContext<Run | null>(null);
 
 function operationName(path: string, method: string) {
+  if (path.endsWith('/undo')) return '撤销并恢复';
   if (path.endsWith('/equip')) return '仓库穿戴';
   if (path.endsWith('/drops/clear')) return '清空掉落';
   if (method === 'DELETE') return '删除记录';

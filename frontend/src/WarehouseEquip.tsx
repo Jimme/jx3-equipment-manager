@@ -9,7 +9,10 @@ type Props = { data: Data; item: InventoryItem; requestId: string; run: Run; pen
 export function WarehouseEquip({ data, item, requestId, initialCharacter, initialSlot, fixedTarget = false, targetInTitle = false, run, pending, close, savedClose, onDirty }: Props) {
   const characters = data.matrix!.characters;
   const [characterId, setCharacterId] = useState(initialCharacter ?? (characters.length === 1 ? characters[0].id : ''));
-  const [slot, setSlot] = useState(initialSlot ?? (item.equipment.equipment_type === 'ring' ? 'ring1' : item.equipment.equipment_type));
+  const ring=item.equipment.equipment_type==='ring';
+  const cells=data.matrix!.cells[characterId];
+  const [slot,setSlot]=useState<string>(()=>initialSlot??(!ring?item.equipment.equipment_type:
+    !cells?.ring1.equipment?'ring1':!cells.ring2.equipment?'ring2':''));
   const [choices, setChoices] = useState(() => draftChoices(item.choices));
   const [baseline, setBaseline] = useState({ item, matrix: data.matrix! });
   const [latest, setLatest] = useState<typeof baseline | null>(null);
@@ -17,13 +20,13 @@ export function WarehouseEquip({ data, item, requestId, initialCharacter, initia
   const dirty = JSON.stringify([characterId, slot, choices]) !== initial.current;
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
   const cell = baseline.matrix.cells[characterId]?.[slot];
-  const character = characters.find(c => c.id === characterId);
+  const character = baseline.matrix.characters.find(c => c.id === characterId);
   const slotName = data.workspace.slots.find(s => s.key === slot)?.name;
   const downgrade = cell?.equipment && compareEquipment(baseline.item.equipment, cell.equipment, data.matrix!.account.comparison_mode) < 0;
   return <form onSubmit={e => { e.preventDefault(); if (!cell) return; void run(() => api(`/accounts/${item.account_id}/warehouse/${item.id}/equip`, 'POST', {
     request_id: requestId, expected_version: baseline.item.version, expected_equipment_version: cell.version, character_id: characterId, slot, choices: serializeChoices(choices),
   }), '已穿戴', savedClose ?? close); }}><fieldset disabled={pending}>
-    <button type="button" onClick={() => void run(async () => {
+    <button type="button" className="verify-stock" hidden={!cell} disabled={!cell} onClick={() => void run(async () => {
       const [matrix, daily] = await Promise.all([api<Matrix>(`/accounts/${item.account_id}/matrix`), api<DailyData>(`/accounts/${item.account_id}/daily?include_gaps=false`)]);
       const stock = daily.warehouse.find(row => row.id === item.id);
       if (!stock || !matrix.cells[characterId]?.[slot]) throw new Error('库存耗尽或角色已移除，输入保留，请核对后退出');
@@ -31,13 +34,25 @@ export function WarehouseEquip({ data, item, requestId, initialCharacter, initia
     }, '', undefined, false)}>读取最新记录核对</button>
     {latest && <p className="replacement-note">最新库存 {latest.item.quantity} 件；当前穿戴 {latest.matrix.cells[characterId]?.[slot]?.label}。附加配置输入仍保留。
       <button type="button" onClick={() => { setBaseline(latest); setLatest(null); }}>保留输入并采用最新版本</button></p>}
-    <p className="item-heading">{baseline.item.label} · {baseline.item.equipment.actual_grade} 品 <small>可用 {baseline.item.quantity} 件</small></p>
-    {!targetInTitle && <div className="form-grid">
-      {!fixedTarget && characters.length > 1 ? <label>给哪个角色<select aria-label="穿戴角色" required value={characterId} onChange={e => setCharacterId(e.target.value)}><option value="">请选择角色</option>{characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label> : <p className="fixed-field"><span>角色</span><strong>{character?.name}</strong></p>}
-      {item.equipment.equipment_type === 'ring' && !fixedTarget ? <label>穿戴部位<select aria-label="穿戴部位" value={slot} onChange={e => setSlot(e.target.value)}>{data.workspace.slots.filter(s => s.key.startsWith('ring')).map(s => <option key={s.key} value={s.key}>{s.name}</option>)}</select></label> : <p className="fixed-field"><span>部位</span><strong>{slotName}</strong></p>}
-    </div>}
+    <p className="item-heading">{baseline.item.label} {baseline.item.equipment.name} <small>可用 {baseline.item.quantity} 件</small></p>
+    {!targetInTitle && (fixedTarget ? <p className="fixed-field">角色 · {character?.name} · {slotName}</p> :
+      <div className="equip-choices" aria-label="穿戴对象">
+        {baseline.matrix.characters.map(c=>{
+          const slots=ring?['ring1','ring2']:[item.equipment.equipment_type];
+          return <div key={c.id}><b>{c.name}</b>{slots.map(key=>{
+            const current=baseline.matrix.cells[c.id][key];
+            const diff=current.equipment?compareEquipment(item.equipment,current.equipment,baseline.matrix.account.comparison_mode):1;
+            return <button key={key} type="button" aria-pressed={characterId===c.id&&slot===key}
+              aria-label={c.name+' 穿戴到'+data.workspace.slots.find(s=>s.key===key)?.name}
+              onClick={()=>{setCharacterId(c.id);setSlot(key);setLatest(null);}}>
+              {ring&&<small>{key==='ring1'?'戒1':'戒2'} </small>}{current.equipment?current.label:'空位'}
+              <strong className={diff<0?'lower':''}>{diff>0?' ↑ ':diff<0?' ↓ ':' → '}{item.label}</strong>
+            </button>;
+          })}</div>;
+        })}
+      </div>)}
     {cell && <p className={downgrade ? 'replacement-note downgrade-note' : 'replacement-note'}>
-      当前：{cell.label}{cell.equipment && ` · ${cell.equipment.actual_grade} 品`} → {item.label} · {item.equipment.actual_grade} 品。
+      {character?.name} · {slotName}：{cell.label} → {item.label}。
       {downgrade && <strong> 新装备比当前装备差。</strong>}确认后库存扣 1 件，旧装备不回库。
     </p>}
     <details className="optional-fields menu-disclosure"><summary>附魔{item.equipment.equipment_type === 'weapon' && '与五彩石'}</summary><ChoicesFields value={choices} onChange={setChoices} weapon={item.equipment.equipment_type === 'weapon'} cycleId={item.equipment.cycle_origin_id} equipmentType={item.equipment.equipment_type}/><p className="hint">修改只影响取出的 1 件。</p></details>

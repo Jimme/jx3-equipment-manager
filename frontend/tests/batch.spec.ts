@@ -39,10 +39,11 @@ test('角色整批录入、草稿保护、纠错拆分和全配置矩阵', async
   await request.post(prefix + '/warehouse', { data: { request_id: crypto.randomUUID(), equipment, quantity: 1, choices: { enchant: { state: 'none' } } } });
   await request.post(prefix + '/drops', { data: { request_id: crypto.randomUUID(), equipment, quantity: 1 } });
   await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByRole('button', { name: '编辑帽子共享仓库配置2', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '使用帽子共享仓库配置2', exact: true })).toBeVisible();
   const headers = await page.locator('.matrix thead th').allTextContents();
   expect(headers.findIndex(text => text.includes('团本掉落'))).toBeLessThan(headers.findIndex(text => text.includes('共享仓库')));
-  await page.getByRole('button', { name: /^编辑帽子共享仓库配置/ }).filter({ hasText: '×3' }).click();
+  await page.getByRole('button', { name: /^使用帽子共享仓库配置/ }).filter({ hasText: '×3' }).click();
+  await dialog.getByRole('button',{name:'更正库存'}).click();
   await expect(dialog.getByLabel('本次更正件数')).toHaveValue('3');
   await dialog.getByLabel('本次更正件数').fill('1');
   await dialog.getByLabel('真实品级', { exact: true }).fill(highId);
@@ -51,7 +52,7 @@ test('角色整批录入、草稿保护、纠错拆分和全配置矩阵', async
   const daily = await (await request.get(prefix + '/daily')).json();
   expect(daily.warehouse.reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0)).toBe(4);
   expect(daily.warehouse.find((item: { equipment: { actual_grade: number } }) => item.equipment.actual_grade === 1200).quantity).toBe(1);
-  await expect(page.getByRole('button', { name: '编辑帽子共享仓库配置3', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '使用帽子共享仓库配置3', exact: true })).toBeVisible();
   await page.screenshot({ path: '../.tools/0.1.10-matrix.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);

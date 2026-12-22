@@ -39,7 +39,7 @@ export const uncertainOperations = () => [...mutations].filter(([, item]) => ite
 export async function recoverOperation(key: string) {
   const mutation = mutations.get(key);
   if (!mutation || mutation.state !== 'unknown') return;
-  const account = mutation.path.match(/^[/]accounts[/]([^/]+)[/](warehouse|drops|warehouse-batch|characters[/][^/]+[/]equipment-batch)(?:[/]|$)/)?.[1];
+  const account = mutation.path.match(/^[/]accounts[/]([^/]+)[/](warehouse|drops|history|warehouse-batch|characters[/][^/]+[/]equipment-batch)(?:[/]|$)/)?.[1];
   const query = account ? '?account_id=' + encodeURIComponent(account) : '';
   const result = await request<{status:string}>('/receipts/' + encodeURIComponent(String(mutation.sent.request_id)) + query, 'GET');
   if (result.status !== 'saved' && result.status !== 'invalid')

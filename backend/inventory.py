@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .database import backup_database
 from .domain import socket_required, SLOTS, compare, equipment_type, label
+from .undo import undo_metadata, undo_plan, UndoInput
 from .models import AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, MutationReceipt, RaidDrop, RaidMemoState, Template, WarehouseStack, WornEquipment
 from .schemas import DropBatchTransfer, DropClear, DropTransfer, EquipmentChoices, InventoryAdd, InventoryEdit, QuantityChange, WarehouseClear, WarehouseEquip
 from .services import (BASE_STAT_MATCH, active_account, choices_for, create_config, create_template, dump,
@@ -105,7 +106,7 @@ def start_operation(session, account_id, operation, payload):
 def finish_operation(session, account_id, operation, entity_id, payload, fingerprint, before, after, summary, result):
     session.add(AuditEvent(id=new_id(), created_at=datetime.now(timezone.utc).isoformat(), account_id=account_id,
                            operation=operation, entity_id=entity_id,
-                           snapshots=json.dumps({'before': before, 'after': after, 'summary': summary}, ensure_ascii=False)))
+                           snapshots=json.dumps({'before': before, 'after': after, 'summary': summary, **undo_metadata(session, account_id, operation, before, after)}, ensure_ascii=False)))
     session.add(MutationReceipt(account_id=account_id, request_id=payload.request_id, fingerprint=fingerprint,
                                 result=json.dumps(result, ensure_ascii=False)))
     session.commit()
@@ -221,7 +222,7 @@ def make_inventory_router(engine, read_database):
             stack.version += 1
         result = {'configurations': len(stacks), 'quantity': count, 'backup': backup.name}
         return finish_operation(session, account_id, 'warehouse_clear', account_id, payload, fingerprint,
-                                {'stacks': before}, {'backup': backup.name},
+                                {'stacks': before}, {'backup': backup.name, 'stacks': [dump(stack) for stack in stacks]},
                                 f'清空共享仓库 {len(stacks)} 种配置，共 {count} 件', result)
 
     @router.post('/warehouse/{stack_id}/quantity')
@@ -393,10 +394,24 @@ def make_inventory_router(engine, read_database):
         return finish_operation(session, account_id, 'drop_clear', account_id, payload, fingerprint, before, [],
                                 f'清空本账号的 {len(before)} 条掉落备忘；共享仓库不变', {'cleared': len(before), 'version': state.version})
 
+    @router.get('/history/{event_id}/undo')
+    def check_undo(account_id: str, event_id: str, session: Session = DB):
+        active_account(session, account_id)
+        return undo_plan(session, account_id, event_id)
+
+    @router.post('/history/{event_id}/undo')
+    def apply_undo(account_id: str, event_id: str, payload: UndoInput, session: Session = WRITE):
+        fingerprint, replay = start_operation(session, account_id, 'undo:' + event_id, payload)
+        if replay is not None:
+            return replay
+        result = undo_plan(session, account_id, event_id, payload.token)
+        return finish_operation(session, account_id, 'undo', event_id, payload, fingerprint,
+                                {'source': event_id}, result, '；'.join(result['changes']), result)
+
     @router.get('/history')
     def history(account_id: str, session: Session = DB):
         active_account(session, account_id)
-        titles = {'warehouse_add': '添加共享库存', 'warehouse_quantity': '修正仓库数量', 'warehouse_equip': '从仓库穿戴', 'warehouse_edit': '更正共享库存', 'drops_edit': '更正掉落配置', 'drop_add': '记录团本掉落', 'drop_quantity': '修改掉落数量', 'drop_transfer': '掉落转入仓库', 'drop_clear': '清空掉落', 'replace_equipment': '修改角色穿戴', 'character_growth': '修改角色养成', 'equipment_batch': '批量录入角色装备', 'warehouse_batch': '批量更改共享仓库', 'warehouse_clear': '清空共享仓库', 'drop_merge_migration': '归并相同掉落', 'drops_batch_transfer': '所选掉落一键入库', 'raid_check': '副本进度更新'}
+        titles = {'undo': '已撤销', 'warehouse_add': '添加共享库存', 'warehouse_quantity': '修正仓库数量', 'warehouse_equip': '从仓库穿戴', 'warehouse_edit': '更正共享库存', 'drops_edit': '更正掉落配置', 'drop_add': '记录团本掉落', 'drop_quantity': '修改掉落数量', 'drop_transfer': '掉落转入仓库', 'drop_clear': '清空掉落', 'replace_equipment': '修改角色穿戴', 'character_growth': '修改角色养成', 'equipment_batch': '批量录入角色装备', 'warehouse_batch': '批量更改共享仓库', 'warehouse_clear': '清空共享仓库', 'drop_merge_migration': '归并相同掉落', 'drops_batch_transfer': '所选掉落一键入库', 'raid_check': '副本进度更新'}
         rows = list(session.scalars(select(AuditEvent).where(AuditEvent.account_id == account_id).order_by(AuditEvent.created_at.desc(), AuditEvent.id).limit(50)))
         cycle_sockets = dict(session.execute(select(Cycle.id, Cycle.socket_exempt_types)).all())
         snapshots = {row.id: json.loads(row.snapshots) for row in rows}
@@ -449,7 +464,9 @@ def make_inventory_router(engine, read_database):
             elif row.operation == 'warehouse_equip':
                 summary += f"；穿戴：{equipment_name(snapshot['before']['worn']['config_id'])} → {equipment_name(snapshot['after']['worn']['config_id'])}"
             if row.operation in titles:
-                result.append({'id': row.id, 'created_at': row.created_at, 'title': titles[row.operation], 'summary': summary})
+                result.append({'id': row.id, 'created_at': row.created_at, 'title': titles[row.operation], 'summary': summary,
+                               'undoable': bool(snapshot.get('undoable') and not snapshot.get('undone')),
+                               'undone': bool(snapshot.get('undone'))})
         return result
 
     return router

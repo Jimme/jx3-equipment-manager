@@ -43,10 +43,10 @@ test('0.1.11：直接录入品级、完整预览、直接删除、勾选入库�
   await expect(page.getByText('本次还没有记录掉落。', { exact: true })).toBeVisible();
   let daily = await (await request.get(base + '/daily')).json();
   expect(daily.warehouse.reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0)).toBe(5);
-  await page.getByRole('button', { name: '编辑帽子共享仓库配置1', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: '删除库存', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '使用帽子共享仓库配置1', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: /^删除(库存|整组)/ })).toBeVisible();
   page.once('dialog', prompt => prompt.accept());
-  await dialog.getByRole('button', { name: '删除库存', exact: true }).click();
+  await dialog.getByRole('button', { name: /^删除(库存|整组)/ }).click();
   await expect(dialog).not.toBeVisible();
   daily = await (await request.get(base + '/daily')).json();
   expect(daily.warehouse).toHaveLength(1);
