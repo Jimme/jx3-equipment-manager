@@ -7,12 +7,7 @@
 .my-summary small { color:var(--muted) }
 .my-import .my-tools { padding:6px; margin:0 0 5px; background:#f1f6f3; border-radius:6px; gap:5px }
 .my-import :is(select,button,input:not([type=checkbox])) { font-size:13px; padding:3px 7px; min-height:28px; max-width:100% }
-.my-import .my-warning, .my-preview .my-warning { color:#803f0c; background:#fff2d9; border:1px solid #e5c480; border-radius:5px }
-.my-preview .my-warning { padding:7px; font-size:13px; overflow-wrap:anywhere }
-.my-preview .my-warning strong { margin-right:8px }
-.my-preview .config-scroll { max-height:none; overflow:visible; margin:0 }
-.my-preview .batch-scroll { overflow:auto }
-.my-preview .batch-scroll th { position:sticky; top:0; background:#e9f1ed }
+.my-import .my-warning { color:#803f0c; background:#fff2d9; border:1px solid #e5c480; border-radius:5px }
 .my-import .my-table { width:100%; min-width:0; font-size:13px }
 .my-import .my-table :is(td,th) { padding:3px 5px; min-width:0 }
 .my-table thead th { position:sticky; top:0; z-index:1; background:#e9f1ed }
@@ -28,8 +23,8 @@
 .my-table .my-action button { margin-left:4px }
 .my-table .batch-expanded td { white-space:normal; text-align:left; background:#f2f7f4; overflow-wrap:anywhere }
 .my-table .batch-expanded p { margin:5px 0 }
-.my-import .dialog-actions,.my-preview .dialog-actions { align-items:center; padding-top:8px; border-top:1px solid var(--line); margin-top:6px }
-.my-import .dialog-actions button:first-child,.my-preview .dialog-actions button:first-child { margin-right:auto }
+.my-import .dialog-actions { align-items:center; padding-top:8px; border-top:1px solid var(--line); margin-top:6px }
+.my-import .dialog-actions button:first-child { margin-right:auto }
 .my-import .dialog-actions .primary { padding:6px 16px; min-height:34px }
 @media(max-width:800px) {
   .my-bar { gap:4px; font-size:12px }
@@ -49,12 +44,20 @@
   .my-table .my-mark::after { content:" 批量补缺" }
   .my-table .batch-expanded .batch-toolbar > * { max-width:100%; min-width:0 }
   .my-tools { max-height:20dvh; overflow:auto }
-  .my-preview .daily-table { min-width:0; width:100%; table-layout:fixed }
-  .my-preview .daily-table :is(td,th) { font-size:12px; padding:3px; white-space:normal; overflow-wrap:anywhere }
-  .my-preview .daily-table :is(td,th):nth-child(-n+2) { width:15% }
 }
 
-.import-changes {margin:6px 0}
-.import-changes>div {display:grid;grid-template-columns:48px 44px 1fr;gap:4px;padding:6px;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
-.import-changes .my-warning {grid-column:1/-1}
-.my-preview details summary {cursor:pointer;padding:5px 0;color:var(--accent)}
+.my-action summary { cursor:pointer; color:var(--accent); font-weight:600; padding:5px; border-radius:4px }
+.my-action summary:hover,.my-action details[open] summary { background:#e2f2eb }
+.my-action details[open] div { display:flex; flex-wrap:wrap; gap:4px; max-width:175px }
+.my-action .my-warning { white-space:normal; padding:4px }
+.my-import .my-summary { gap:5px; font-size:12px }
+.my-import .my-summary span { overflow-wrap:anywhere }
+.my-import .dialog-actions { flex-wrap:wrap }
+.my-import .dialog-actions .my-warning { padding:3px 5px; font-size:12px }
+@media(max-width:800px) {
+  .my-action details { display:inline-block }
+  .my-import .dialog-actions { gap:4px }
+  .my-import .dialog-actions .my-warning { order:-1; flex-basis:100% }
+  .my-import .my-summary { max-height:20dvh; overflow:auto }
+  .my-import .my-tools { max-height:20dvh; overflow:auto }
+}
