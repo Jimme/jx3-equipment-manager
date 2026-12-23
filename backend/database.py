@@ -123,7 +123,10 @@ def migrate(engine):
     if current == head:
         return
     if current is not None:
-        backup_database(Path(engine.url.database), "before-migration")
+        raise RuntimeError('0.1.26 需要新的空数据目录，请保留旧库用于回退')
+    with engine.connect() as connection:
+        if connection.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").first():
+            raise RuntimeError('发现未知数据库，请挂载空目录')
     with engine.connect() as connection:
         # SQLite 的批量迁移需替换表；在独立迁移连接、事务开始前暂关外键，
         # 事务提交前检查全部引用。运行期连接始终启用外键。

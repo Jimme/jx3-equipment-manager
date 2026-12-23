@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, select, update
 
 from .domain import SLOT_KEYS, equipment_type, socket_applicable, socket_required
-from .models import Account, AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, Template, WornEquipment
+from .models import Account, AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, Template
 from .schemas import EquipmentChoices, TemplateInput
 
 BASE_STAT_MATCH = and_(
@@ -36,9 +36,7 @@ def audit(session, operation, entity_id, before, after, account_id=None):
     session.add(AuditEvent(
         id=new_id(), created_at=datetime.now(timezone.utc).isoformat(), account_id=account_id,
         operation=operation, entity_id=entity_id,
-        snapshots=json.dumps({"before": before, "after": after, **(
-            {"undoable": True} if operation == "replace_equipment" and before["config_id"] and not after["config_id"] else {}
-        )}, ensure_ascii=False),
+        snapshots=json.dumps({"before": before, "after": after}, ensure_ascii=False),
     ))
 
 
@@ -128,29 +126,3 @@ def active_account(session, account_id):
     if account.archived:
         raise HTTPException(409, '请先恢复账号')
     return account
-
-
-def writable_slot(session, account_id, character_id, slot):
-    active_account(session, account_id)
-    character = require(session, Character, character_id)
-    if character.account_id != account_id:
-        raise HTTPException(404, '此账号下没有该角色')
-    if character.archived:
-        raise HTTPException(409, '请先恢复角色')
-    if slot not in SLOT_KEYS:
-        raise HTTPException(422, '装备部位无效')
-    return require(session, WornEquipment, (character_id, slot))
-
-
-def replace_worn(session, worn, config_id, expected_version):
-    before = dump(worn)
-    result = session.execute(update(WornEquipment).where(
-        WornEquipment.character_id == worn.character_id, WornEquipment.slot == worn.slot,
-        WornEquipment.version == expected_version,
-    ).values(config_id=config_id, version=WornEquipment.version + 1).execution_options(synchronize_session=False))
-    if result.rowcount != 1:
-        raise HTTPException(409, '此格装备已在其他页面修改，请关闭编辑并刷新后重试')
-    session.expire(worn)
-    return before, {**before, "config_id": config_id, "version": expected_version + 1}
-
-

@@ -5,7 +5,7 @@ export type Cycle = { id: string; name: string; archived: boolean; version: numb
 export type Template = {
   id: string; cycle_origin_id: string; catalog_constitution: number | null;
   short_label: string; equipment_type: string; actual_grade: number;
-  has_constitution_socket: boolean; green_stats_ok: boolean;
+  has_constitution_socket: boolean|null; green_stats_ok: boolean|null;
   socket_applicable?: boolean;
   base_constitution_override: number | null; name: string; note: string;
   base_stat?: { value: number | null; status: 'known' | 'unknown'; source: 'cycle' | 'catalog' | 'override' };

@@ -1,11 +1,12 @@
 """Versioned management changes and conservative deletion of unused entities."""
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
+from .models import Loadout
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .models import (Account, AuditEvent, Character, CharacterCalculation, CreationReceipt,
-                     MutationReceipt, RaidDrop, RaidMemoState, SlotSetting, WarehouseStack, WornEquipment)
+from .models import (Account, AuditEvent, Character, CreationReceipt,
+                     MutationReceipt, RaidDrop, RaidMemoState, WarehouseStack)
 from .schemas import ManagementPatch, MutationInput
 from .creation import begin_creation, finish_creation
 from .services import audit, dump, require
@@ -64,20 +65,13 @@ def make_management_router(engine):
         character = owned_character(session, account_id, character_id)
         if character.version != expected_version:
             raise HTTPException(409, '角色已变化，请读取最新记录核对')
-        worn = list(session.scalars(select(WornEquipment).where(WornEquipment.character_id == character_id)))
-        settings = list(session.scalars(select(SlotSetting).where(SlotSetting.character_id == character_id)))
-        calculation = require(session, CharacterCalculation, character_id)
         allowed = {'create_character', 'edit_character', 'delete_character'}
         history = list(session.scalars(select(AuditEvent).where(AuditEvent.account_id == account_id)))
         used = any(row.operation not in allowed and character_id in row.snapshots for row in history)
-        if (not character.history_complete or used or any(row.config_id for row in worn) or
-            any(row.refine_level is not None or row.stone_state != 'unknown' for row in settings) or
-            calculation.additional_constitution is not None or calculation.scope_confirmed or
+        if (session.get(Loadout, character_id) or not character.history_complete or used or
             character.raid_10 or character.raid_25pt or character.raid_25yx):
             raise HTTPException(409, '此角色存在业务或无法确认完整历史，请使用移除角色并保留记录')
         before = dump(character)
-        for model in (WornEquipment, SlotSetting, CharacterCalculation):
-            session.execute(delete(model).where(model.character_id == character_id))
         expire_creation(session, character_id)
         session.delete(character)
         audit(session, 'delete_character', character_id, before, None, account_id)

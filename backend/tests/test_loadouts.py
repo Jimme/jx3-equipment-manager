@@ -1,0 +1,158 @@
+import json
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from backend import catalog, loadouts as L
+from backend.domain import equipment_type
+from backend.models import Account
+from .conftest import equipment_url, outfit, seed_worn, whole
+from .test_data_management import export
+from .test_inventory import add, daily
+
+
+def preview(setup, data):
+    r=setup['client'].post(outfit(setup)+'/preview',json=data)
+    assert r.status_code==200,r.text
+    return r.json()
+
+
+def save(setup, data, **fixes):
+    body=dict(request_id=str(uuid4()),token=data['token'],fixes=fixes)
+    r=setup['client'].post(outfit(setup)+'/apply',json=body)
+    assert r.status_code==200,r.text
+    return r.json()
+
+
+def test_unverified_is_not_zero(client,setup):
+    v=preview(setup,whole(setup))
+    assert v['naked'] is None and v['regular'] is None and v['equipment_total'] is None
+    assert v['cells']['hat']['values']['基础'] is None
+    assert v['cells']['ring1']['values']['体质孔']==0
+    assert not export(client)['tables']['loadouts']
+    assert not client.get('/api/data/backups').json()
+
+
+@pytest.mark.parametrize('field,bad',[
+    ('nPos',2),('nStrengthLevel',7),('dwTabIndex',True),('dwTabType',7),
+    ('nMaxStrengthLevel',100),('raw_code','never'),('aDiamondEnchant',[1]*4),
+    ('dwTabSubIndex',1),('dwPermanentEnchantID',-1)])
+def test_malformed(client,setup,field,bad):
+    data=whole(setup)
+    data['items'][0][field]=bad
+    assert client.post(outfit(setup)+'/preview',json=data).status_code in (409,422)
+    assert not export(client)['tables']['loadouts']
+
+
+def test_retired_routes_and_cross_account(client,setup):
+    assert client.put(equipment_url(setup),json={}).status_code in (404,405)
+    assert not any('/equip' in p or '/growth' in p for p in client.app.openapi()['paths'])
+    other=client.post('/api/accounts',json={'name':'另一个'}).json()
+    assert client.post(outfit(setup).replace(setup['account']['id'],other['id'])+'/preview',json=whole(setup)).status_code==409
+    data=whole(setup)
+    data['items'].pop()
+    assert client.post(outfit(setup)+'/preview',json=data).status_code==422
+
+
+def test_atomic_import_undo_ring_order_and_memos(client,setup):
+    add(client,setup,quantity=3)
+    add(client,setup,target='drops')
+    before=daily(client,setup)
+    url=outfit(setup)
+    seed=seed_worn(client,setup)
+    assert client.post(url+'/apply',json=seed).json()['changed']
+    data=whole(setup,1)
+    data['items'][5]['nPos'],data['items'][6]['nPos']=7,6
+    same=preview(setup,data)
+    assert not same['changed'] and not save(setup,same)['changed']
+    assert len(client.get('/api/data/backups').json())==1
+    data['items'][3]['dwTabIndex']+=100
+    changed=preview(setup,data)
+    assert changed['changed']==['hat'] and changed['cells']['hat']['fix']=={}
+    save(setup,changed)
+    assert client.post(url+'/apply',json=dict(token=changed['token'],request_id=str(uuid4()))).status_code==409
+    undo=dict(version=2,request_id=str(uuid4()))
+    assert client.post(url+'/undo',json=undo).is_success
+    assert client.post(url+'/undo',json=undo).is_success
+    assert not preview(setup,whole(setup,3))['changed']
+    assert client.post(url+'/undo',json=dict(version=3,request_id=str(uuid4()))).status_code==409
+    after=daily(client,setup)
+    for k in ('warehouse','drops'):
+        assert before[k]==after[k]
+
+
+def test_rules_and_stale_preview(client,setup):
+    v=preview(setup,whole(setup))
+    path='/api/cycles/'+setup['cycle']['id']+'/rules'
+    rules=dict(initial=18,step=96,cap=100,sleeve=45,purple=[143,126,162])
+    assert client.put(path,json=dict(rules=rules,version=0)).is_success
+    assert client.put(path,json=dict(rules=rules,version=0)).status_code==409
+    assert client.post(outfit(setup)+'/apply',json=dict(token=v['token'],request_id=str(uuid4()))).status_code==409
+    assert not export(client)['tables']['loadouts']
+    assert client.put(path,json=dict(rules={'step':0},version=1)).status_code==422
+
+
+def test_stones_and_weapon_threshold(setup):
+    raw=L.slots(L.Import(**whole(setup)).items)
+    facts={}
+    for slot,r in raw.items():
+        facts[L.key(*L.identity(r)[:2])]=dict(id=r['dwTabIndex'],name=slot,subtype=L.SUB.index(equipment_type(slot)),
+            grade=1,green=True,socket=False,holes=[],amounts={L.VITAL:0})
+    for slot,base,idx in [('wrist',550,6216),('weapon',929,6216),('belt',641,6223)]:
+        r=raw[slot]
+        r['aDiamondEnchant']=[idx]
+        facts[L.key(*L.identity(r)[:2])].update(socket=True,holes=[L.VITAL],amounts={L.VITAL:base})
+    facts[L.key(9,6216)]=catalog.attachment(dict(ID=6216,Name='五行石（七级）'))
+    facts[L.key(9,6223)]=catalog.attachment(dict(ID=6223,Name='五行石（六级）'))
+    facts[L.key(9,1)]=dict(stone=True,effects=[[35,5,3,18]])
+    raw['weapon']['dwItemFEAEnchantID']=1
+    rules=L.Rules(initial=18,step=96,cap=100,sleeve=45,purple=[143,126,162])
+    def report():
+        return L.view(L.build(raw,{},'c',facts),rules,{'c':'wrist'},Account(target_grade=1,comparison_mode='strict'))
+    v=report()
+    assert [v['cells'][s]['subtotal'] for s in ('wrist','weapon','belt')]==[588,1016,682]
+    assert v['regular']==v['naked']+476
+    rules.use[0]=True
+    assert report()['regular'] is None and report()['naked']==v['naked']
+    facts[L.key(9,1)]['effects'][0][-1]=19
+    assert report()['naked'] is None
+    facts[L.key(9,1)]['effects'][0][-1]=21
+    assert report()['naked']==v['naked']-35
+
+
+def test_library_is_private_and_offline(client,setup,monkeypatch):
+    monkeypatch.setenv('JX3_PERSONAL_LIBRARY','1')
+    monkeypatch.setenv('JX3_CATALOG_ENABLED','1')
+    calls=[]
+    def lookup(query,response):
+        calls.append(query.kind)
+        return [dict(id=104,subtype=3,grade=100,name='样本',socket=False,green=None)] if query.kind==7 else []
+    monkeypatch.setattr(catalog,'lookup',lookup)
+    v=preview(setup,dict(whole(setup),online=True))
+    assert sorted(calls)==[6,7,8]
+    assert client.get('/api/library').json()['data']==[]
+    save(setup,v)
+    assert 'personal_catalog' not in export(client)['tables']
+    assert preview(setup,whole(setup,1))['hits']==1 and len(calls)==3
+    assert client.delete('/api/library/all').is_success
+    assert preview(setup,whole(setup,1))['hits']==0
+    assert preview(setup,whole(setup,1))['cells']['hat']['equipment']['name']=='样本'
+
+
+@pytest.mark.parametrize('bad',['[]','{"hat":{}}','null','broken'])
+def test_bad_nested_restore(client,setup,bad):
+    seed_worn(client,setup)
+    data=export(client)
+    data['tables']['loadouts'][0]['current']=bad
+    assert client.post('/api/data/import-preview',json=data).status_code==422
+    assert not preview(setup,whole(setup,1))['changed']
+
+
+def test_memo_unknown_is_distinct_and_restorable(client,setup):
+    a,_=add(client,setup,has_constitution_socket=None,green_stats_ok=None)
+    b,_=add(client,setup,has_constitution_socket=False,green_stats_ok=False)
+    assert a['id']!=b['id']
+    rows=daily(client,setup)['warehouse']
+    assert any(row['equipment']['green_stats_ok'] is None and row['label'].endswith('?') for row in rows)
+    assert client.post('/api/data/import-preview',json=export(client)).is_success

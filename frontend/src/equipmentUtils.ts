@@ -2,7 +2,7 @@ import type { Template } from './types';
 
 export function socketSummary(equipment: Template): string {
   if (equipment.equipment_type === 'ring') return '戒指无体质孔';
-  const observed = equipment.has_constitution_socket ? '有体质孔' : '无体质孔';
+  const observed = equipment.has_constitution_socket==null?'体质孔未知':equipment.has_constitution_socket ? '有体质孔' : '无体质孔';
   return equipment.socket_applicable === false ? `${observed}（达标时不要求孔）` : observed;
 }
 

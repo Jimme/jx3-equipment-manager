@@ -1,3 +1,4 @@
+from .conftest import seed_worn, outfit, whole
 import pytest
 
 from .conftest import equipment_payload, equipment_url
@@ -9,12 +10,12 @@ def test_clear_checks_full_snapshot_and_preserves_other_records(client, setup):
     other = {'account': client.post('/api/accounts', json={'name': '另一个账号'}).json(), 'cycle': setup['cycle'], }
     add(client, other, quantity=5)
     add(client, setup, target='drops', quantity=4)
-    client.put(equipment_url(setup), json={'expected_version': 0, 'equipment': equipment_payload(setup)})
+    seed_worn(client,setup)
     url = path(setup) + '/warehouse/clear'
     payload = {'request_id': 'clear-confirm', 'versions': {hat['id']: hat['version']}}
     ring, _ = add(client, setup, quantity=2, equipment_type='ring')
     assert client.post(url, json=payload).status_code == 409
-    assert not client.get('/api/data/backups').json()
+    assert len(client.get('/api/data/backups').json()) == 1
     payload['versions'][ring['id']] = ring['version']
     saved = client.post(url, json=payload)
     assert saved.status_code == 200, saved.text
@@ -30,7 +31,7 @@ def test_clear_checks_full_snapshot_and_preserves_other_records(client, setup):
     add(client, setup, quantity=1)
     assert client.post(url, json=payload).json() == saved.json()
     assert daily(client, setup)['warehouse'][0]['quantity'] == 1
-    assert len(client.get('/api/data/backups').json()) == 1
+    assert len(client.get('/api/data/backups').json()) == 2
 
 
 def test_clear_fails_safely_if_backup_fails(client, setup, monkeypatch):

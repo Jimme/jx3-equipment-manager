@@ -41,6 +41,7 @@ class RaidCheckInput(Input):
 
 
 class CycleInput(Input):
+    copy_id: str | None = None
     expected_scope: str | None = None
     name: Name
     expected_version: Nonnegative | None = None
@@ -91,8 +92,8 @@ class TemplateInput(Input):
     actual_grade: Grade
     catalog_constitution: Nonnegative | None = None
     equipment_type: Literal["hat", "chest", "belt", "weapon", "ranged", "wrist", "legs", "feet", "necklace", "pendant", "ring"]
-    has_constitution_socket: bool
-    green_stats_ok: bool
+    has_constitution_socket: bool | None = None
+    green_stats_ok: bool | None = None
     base_constitution_override: Nonnegative | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
     note: Annotated[str, StringConstraints(max_length=2000)] = ""

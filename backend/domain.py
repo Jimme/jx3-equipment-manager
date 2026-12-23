@@ -38,4 +38,6 @@ def compare(grade, socket, green, target, mode, socket_required=True):
 
 
 def label(short_label, socket, green, socket_required=True):
+    if green is None or socket_required and socket is None:
+        return short_label+'?'
     return f"{short_label}{'' if socket or not socket_required else '-'}{'+' if green else ''}"

@@ -8,6 +8,7 @@ services:
     environment:
       JX3_DATA_DIR: /app/data
       JX3_CATALOG_ENABLED: "${JX3_CATALOG_ENABLED:-0}"
+      JX3_PERSONAL_LIBRARY: "${JX3_PERSONAL_LIBRARY:-0}"
       JX3_APP_UID: "${JX3_UID:-10001}"
       JX3_APP_GID: "${JX3_GID:-10001}"
     volumes:

@@ -2,7 +2,6 @@ import pytest
 
 from .conftest import equipment_payload, equipment_url
 from .test_inventory import add, daily, equip_payload, path, request_id
-from .test_release_0_1_10 import apply, manual, preview
 
 
 def post(client, url, **values):
@@ -68,30 +67,6 @@ def cells(client, setup):
     return client.get(path(setup) + '/matrix').json()['cells'][setup['character']['id']]
 
 
-@pytest.mark.parametrize('kind', ['clear', 'equip', 'batch'])
-def test_worn(client, setup, kind):
-    data = dict(expected_version=0, equipment=equipment_payload(setup, note='旧件'),
-                choices={'enchant': {'state': 'configured', 'name': '原附魔'}})
-    assert client.put(equipment_url(setup), json=data).is_success
-    before = cells(client, setup)['hat']
-    if kind == 'clear':
-        assert client.delete(equipment_url(setup) + '?expected_version=1').is_success
-    elif kind == 'equip':
-        item, _ = add(client, setup, actual_grade=1200)
-        url = path(setup) + '/warehouse/' + item['id'] + '/equip'
-        assert client.post(url, json=equip_payload(setup, item, expected_equipment_version=1)).is_success
-    else:
-        rows = [{**manual(setup, actual_grade=1234), 'expected_version': 1}, manual(setup, 'belt')]
-        assert apply(client, setup, preview(client, setup, rows)).is_success
-    undo(client, setup)
-    result = cells(client, setup)
-    assert result['hat']['choices'] == before['choices']
-    assert result['hat']['equipment'] == before['equipment']
-    assert result['belt']['equipment'] is None
-    if kind == 'equip':
-        assert daily(client, setup)['warehouse'][0]['quantity'] == 1
-
-
 def test_no_partial_or_foreign_restore(client, setup):
     item, _ = add(client, setup, 'drops', 2)
     post(client, path(setup) + '/drops/' + item['id'] + '/transfer', expected_version=item['version'], quantity=2)
@@ -104,27 +79,6 @@ def test_no_partial_or_foreign_restore(client, setup):
     assert client.post(url, json=body).status_code == 409
     result = daily(client, setup)
     assert not result['drops'] and result['warehouse'][0]['quantity'] == 3
-
-
-def test_mixed_batch_stock_and_unchanged_rows(client, setup):
-    item, _ = add(client, setup, quantity=3, equipment_type='ring', has_constitution_socket=False)
-    rows = [dict(slot=slot, action='warehouse', expected_version=0, warehouse_id=item['id'],
-                 expected_stock_version=item['version']) for slot in ['ring1', 'ring2']]
-    rows.append(manual(setup))
-    assert apply(client, setup, preview(client, setup, rows)).is_success
-    assert daily(client, setup)['warehouse'][0]['quantity'] == 1
-    undo(client, setup)
-    assert daily(client, setup)['warehouse'][0]['quantity'] == 3
-    assert all(not c['equipment'] for c in cells(client, setup).values())
-
-
-def test_new_worn_blocks_whole_import_undo(client, setup):
-    rows = [manual(setup), manual(setup, 'belt')]
-    assert apply(client, setup, preview(client, setup, rows)).is_success
-    url, body = plan(client, setup)
-    assert client.delete(equipment_url(setup, 'belt')+'?expected_version=1').is_success
-    assert client.post(url, json=body).status_code == 409
-    assert cells(client, setup)['hat']['version'] == 1
 
 
 def test_delete_then_refill_never_duplicates(client, setup):

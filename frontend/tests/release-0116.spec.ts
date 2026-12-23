@@ -55,8 +55,8 @@ test('首页延迟缺口计算，自动 CD 只请求进度', async ({ page, requ
     const withGaps = page.waitForResponse(response => response.url().includes('/daily?skip_unconfigured_gaps=true'));
     await page.getByRole('button', { name: '缺口明细' }).click();
     const response = await withGaps;
-    expect((await response.json()).gaps).toHaveLength(12);
-    expect((await response.text()).length).toBeGreaterThan(home.length);
+    expect((await response.json()).gaps).toHaveLength(0);
+    expect((await response.json()).warehouse).toEqual([]);
 
     expect((await request.put(base + '/characters/' + character.id + '/raid-checks/10', { data: {
       expected_version: 0, period: state.period_10, cleared: true,

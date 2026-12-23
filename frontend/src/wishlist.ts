@@ -11,8 +11,8 @@ export type Format = '角色' | '部位' | '合并';
 export function matches(rule: Rule, e: Template | null, waive: boolean) {
   if (!e || e.actual_grade < rule.grade) return false;
   if (waive && e.actual_grade > rule.grade) return true;
-  return (!rule.green || e.green_stats_ok) &&
-    (!rule.socket || e.equipment_type === 'ring' || e.socket_applicable === false || e.has_constitution_socket);
+  return (!rule.green || e.green_stats_ok===true) &&
+    (!rule.socket || e.equipment_type === 'ring' || e.socket_applicable === false || e.has_constitution_socket===true);
 }
 
 export function characterLabels(data: Data) {
@@ -25,14 +25,23 @@ export function characterLabels(data: Data) {
   });
 }
 
-export function requirements(data: Data, rules: Record<string, Rule>, waive: boolean) {
+export function requirements(data: Data, rules: Record<string, Rule>, waive: boolean, unknown?:string[]) {
   const needs: Need[] = [];
   for (const { id, name } of characterLabels(data)) {
     const rule = rules[id];
     if (!rule) continue;
+    if ((data.matrix!.characters.find(c=>c.id===id) as {imported?:boolean})?.imported===false) {
+      unknown?.push(name+'未导入')
+      continue
+    }
     const cycle = data.workspace.cycles.find(c => c.id === data.cycleId);
     for (const slot of data.workspace.slots) {
       const e = data.matrix!.cells[id][slot.key].equipment;
+      if(e && (e.actual_grade==null || e.actual_grade>=rule.grade && !(waive&&e.actual_grade>rule.grade) &&
+        ((rule.green&&e.green_stats_ok==null)||(rule.socket&&e.socket_applicable&&e.has_constitution_socket==null)))) {
+        unknown?.push(name+'·'+slot.name)
+        continue
+      }
       if (matches(rule, e, waive)) continue;
       const type = slot.key.startsWith('ring') ? 'ring' : slot.key;
       needs.push({ ...rule, id: id + '/' + slot.key, character: id, name, type, slot: slot.name,

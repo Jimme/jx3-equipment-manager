@@ -39,6 +39,6 @@ export function socketApplicable(type: string) {
 
 export function equipmentInput({grade, ...fields}: Fields, type: string): EquipmentInput {
   return { ...fields, actual_grade: Number(grade), equipment_type: type, base_constitution_override: optionalInteger(fields.base_constitution_override),
-    has_constitution_socket: socketApplicable(type) && fields.has_constitution_socket === 'true',
-    green_stats_ok: fields.green_stats_ok === 'true' };
+    has_constitution_socket: !socketApplicable(type) ? false : fields.has_constitution_socket==='' ? null : fields.has_constitution_socket === 'true',
+    green_stats_ok: fields.green_stats_ok==='' ? null : fields.green_stats_ok === 'true' };
 }

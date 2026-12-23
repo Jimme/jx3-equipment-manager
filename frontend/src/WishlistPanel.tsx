@@ -36,9 +36,9 @@ export function Wishlist({ data, refresh, pending, error }: {
   const missing = selected.filter(p => !valid(rule(p.id)));
   const blocked = pending ? '正在更新…' : error || (!selected.length ? '请先选择角色' :
     missing.length ? missing.map(p => p.name).join('、') + ' 请设置有效品级' : '');
-  const { rules, needs } = useMemo(() => {
+  const { rules, needs, unknown } = useMemo(() => {
     const rules = Object.fromEntries(selected.filter(p => valid(rule(p.id))).map(p => [p.id, rule(p.id)]));
-    return { rules, needs: requirements(data, rules, waive) };
+    const unknown:string[]=[];return { rules, needs: requirements(data, rules, waive, unknown), unknown };
   }, [data.matrix, data.workspace, data.cycleId, ids, saved, waive]);
   const active = useMemo(() => needs.filter(n => !excluded.includes(n.id)), [needs, excluded]);
   const matches = useMemo(() => allocate(active, [
@@ -47,8 +47,8 @@ export function Wishlist({ data, refresh, pending, error }: {
   ].filter(s => s.item.account_id === data.accountId), waive), [data.daily, data.accountId, active, stock, drops, waive]);
   const remaining = active.filter(n => !matches.has(n.id));
   const skipped = needs.length - active.length;
-  const text = blocked ? '' : shareText(remaining, format, short, waive) ||
-    (skipped ? '除手动排除的部位外，暂无其他需求' : '已选角色均已满足需求');
+  const text = blocked ? '' : (unknown.length ? '部分资料待核实，仅列出已确认缺口。\n' : '') + (shareText(remaining, format, short, waive) || (unknown.length?'暂无已确认缺口':
+    (skipped ? '除手动排除的部位外，暂无其他需求' : '已选角色均已满足需求')));
 
   function resetRules(targets:string[]) {
     save(Object.fromEntries(Object.entries(saved).filter(([id])=>!targets.includes(id))));
@@ -110,7 +110,7 @@ export function Wishlist({ data, refresh, pending, error }: {
         <label className="check"><input type="checkbox" checked={short} onChange={e => setShort(e.target.checked)}/>精简</label>
       </div>
       {blocked ? <p role="status">{blocked}</p> : <>
-        <div className="wish-bar"><strong>还缺 {remaining.length} 件</strong><span>已抵扣 {matches.size} · 已排除 {skipped}</span></div>
+        {unknown.length>0&&<p role="status">未计入 · {unknown.join("、")}</p>}<div className="wish-bar"><strong>已确认还缺 {remaining.length} 件</strong><span>已抵扣 {matches.size} · 已排除 {skipped}</span></div>
         <textarea readOnly ref={preview} rows={8} aria-label="待复制清单" value={text}/>
 
       </>}

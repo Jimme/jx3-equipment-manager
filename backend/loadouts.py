@@ -1,0 +1,531 @@
+"""Whole-character imports. No stock references, no per-slot writes."""
+import copy
+import json
+import math
+import os
+import threading
+import time
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import delete, select
+
+from . import catalog
+from .creation import begin_creation, finish_creation
+from .database import backup_database
+from .domain import SLOTS, compare, equipment_type, label, socket_required
+from .models import Account, Character, Cycle, Workspace, Loadout, BuffRule, LocalFact
+from .services import audit, new_id, require
+
+POS = ['weapon','weapon','ranged','chest','hat','necklace','ring','ring','belt','pendant','legs','feet','wrist']
+SUB = ['weapon','ranged','chest','hat','necklace','ring','belt','pendant','legs','feet','wrist']
+VITAL = 'atVitalityBase'
+STONES = [0, 2, 5, 8, 11, 14, 17, 26, 38]
+Nat = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
+Positive = Annotated[int, Field(strict=True, gt=0, le=2147483647)]
+
+
+def check(ok, message='数据已变化，请刷新后重新核对'):
+    if not ok:
+        raise HTTPException(409, message)
+
+
+def pack(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class Item(Strict):
+    nPos: Nat
+    dwTabType: Literal[6,7,8]
+    dwTabIndex: Positive
+    dwTabSubIndex: Literal[-1]
+    nStrengthLevel: Nat
+    nMaxStrengthLevel: Nat
+    dwPermanentEnchantID: Nat
+    dwTemporaryEnchantID: Nat
+    dwItemFEAEnchantID: Nat
+    aDiamondEnchant: list[Nat] = Field(max_length=3)
+
+
+class Fix(Strict):
+    base: Nat | None = None
+    refine: Nat | None = None
+    enchant: Nat | None = None
+    hole: Literal['yes','no','1','2','3'] | None = None
+
+
+class Rules(Strict):
+    initial: Nat | None = None
+    step: Positive | None = None
+    cap: Positive | None = None
+    sleeve: Nat | None = None
+    purple: list[Nat | None] = Field(default_factory=lambda:[None]*3,min_length=3,max_length=3)
+    gold: list[Nat | None] = Field(default_factory=lambda:[None]*3,min_length=3,max_length=3)
+    use: list[bool] = Field(default_factory=lambda:[False]*3,min_length=3,max_length=3)
+
+
+class RuleEdit(Strict):
+    rules: Rules
+    version: Nat
+
+
+class Import(Strict):
+    items: list[Item] | None = Field(None,min_length=12,max_length=12)
+    online: bool = False
+    refresh: str | None = None
+    version: Nat
+    cycle: str
+
+
+class Apply(Strict):
+    token: str
+    fixes: dict[str,Fix] = Field(default_factory=dict,max_length=12)
+    request_id: str = Field(default='',max_length=100)
+
+
+class Undo(Strict):
+    version: Nat
+    request_id: str = Field(default='',max_length=100)
+
+
+def slots(items):
+    result = {}
+    for item in items:
+        pos = item.nPos
+        check(pos<len(POS),'无效部位')
+        kind = POS[pos]
+        expected = 6 if kind in ('weapon','ranged') else 8 if kind in ('necklace','pendant','ring') else 7
+        check(item.dwTabType==expected and item.nStrengthLevel<=item.nMaxStrengthLevel<=99
+              and (kind=='weapon' or not item.dwItemFEAEnchantID), '部位类型、五彩石或精炼不匹配')
+        slot = {6:'ring1',7:'ring2'}.get(pos,kind)
+        check(slot not in result,'重复部位或两把武器，无法确定整套')
+        result[slot]=item.model_dump()
+    check(set(result)==set(dict(SLOTS)), '请导出完整的 12 个部位')
+    return result
+
+
+def identity(raw):
+    return raw['dwTabType'],raw['dwTabIndex'],raw['dwTabSubIndex']
+
+
+def same_item(a,b):
+    return {**a,'nPos':0}=={**b,'nPos':0}
+
+
+def pair_rings(raw, old):
+    if not old:
+        return
+    a,b='ring1','ring2'
+    def score(x,y):
+        item = old[y]['raw']
+        return 4 if same_item(raw[x],item) else int(identity(raw[x])==identity(item))
+    if score(a,b)+score(b,a)>score(a,a)+score(b,b):
+        raw[a],raw[b]=raw[b],raw[a]
+    raw[a]['nPos'],raw[b]['nPos']=6,7
+
+
+def references(raw):
+    return [(raw['dwTabType'],raw['dwTabIndex'])]+[(9,i) for i in
+        raw['aDiamondEnchant']+[raw['dwPermanentEnchantID'],raw['dwItemFEAEnchantID']] if i]
+
+
+def key(kind,idx):
+    return f'std1:{kind}:{idx}'
+
+
+def build(raw, old, cycle, facts):
+    pair_rings(raw,old)
+    rows={}
+    for slot,item in raw.items():
+        before=old.get(slot)
+        same=before and identity(before['raw'])==identity(item)
+        data={}
+        for kind,idx in references(item):
+            k=key(kind,idx)
+            value=facts.get(k) or (before['facts'].get(k) if same else None)
+            if value and (kind==9 or (value['subtype']==SUB.index(equipment_type(slot))
+                                       and not (slot.startswith('ring') and value.get('socket')))):
+                data[k]=value
+        fix=dict(before['fix']) if same else {}
+        if same:
+            if item['nStrengthLevel']!=before['raw']['nStrengthLevel']:
+                fix.pop('refine',None)
+            if fix.get('hole')=='yes' and item['aDiamondEnchant']!=before['raw']['aDiamondEnchant']:
+                if len(set(item['aDiamondEnchant']))>1:
+                    fix.pop('hole',None)
+            if item['dwPermanentEnchantID']!=before['raw']['dwPermanentEnchantID']:
+                fix.pop('enchant',None)
+        rows[slot]=dict(raw=item,origin=before['origin'] if same else cycle,facts=data,fix=fix)
+    return rows
+
+
+def plus(parts):
+    return None if None in parts else sum(parts)
+
+
+def view(rows, rules, cycles, account):
+    levels=[]
+    nominal=[]
+    parts={}
+    sets=Counter()
+    for slot,row in rows.items():
+        item=row['raw']
+        def get(k,i):
+            return row['facts'].get(key(k,i),{})
+        d=get(item['dwTabType'],item['dwTabIndex'])
+        if d.get('set'):
+            sets[d['set']]+=1
+        gems=[get(9,i).get('level') if i else 0 for i in item['aDiamondEnchant']]
+        # Some legacy stones have a different effective in-game tier than the catalog name.
+        levels.extend(gems)
+        nominal.extend(get(9,i).get("named_level",g) if i else 0 for i,g in zip(item['aDiamondEnchant'],gems))
+        parts[slot]=(d,gems,get(9,item['dwPermanentEnchantID']),get(9,item['dwItemFEAEnchantID']))
+    cells={}
+    missing=[]
+    total=0
+    for slot,name in SLOTS:
+        if not rows:
+            cells[slot]=dict(equipment=None,choices=None,label='未导入',version=0,status='unset',reasons=['未导入'])
+            continue
+        row=rows[slot]
+        d,gems,ench,rain=parts[slot]
+        item,fix=row['raw'],row['fix']
+        base=fix.get('base',d.get('amounts',{}).get(VITAL))
+        n=item['nStrengthLevel']
+        refine=fix.get('refine')
+        if refine is None and base is not None and n<=8 and d.get('limit',item['nMaxStrengthLevel'])==item['nMaxStrengthLevel']:
+            refine=math.floor(round(base*n*(.7+.3*n)/200,6)+.5)
+        socket=d.get('socket')
+        holes=d.get('holes')
+        indices=[i for i,h in enumerate(holes or []) if h==VITAL]
+        h=fix.get('hole')
+        if slot.startswith('ring'):
+            socket=False
+        elif h:
+            socket=h!='no'
+            indices=[int(h)-1] if h.isdigit() else []
+        stone=None
+        if socket is False:
+            stone=0
+        elif socket and indices and all(i<len(gems) and gems[i] is not None for i in indices):
+            stone=sum(STONES[gems[i]] for i in indices) if all(item['aDiamondEnchant'][i]!=6214 for i in indices) else None
+        elif socket and not indices and len(set(gems))==1 and gems[0] is not None:
+            stone=STONES[gems[0]] if 6214 not in item['aDiamondEnchant'] else None
+        enchant=0 if not item['dwPermanentEnchantID'] else fix.get('enchant')
+        if enchant is None and ench and not ench.get('stone') and not ench.get('level'):
+            enchant=sum(e[0] for e in ench['effects'])
+        rainbow=0
+        if item['dwItemFEAEnchantID']:
+            if not rain.get('stone'):
+                rainbow=None
+            else:
+                for amount,typ,count,power in rain['effects']:
+                    if typ!=5 or None in levels or count is None or power is None:
+                        rainbow=None
+                        break
+                    if sum(bool(x) for x in levels)>=count:
+                        if sum(levels)>=power:
+                            rainbow+=amount
+                        elif sum(nominal)>=power:
+                            rainbow=None
+                            break
+        values={'基础':base,'精炼':refine,'体质孔':stone,'附魔':enchant,'五彩石':rainbow}
+        if any(int(k.split('_')[0])<=sets[d['set']] for k in d.get('bonus',{}) if k.split('_')[0].isdigit()):
+            values['套装']=None
+        for title,value in values.items():
+            if value is None:
+                missing.append(name+' · '+title)
+            else:
+                total+=value
+        grade,green=d.get('grade'),d.get('green')
+        needed=socket_required(slot,cycles.get(row['origin'],''))
+        comparison=compare(grade,socket,green,account.target_grade,account.comparison_mode,needed)
+        if grade is None or (grade==account.target_grade and account.comparison_mode!='grade'
+                and (green is None or needed and socket is None) and green is not False and not (needed and socket is False)):
+            comparison=dict(status='unset',reasons=['待识别'])
+        equip=dict(id=str(item['dwTabIndex']),name=d.get('name',''),actual_grade=grade,green_stats_ok=green,
+                   equipment_type=equipment_type(slot),cycle_origin_id=row['origin'],has_constitution_socket=socket,
+                   socket_applicable=needed,short_label=str(grade or '?'),note='',base_constitution_override=None,
+                   catalog_constitution=base)
+        text=label(str(grade),socket,green,needed) if grade else '?'
+        cells[slot]=dict(equipment=equip,choices=None,version=0,label=text,**comparison,values=values,
+                         subtotal=plus(list(values.values())),gems=gems,fix=fix,raw=item,holes=holes,
+                         enchant=ench.get('name'),rainbow=rain.get('name'))
+    equipment=total if rows and not missing else None
+    naked=plus([equipment,rules.initial])
+    regular=plus([naked,rules.sleeve]+[(rules.gold if gold else rules.purple)[i] for i,gold in enumerate(rules.use)])
+    return dict(cells=cells,known_subtotal=total,equipment_total=equipment,naked=naked,regular=regular,
+                missing=missing,rules=rules.model_dump())
+
+def context(db):
+    cycle=db.get(Workspace,1).active_cycle_id
+    value=db.get(BuffRule,cycle) if cycle else None
+    rules=Rules.model_validate_json(value.settings) if value else Rules()
+    cycles={c.id:c.socket_exempt_types for c in db.scalars(select(Cycle))}
+    return cycle,rules,cycles
+
+
+def matrix(db, account, chars):
+    _,rules,cycles=context(db)
+    records={r.character_id:r for r in db.scalars(select(Loadout).where(Loadout.character_id.in_([c.id for c in chars])))}
+    result={}
+    for c in chars:
+        rec=records.get(c.id)
+        rows=json.loads(rec.current) if rec else {}
+        result[c.id]=dict(**view(rows,rules,cycles,account),version=rec.version if rec else 0,
+                          imported=bool(rows),canUndo=bool(rec and rec.previous),updated=rec.updated if rec else '')
+    return result
+
+
+def active(db,aid,cid):
+    account=require(db,Account,aid)
+    c=require(db,Character,cid)
+    check(c.account_id==aid and not account.archived and not c.archived,'账号或角色不可用')
+    return account,db.get(Loadout,cid)
+
+
+def rule_state(db):
+    cycle,rules,cycles=context(db)
+    return dict(cycle=cycle,rules=rules.model_dump(),exempt=cycles,generation=db.get(Workspace,1).version_seed)
+
+
+def load_allowed():
+    return os.getenv('JX3_PERSONAL_LIBRARY')=='1'
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def fetch(keys):
+    groups=defaultdict(list)
+    for k in keys:
+        _,kind,idx=k.split(':')
+        groups[int(kind)].append(int(idx))
+    facts={}
+    errors=[]
+    for kind,ids in groups.items():
+        try:
+            for value in catalog.lookup(catalog.Lookup(kind=kind,ids=ids),Response()):
+                facts[key(kind,value['id'])]=value
+        except HTTPException as e:
+            errors.append(e.detail)
+            if e.status_code in (403,429):
+                break
+    return facts,errors
+
+
+def merge(db,facts):
+    if not load_allowed():
+        return
+    if facts:
+        from sqlalchemy.dialects.sqlite import insert
+        statement=insert(LocalFact).values([dict(key=k,value=pack(v),updated=now()) for k,v in facts.items()])
+        db.execute(statement.on_conflict_do_nothing(index_elements=['key']))
+
+
+def create_router(engine, DB, WRITE):
+    router=APIRouter(prefix='/api')
+    drafts={}
+    lock=threading.Lock()
+    epoch=0
+    path='/accounts/{aid}/characters/{cid}/outfit'
+
+    def stamp():
+        return time.monotonic()
+
+    def draft_for(db,aid,cid,token,fixes):
+        draft=drafts.get(token)
+        check(draft and draft['target']==(aid,cid) and draft['until']>=stamp() and draft['epoch']==epoch,
+              '预览过期，请重新导入')
+        account,rec=active(db,aid,cid)
+        check(draft['version']==(rec.version if rec else 0) and draft['rules']==rule_state(db) and draft['prefs']==(account.target_grade,account.comparison_mode)
+              and draft['current']==(rec.current if rec else '{}'))
+        rows=copy.deepcopy(draft['rows'])
+        for slot,fix in fixes.items():
+            check(slot in rows,'部位无效')
+            raw=rows[slot]['raw']
+            check(not fix.hole or (not slot.startswith('ring') and
+                  (not fix.hole.isdigit() or int(fix.hole)<=len(raw['aDiamondEnchant']))),'孔序无效')
+            check(fix.enchant is None or raw['dwPermanentEnchantID'],'无永久附魔')
+            rows[slot]['fix']=fix.model_dump(exclude_none=True)
+        return draft,account,rec,rows
+
+    def preview(db,aid,cid,token,fixes):
+        draft,account,rec,rows=draft_for(db,aid,cid,token,fixes)
+        old=json.loads(draft['current'])
+        changed=[k for k,r in rows.items() if r!=old.get(k)]
+        replaced=any(k not in old or old[k]['raw']!=row['raw'] for k,row in rows.items())
+        _,rules,cycles=context(db)
+        return dict(**view(rows,rules,cycles,account),token=token,changed=changed,
+                    replaced=replaced,warnings=draft['warnings'],hits=draft['hits'])
+
+    @router.post(path+'/preview')
+    def prepare(aid:str,cid:str,body:Import,db=DB):
+        start=epoch
+        account,rec=active(db,aid,cid)
+        prefs=(account.target_grade,account.comparison_mode)
+        current=rec.current if rec else '{}'
+        old=json.loads(current)
+        state=rule_state(db)
+        check(body.cycle==state['cycle'] and body.version==(rec.version if rec else 0))
+        raw=slots(body.items) if body.items else {k:v['raw'] for k,v in old.items()}
+        check(raw and (not body.refresh or body.refresh in raw or body.refresh=='all'),'没有可识别的穿戴')
+        keys={key(*ref) for k,r in raw.items() if body.refresh in (None,'all',k) for ref in references(r)}
+        cached={x.key:json.loads(x.value) for x in db.scalars(select(LocalFact).where(LocalFact.key.in_(keys)))} if load_allowed() and (body.items or body.refresh) else {}
+        db.rollback()
+        queried,errors={},[]
+        if body.online and catalog.enabled() and (body.items or body.refresh):
+            queried,errors=fetch(keys-cached.keys())
+        rows=build(raw,old,body.cycle,{**cached,**queried})
+        # Never reuse a rejected subtype or ring socket in the common library.
+        accepted={k for row in rows.values() for k in row['facts']}
+        queried={k:v for k,v in queried.items() if k in accepted}
+        token=new_id()
+        with lock:
+            for k in list(drafts):
+                if drafts[k]['until']<stamp() or len(drafts)>=64:
+                    drafts.pop(k)
+            drafts[token]=dict(target=(aid,cid),prefs=prefs,until=stamp()+1800,epoch=start,current=current,
+                               version=body.version,rules=state,rows=rows,warnings=errors,hits=len(cached),facts=queried)
+        return preview(db,aid,cid,token,{})
+
+    @router.post(path+'/calculate')
+    def calculate(aid:str,cid:str,body:Apply,db=DB):
+        return preview(db,aid,cid,body.token,body.fixes)
+
+    @router.post(path+'/apply')
+    def apply(aid:str,cid:str,body:Apply,db=WRITE):
+        check(len(body.request_id)>=8)
+        fp,replay=begin_creation(db,f'outfit:{aid}:{cid}',body)
+        if replay is not None:
+            return replay
+        draft,account,rec,rows=draft_for(db,aid,cid,body.token,body.fixes)
+        old=json.loads(draft['current'])
+        changed=rows!=old
+        if not changed:
+            return {'changed':False}
+        replaced=any(k not in old or old[k]['raw']!=v['raw'] for k,v in rows.items())
+        backup_database(Path(engine.url.database),'before-loadout')
+        if rec is None:
+            rec=Loadout(character_id=cid,current='{}',previous='{}',version=0,updated='')
+            db.add(rec)
+        if replaced:
+            rec.previous=rec.current
+            rec.updated=now()
+        rec.current=pack(rows)
+        rec.version+=1
+        merge(db,draft['facts'])
+        audit(db,'import_set' if replaced else 'fix_set',cid,None,{'version':rec.version},aid)
+        return finish_creation(db,body,fp,{'changed':True})
+
+    @router.post(path+'/undo')
+    def undo(aid:str,cid:str,body:Undo,db=WRITE):
+        check(len(body.request_id)>=8)
+        fp,replay=begin_creation(db,f'revert:{aid}:{cid}',body)
+        if replay is not None:
+            return replay
+        _,rec=active(db,aid,cid)
+        check(rec and rec.version==body.version and rec.previous)
+        backup_database(Path(engine.url.database),'before-undo-loadout')
+        rec.current,rec.previous=rec.previous,''
+        rec.version+=1
+        rec.updated=now()
+        audit(db,'undo_set',cid,None,{'version':rec.version},aid)
+        return finish_creation(db,body,fp,{'changed':True})
+
+    @router.get('/cycles/{cid}/rules')
+    def read_rules(cid:str,db=DB):
+        require(db,Cycle,cid)
+        r=db.get(BuffRule,cid)
+        return dict(rules=json.loads(r.settings) if r else Rules().model_dump(),version=r.version if r else 0)
+
+    @router.put('/cycles/{cid}/rules')
+    def save_rules(cid:str,body:RuleEdit,db=WRITE):
+        check(not require(db,Cycle,cid).archived,'请先恢复周期')
+        r=db.get(BuffRule,cid)
+        check(body.version==(r.version if r else 0))
+        db.merge(BuffRule(cycle_id=cid,settings=body.rules.model_dump_json(),version=body.version+1))
+        db.commit()
+        return {'ok':True}
+
+    @router.get('/library')
+    def library(db=DB):
+        data=[dict(key=r.key,updated=r.updated,detail=json.loads(r.value),size=len(r.value.encode()))
+              for r in db.scalars(select(LocalFact).order_by(LocalFact.updated.desc()))] if load_allowed() else []
+        return dict(enabled=load_allowed(),online=catalog.enabled(),data=data)
+
+    @router.delete('/library/{code}')
+    def clear(code:str,db=WRITE):
+        nonlocal epoch
+        check(load_allowed())
+        with lock:
+            epoch+=1
+            db.execute(delete(LocalFact) if code=='all' else delete(LocalFact).where(LocalFact.key==code))
+            db.commit()
+        return {'ok':True}
+
+    @router.post('/library/{code}/refresh')
+    def refresh(code:str,db=DB):
+        nonlocal epoch
+        check(load_allowed() and catalog.enabled() and db.get(LocalFact,code),'资料不存在或未开启联网')
+        start=epoch
+        db.rollback()
+        facts,errors=fetch([code])
+        check(code in facts,errors[0] if errors else '未查到资料，已保留原值')
+        with lock:
+            check(epoch==start)
+            item=db.get(LocalFact,code)
+            check(item is not None)
+            item.value=pack(facts[code])
+            item.updated=now()
+            db.commit()
+            epoch+=1
+        return {'ok':True}
+    return router
+
+
+def validate_snapshots(tables):
+    cycles={r['id']:r['socket_exempt_types'] for r in tables['equipment_cycles']}
+    for rule in tables['buff_rules']:
+        Rules.model_validate_json(rule['settings'])
+    for rec in tables['loadouts']:
+        for field in ('current','previous'):
+            if field=='previous' and rec[field]=='':
+                continue
+            rows=json.loads(rec[field])
+            if rows=={}:
+                continue
+            check(isinstance(rows,dict) and set(rows)==set(dict(SLOTS)))
+            expected=slots([Item.model_validate(r['raw']) for r in rows.values()])
+            for slot,r in rows.items():
+                check(set(r)=={'raw','facts','fix','origin'} and r['origin'] in cycles and r['raw']==expected[slot])
+                fix=Fix.model_validate(r['fix'])
+                check(fix.model_dump(exclude_none=True)==r['fix'])
+                check(not fix.hole or (not slot.startswith('ring') and
+                      (not fix.hole.isdigit() or int(fix.hole)<=len(r['raw']['aDiamondEnchant']))))
+                check(fix.enchant is None or r['raw']['dwPermanentEnchantID'])
+                valid={key(*ref) for ref in references(r['raw'])}
+                for k,v in r['facts'].items():
+                    check(k in valid and k.endswith(':'+str(v['id'])) and isinstance(v['name'],str))
+                    if k.startswith('std1:9:'):
+                        check(type(v['stone']) is bool and isinstance(v['effects'],list))
+                        for n in ('level','named_level'):
+                            if n in v:
+                                check(type(v[n]) is int and 1<=v[n]<=8)
+                        for a,t,c,p in v['effects']:
+                            check(type(a) is int and a>=0 and all(x is None or type(x) is int for x in (t,c,p)))
+                    else:
+                        check(v['subtype']==SUB.index(equipment_type(slot)) and type(v['grade']) is int and v['grade']>0)
+                        check(all(v.get(f) is None or type(v[f]) is bool for f in ('green','socket')))
+                        check(v.get('holes') is None or isinstance(v['holes'],list) and len(v['holes'])<=3)
+                        check(all(type(a) is int and a>=0 for a in v.get('amounts',{}).values()))
+            view(rows,Rules(),cycles,Account(target_grade=1,comparison_mode='combined'))

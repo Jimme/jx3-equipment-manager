@@ -1,3 +1,4 @@
+from .conftest import seed_worn
 import copy
 import json
 import sqlite3
@@ -62,8 +63,7 @@ def test_empty_deletion_keeps_history_and_invalidates_creation_replay(client):
 
 
 def test_used_and_legacy_empty_roles_are_not_permanently_deleted(client, setup):
-    client.put(equipment_url(setup), json={'expected_version': 0, 'equipment': equipment_payload(setup)})
-    client.delete(equipment_url(setup) + '?expected_version=1')
+    seed_worn(client, setup)
     assert client.delete(role_path(setup) + '?expected_version=0').status_code == 409
     other = client.post(path(setup) + '/characters', json={'name': '旧版历史不完整'}).json()
     with Session(client.app.state.engine) as session:
@@ -103,16 +103,6 @@ def test_drop_batch_overflow_rolls_back_earlier_rows(client, setup):
     state = daily(client, setup)
     assert len(state['drops']) == 2 and len(state['warehouse']) == 1
     assert state['warehouse'][0]['quantity'] == 2147483647
-
-
-def test_irrelevant_raid_and_target_changes_do_not_invalidate_batch(client, setup):
-    url = role_path(setup) + '/equipment-batch'
-    token = client.post(url + '/preview', json={'rows': [{'slot': 'hat', 'action': 'new', 'expected_version': 0,
-                                                       'equipment': equipment_payload(setup)}]}).json()
-    client.put(role_path(setup) + '/raid-checks/10', json={'cleared': True})
-    client.patch(path(setup) + '/preferences', json={'target_grade': 1200})
-    response = client.post(url + '/apply', json={'request_id': identifier(), 'preview_id': token['preview_id']})
-    assert response.status_code == 200, response.text
 
 
 def test_shanghai_boundaries_are_calendar_based():
@@ -255,19 +245,6 @@ def test_busy_snapshot_is_not_deleted(client, tmp_path):
     finally:
         connection.close()
     assert client.delete('/api/data/backups/' + name).status_code == 200
-
-
-def test_single_equipment_save_and_clear_are_replayable(client, setup):
-    body = {'request_id': identifier(), 'expected_version': 0, 'equipment': equipment_payload(setup)}
-    first = client.put(equipment_url(setup), json=body)
-    assert first.status_code == 200
-    assert client.put(equipment_url(setup), json=body).json() == first.json()
-    operation = {'request_id': identifier()}
-    url = equipment_url(setup) + '?expected_version=1'
-    cleared = client.request('DELETE', url, json=operation)
-    assert cleared.status_code == 200
-    assert client.request('DELETE', url, json=operation).json() == cleared.json()
-    assert client.get(path(setup) + '/matrix').json()['cells'][setup['character']['id']]['hat']['version'] == 2
 
 
 def test_background_resets_without_open_page_or_progress_request(client, setup):

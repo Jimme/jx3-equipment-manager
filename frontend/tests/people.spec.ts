@@ -1,3 +1,4 @@
+import {seed} from './whole'
 import { expect, test } from '@playwright/test';
 
 test('多账号连续创建角色、切换草稿、移除与恢复保持归属及装备', async ({ page, request }) => {
@@ -21,8 +22,7 @@ test('多账号连续创建角色、切换草稿、移除与恢复保持归属�
   const character = (await (await request.get(`/api/accounts/${second.id}/characters`)).json())[0];
   const cycle = await (await request.post('/api/cycles', { data: { name: `角色恢复测试${suffix}` } })).json();
   const sourceId = String(1234);
-  const worn = await request.put(`/api/accounts/${second.id}/characters/${character.id}/equipment/hat`, { data: { expected_version: 0, equipment: { cycle_origin_id:cycle.id,actual_grade:Number(sourceId), equipment_type: 'hat', has_constitution_socket: true, green_stats_ok: true } } });
-  expect(worn.ok()).toBeTruthy();
+  await seed(request,second.id,character.id)
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   await dialog.getByLabel('管理名称').fill('未保存名称');
   page.once('dialog', prompt => prompt.dismiss());
@@ -58,10 +58,11 @@ test('多账号连续创建角色、切换草稿、移除与恢复保持归属�
   await raid.getByRole('checkbox', { name: '25pt' }).click();
   await expect(page.getByRole('alert')).toHaveText('测试保存失败');
   await expect(raid.getByRole('checkbox', { name: '25pt' })).not.toBeChecked();
-  await expect(page.getByRole('button', { name: '乙角色 帽子', exact: true })).toHaveAccessibleDescription(/1234 品/);
+  await expect(page.getByRole('button', { name: '乙角色 帽子', exact: true })).toHaveAccessibleDescription(/品级待识别/);
   await page.getByRole('button', { name: '乙角色 帽子', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: '清除穿戴', exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(dialog.getByText('清除穿戴')).toHaveCount(0);
+  await expect(dialog.getByText('撤销最近导入')).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '账号与角色', exact: true }).click();
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   await dialog.getByLabel('管理名称').fill('关闭保护');

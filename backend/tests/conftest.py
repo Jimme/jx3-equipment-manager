@@ -25,3 +25,23 @@ def equipment_payload(setup, **overrides):
 
 def equipment_url(setup, slot='hat'):
     return f"/api/accounts/{setup['account']['id']}/characters/{setup['character']['id']}/equipment/{slot}"
+
+def whole(setup, version=0):
+    items = [dict(nPos=i, dwTabType=6 if i<=2 else 8 if i in (5,6,7,9) else 7,
+                  dwTabIndex=100+i, dwTabSubIndex=-1, nStrengthLevel=4, nMaxStrengthLevel=6,
+                  dwPermanentEnchantID=0, dwTemporaryEnchantID=0, dwItemFEAEnchantID=0,
+                  aDiamondEnchant=[]) for i in range(1,13)]
+    return {'cycle':setup['cycle']['id'], 'version':version, 'items':items}
+
+
+def outfit(setup):
+    return equipment_url(setup).split('/equipment/')[0]+'/outfit'
+
+
+def seed_worn(client,setup):
+    preview=client.post(outfit(setup)+'/preview',json=whole(setup))
+    assert preview.status_code==200,preview.text
+    body=dict(token=preview.json()['token'],request_id='test-seed-001',fixes={'hat':{'base':0}})
+    result=client.post(outfit(setup)+'/apply',json=body)
+    assert result.status_code==200,result.text
+    return body

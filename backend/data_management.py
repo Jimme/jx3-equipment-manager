@@ -27,10 +27,10 @@ from .services import audit, new_id, require
 
 MAX_BYTES = 32 * 1024 * 1024
 TRANSIENT = {'cycle_change_previews', 'data_change_previews'}
-TABLES = [table for table in Base.metadata.sorted_tables if table.name not in TRANSIENT]
+TABLES = [table for table in Base.metadata.sorted_tables if table.name != "personal_catalog" and table.name not in TRANSIENT]
 TABLE_MAP = {table.name: table for table in TABLES}
 FORMAT = 'jx3-equipment-workspace'
-REVISION = '0013'
+REVISION = '0014'
 
 
 def now():
@@ -51,13 +51,13 @@ def fingerprint(tables):
 
 def summary(tables):
     return {'游戏账号': len(tables['game_accounts']), '角色': len(tables['characters']), '周期': len(tables['equipment_cycles']),
-            '当前穿戴件数': sum(r['config_id'] is not None for r in tables['character_equipment']),
+            '当前穿戴件数': sum(12 for r in tables['loadouts'] if r['current'] != '{}'),
             '共享仓库件数': sum(r['quantity'] for r in tables['warehouse_stacks']), '团本掉落件数': sum(r['quantity'] for r in tables['raid_drop_notes']),
-            '数值配置行数': sum(len(tables[model.__tablename__]) for model, *_ in SPECS.values())}
+            '体质与增益规则': len(tables['buff_rules'])}
 
 
 def change_summary(before, after):
-    labels = {'game_accounts': '游戏账号', 'characters': '角色', 'equipment_cycles': '周期', 'equipment_sources': '来源',
+    labels = {'loadouts':'整套穿戴','buff_rules':'体质规则','game_accounts': '游戏账号', 'characters': '角色', 'equipment_cycles': '周期', 'equipment_sources': '来源',
               'equipment_templates': '装备模板', 'equipment_configs': '装备附魔/五彩石', 'character_equipment': '穿戴记录',
               'character_slot_settings': '部位养成', 'character_calculation_settings': '计算口径', 'warehouse_stacks': '共享库存',
               'raid_drop_notes': '团本掉落', 'raid_memo_states': '掉落状态', 'workspace_settings': '当前周期', 'audit_events': '操作历史',
@@ -131,6 +131,11 @@ def validate_types(tables):
 
 
 def validate_business(tables):
+    from .loadouts import validate_snapshots
+    try:
+        validate_snapshots(tables)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, HTTPException, RecursionError):
+        reject('穿戴快照或体质设置无效，请使用完整原始备份')
     settings = tables['raid_cd_settings']
     if len(settings) != 1 or settings[0]['id'] != 1:
         reject('副本自动重置设置必须且只能有一条')
@@ -186,23 +191,6 @@ def validate_business(tables):
         key = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
         if row['config_key'] != key:
             reject('装备配置标识与内容不一致，请勿直接编辑导出文件')
-    for row in tables['character_equipment']:
-        if row['config_id']:
-            config = configs.get(row['config_id'])
-            if not config or row['slot'] not in SLOT_KEYS or templates[config['template_id']]['equipment_type'] != equipment_type(row['slot']):
-                reject('角色穿戴装备与部位不匹配')
-    characters = {r['id'] for r in tables['characters']}
-    for name in ('character_slot_settings', 'character_equipment'):
-        by_character = {}
-        for row in tables[name]:
-            by_character.setdefault(row['character_id'], []).append(row['slot'])
-        if set(by_character) != characters or any(len(slots) != 12 or set(slots) != set(SLOT_KEYS) for slots in by_character.values()):
-            reject('每个角色必须完整包含 12 个不同的穿戴和养成部位')
-    if len(tables['character_calculation_settings']) != len(characters) or {r['character_id'] for r in tables['character_calculation_settings']} != characters:
-        reject('角色计算设置不完整')
-    for row in tables['character_calculation_settings']:
-        if row['scope_confirmed'] and (row['additional_constitution'] is None or row['threshold_cycle_id'] is None):
-            reject('已确认的计算口径缺少必要修正或周期')
     if len(tables['workspace_settings']) != 1 or tables['workspace_settings'][0]['id'] != 1:
         reject('工作空间设置必须且只能有一条')
     active = tables['workspace_settings'][0]['active_cycle_id']
@@ -250,21 +238,11 @@ def fill_tables(session, tables):
 def validate_document(payload, directory):
     if not isinstance(payload, dict) or set(payload) != {'format', 'format_version', 'schema_revision', 'exported_at', 'tables'}:
         reject('不是完整的工作空间 JSON 文件')
-    if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] not in (REVISION, '0012'):
-        reject('请使用结构版本 0012 或 0013 的 数据文件')
+    if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] != REVISION:
+        reject('请使用结构版本 0014 的 数据文件')
     if not isinstance(payload['exported_at'], str):
         reject('导出时间格式无效')
     tables = payload['tables']
-    if payload['schema_revision'] == '0012':
-        try:
-            old = {r['id']: r for r in tables['equipment_sources']}
-            for row in tables['equipment_templates']:
-                if {'cycle_origin_id', 'actual_grade', 'catalog_constitution'} & row.keys():
-                    reject('旧版装备字段不匹配')
-                origin = old[row.pop('source_id')]
-                row.update(cycle_origin_id=origin['cycle_id'], actual_grade=origin['actual_grade'], catalog_constitution=None)
-        except (KeyError, TypeError, AttributeError):
-            reject('旧版装备引用不完整')
     validate_types(tables)
     validate_business(tables)
     with tempfile.TemporaryDirectory(prefix='jx3-validate-') as temporary:
@@ -306,21 +284,15 @@ def sqlite_document(raw, directory):
                 if connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                     reject('备份完整性检查失败')
                 revisions = connection.execute('SELECT version_num FROM alembic_version').fetchall()
-                if revisions not in ([(REVISION,)], [('0012',)]):
-                    reject('请使用结构版本 0012 或 0013 的 SQLite 备份')
+                if revisions != [(REVISION,)]:
+                    reject('请使用结构版本 0014 的 SQLite 备份')
                 objects = connection.execute("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','view','trigger')").fetchall()
                 expected = {(name, 'table') for name in set(Base.metadata.tables) | {'alembic_version'}}
-                if revisions == [('0012',)]:
-                    expected.add(('bound_source_grade', 'trigger'))
                 if {(name, kind) for name, kind, _ in objects} != expected or any('VIRTUAL TABLE' in sql.upper() for _, kind, sql in objects if kind == 'table'):
                     reject('备份结构不匹配或包含非应用数据对象')
                 tables = {}
                 for table in TABLES:
                     columns = list(table.columns)
-                    if revisions == [('0012',)] and table.name == 'equipment_templates':
-                        from sqlalchemy import Column, String
-                        columns = [c for c in columns if c.name not in ('cycle_origin_id', 'actual_grade', 'catalog_constitution')]
-                        columns.append(Column('source_id', String))
                     if {r[1] for r in connection.execute(f'PRAGMA table_info("{table.name}")')} != {c.name for c in columns}:
                         reject('备份字段与当前版本不一致')
                     values = connection.execute('SELECT ' + ','.join('"'+c.name+'"' for c in columns) + ' FROM "'+table.name+'"').fetchall()

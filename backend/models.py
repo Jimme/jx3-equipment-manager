@@ -92,8 +92,8 @@ class Template(Base):
     actual_grade: Mapped[int] = mapped_column(Integer)
     catalog_constitution: Mapped[int | None] = mapped_column(Integer)
     equipment_type: Mapped[str] = mapped_column(String)
-    has_constitution_socket: Mapped[bool] = mapped_column()
-    green_stats_ok: Mapped[bool] = mapped_column()
+    has_constitution_socket: Mapped[bool | None] = mapped_column()
+    green_stats_ok: Mapped[bool | None] = mapped_column()
     base_constitution_override: Mapped[int | None] = mapped_column(Integer)
     name: Mapped[str] = mapped_column(String, default="")
     note: Mapped[str] = mapped_column(Text, default="")
@@ -124,47 +124,6 @@ class EquipmentConfig(Base):
         CheckConstraint("(rainbow_state IN ('unknown','none','not_applicable') AND rainbow_name='' AND rainbow_constitution IS NULL) OR (rainbow_state='configured' AND (rainbow_name<>'' OR rainbow_constitution IS NOT NULL))", name="ck_config_rainbow"),
         CheckConstraint("enchant_constitution IS NULL OR enchant_constitution >= 0", name="ck_config_enchant_value"),
         CheckConstraint("rainbow_constitution IS NULL OR rainbow_constitution >= 0", name="ck_config_rainbow_value"),
-    )
-
-
-class SlotSetting(Base):
-    __tablename__ = "character_slot_settings"
-    character_id: Mapped[str] = mapped_column(ForeignKey("characters.id"), primary_key=True)
-    slot: Mapped[str] = mapped_column(String, primary_key=True)
-    refine_level: Mapped[int | None] = mapped_column(Integer)
-    stone_state: Mapped[str] = mapped_column(String, default="unknown")
-    stone_level: Mapped[int | None] = mapped_column(Integer)
-    version: Mapped[int] = mapped_column(Integer, default=0)
-    __table_args__ = (
-        CheckConstraint("refine_level IS NULL OR refine_level IN (0,4,6,8)"),
-        CheckConstraint("(stone_state IN ('unknown','none') AND stone_level IS NULL) OR (stone_state = 'set' AND stone_level BETWEEN 1 AND 8 AND stone_level IS NOT NULL)"),
-        CheckConstraint("version >= 0", name="ck_slot_setting_version"),
-    )
-
-
-class CharacterCalculation(Base):
-    __tablename__ = 'character_calculation_settings'
-    character_id: Mapped[str] = mapped_column(ForeignKey('characters.id'), primary_key=True)
-    additional_constitution: Mapped[int | None] = mapped_column(Integer)
-    scope_confirmed: Mapped[bool] = mapped_column(default=False)
-    threshold_cycle_id: Mapped[str | None] = mapped_column(ForeignKey('equipment_cycles.id'))
-    threshold_signature: Mapped[str] = mapped_column(String, default='')
-    version: Mapped[int] = mapped_column(Integer, default=0)
-    __table_args__ = (
-        CheckConstraint('additional_constitution IS NULL OR additional_constitution >= 0'),
-        CheckConstraint('version >= 0'),
-    )
-
-
-class WornEquipment(Base):
-    __tablename__ = "character_equipment"
-    character_id: Mapped[str] = mapped_column(ForeignKey("characters.id"), primary_key=True)
-    slot: Mapped[str] = mapped_column(String, primary_key=True)
-    config_id: Mapped[str | None] = mapped_column(ForeignKey("equipment_configs.id"))
-    version: Mapped[int] = mapped_column(default=0)
-    __table_args__ = (
-        CheckConstraint("slot IN ('hat','chest','belt','weapon','ranged','wrist','legs','feet','necklace','pendant','ring1','ring2')"),
-        CheckConstraint("version >= 0"),
     )
 
 
@@ -286,3 +245,26 @@ class DataChangePreview(Base):
     payload_json: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(String)
     result_json: Mapped[str | None] = mapped_column(Text)
+
+
+class Loadout(Base):
+    __tablename__ = 'loadouts'
+    character_id: Mapped[str] = mapped_column(ForeignKey('characters.id', ondelete='CASCADE'), primary_key=True)
+    current: Mapped[str] = mapped_column(Text)
+    previous: Mapped[str] = mapped_column(Text)
+    updated: Mapped[str] = mapped_column(String)
+    version: Mapped[int] = mapped_column(default=0)
+
+
+class BuffRule(Base):
+    __tablename__ = 'buff_rules'
+    cycle_id: Mapped[str] = mapped_column(ForeignKey('equipment_cycles.id', ondelete='CASCADE'), primary_key=True)
+    settings: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(default=0)
+
+
+class LocalFact(Base):
+    __tablename__ = 'personal_catalog'
+    key: Mapped[str] = mapped_column(primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated: Mapped[str] = mapped_column(String)

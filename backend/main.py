@@ -13,15 +13,13 @@ from sqlalchemy.orm import Session
 
 from .database import ROOT, get_data_dir, make_engine, migrate
 from .domain import SLOT_KEYS, SLOTS, compare, equipment_type, label
-from .models import Account, AuditEvent, Character, CharacterCalculation, Cycle, CycleBaseStat, EquipmentConfig, RaidDrop, SlotSetting, Template, WarehouseStack, Workspace, WornEquipment
+from .models import Account, AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, RaidDrop, Template, WarehouseStack, Workspace
 from .services import BASE_STAT_MATCH, new_id, dump, require, audit, create_template, create_config, choices_for, template_snapshot, template_view
 from .inventory import make_inventory_router, read_daily
 from .models import CreationReceipt, MutationReceipt
 import json
-from .equipment_batch import make_batch_router
-from .warehouse_batch import make_warehouse_batch_router
+from . import loadouts
 from .cycle_data import make_cycle_data_router, socket_scope
-from .growth import make_growth_router, growth_reports, load_growth_slots
 from .data_management import make_data_router
 from .creation import begin_creation, finish_creation
 from .management import edit_entity, make_management_router
@@ -58,7 +56,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.25", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.26", lifespan=lifespan)
     app.include_router(catalog_router)
     app.state.engine = engine
 
@@ -120,8 +118,16 @@ def create_app(data_dir: Path | None = None):
         if replay is not None:
             return replay
         cycle = Cycle(id=new_id(), name=payload.name, archived=False, socket_exempt_types=payload.socket_exempt_types or '')
+        if payload.copy_id:
+            source=require(session,Cycle,payload.copy_id)
+            cycle.socket_exempt_types=source.socket_exempt_types
+            cycle.copied_from_id=source.id
         session.add(cycle)
         session.flush()
+        if payload.copy_id:
+            rules=session.get(loadouts.BuffRule,payload.copy_id)
+            if rules:
+                session.add(loadouts.BuffRule(cycle_id=cycle.id,settings=rules.settings))
         workspace = session.get(Workspace, 1)
         workspace.active_cycle_id = cycle.id
         audit(session, "create_cycle", cycle.id, None, dump(cycle))
@@ -216,10 +222,6 @@ def create_app(data_dir: Path | None = None):
         character = Character(id=new_id(), account_id=account_id, **payload.model_dump(exclude={'request_id', 'expected_version'}))
         session.add(character)
         session.flush()
-        session.add(CharacterCalculation(character_id=character.id))
-        for slot in SLOT_KEYS:
-            session.add(WornEquipment(character_id=character.id, slot=slot, config_id=None, version=0))
-            session.add(SlotSetting(character_id=character.id, slot=slot, refine_level=None, stone_state="unknown", stone_level=None))
         audit(session, "create_character", character.id, None, dump(character), account_id)
         return finish_creation(session, payload, fingerprint, dump(character))
 
@@ -274,35 +276,6 @@ def create_app(data_dir: Path | None = None):
     def grades(session: Session = DB):
         return list(session.scalars(select(Template.actual_grade).distinct().order_by(Template.actual_grade.desc())))
 
-    @app.post("/api/template-origins")
-    def template_origins(names: list[str], session: Session = DB):
-        if len(names) > 12 or any(not name or len(name) > 100 for name in names):
-            raise HTTPException(422, '请核对装备名称')
-        query = select(Template.name, Template.equipment_type, Template.actual_grade,
-                       Template.cycle_origin_id).where(Template.name.in_(names)).distinct()
-        return [dict(row) for row in session.execute(query).mappings()]
-
-    @app.get("/api/templates")
-    def templates(equipment_type: str | None = None, include_history: bool = True, session: Session = DB):
-        query = (select(Template, CycleBaseStat.constitution, Cycle.socket_exempt_types)
-                 .join(Cycle, Cycle.id == Template.cycle_origin_id)
-                 .outerjoin(CycleBaseStat, BASE_STAT_MATCH))
-        if equipment_type:
-            query = query.where(Template.equipment_type == equipment_type)
-        if not include_history:
-            held = select(WornEquipment.config_id).where(WornEquipment.config_id.is_not(None)).union(
-                select(WarehouseStack.config_id).where(WarehouseStack.quantity > 0), select(RaidDrop.config_id))
-            query = query.where(Template.id.in_(select(EquipmentConfig.template_id).where(EquipmentConfig.id.in_(held))))
-        return [template_snapshot(template, base, available) for template, base, available in session.execute(
-            query.order_by(Template.actual_grade.desc(), Template.id))]
-
-    @app.post("/api/templates", status_code=201)
-    def add_template(payload: TemplateInput, session: Session = WRITE):
-        template = create_template(session, payload)
-        audit(session, "save_template", template.id, None, dump(template))
-        session.commit()
-        return template_view(session, template)
-
     @app.get("/api/accounts/{account_id}/matrix")
     def matrix(account_id: str, include_archived: bool = False, session: Session = DB):
         sync_raid_cd(engine)
@@ -331,76 +304,18 @@ def create_app(data_dir: Path | None = None):
             query = query.where(Character.archived.is_(False))
         all_characters = list(session.scalars(query))
         characters = [character for character in all_characters if not character.archived]
-        records = load_growth_slots(session, [character.id for character in characters])
-        cells = {}
-        for row in records:
-            worn, template, config = row.WornEquipment, row.Template, row.EquipmentConfig
-            equipment = template_snapshot(template, row.base, row.socket_exempt_types) if template else None
-            comparison = compare(template.actual_grade if template else None,
-                                 template.has_constitution_socket if template else False,
-                                 template.green_stats_ok if template else False,
-                                 account.target_grade, account.comparison_mode, equipment['socket_applicable'] if equipment else True)
-            cells.setdefault(worn.character_id, {})[worn.slot] = {
-                "equipment": equipment, "version": worn.version, **comparison,
-                "choices": choices_for(config) if config else None,
-                "label": label(template.short_label, template.has_constitution_socket, template.green_stats_ok, equipment['socket_applicable']) if template else "未装备",
-            }
-        reports = growth_reports(session, characters, records)
-        result = {"account": dump(account), "characters": [dump(c) for c in characters], "cells": cells, "growth": {character_id: {key: report[key] for key in ("known_subtotal", "equipment_total", "verified_total", "buffs")} for character_id, report in reports.items()},
-                "constitution": {"status": "per_character", "message": "体质与层数按角色计算，详见 growth 字段", "total": None, "stacks": None}}
+        reports = loadouts.matrix(session, account, characters)
+        result = {"account": dump(account), "characters": [dict(dump(c), imported=reports[c.id]['imported']) for c in characters],
+                  "cells": {k: v.pop('cells') for k,v in reports.items()}, "growth": reports}
         if include_archived:
-            result["all_characters"] = [dump(character) for character in all_characters]
+            result["all_characters"] = [dump(c) for c in all_characters]
         return result
-
-    def writable_slot(session, account_id, character_id, slot):
-        account, character = account_character(session, account_id, character_id)
-        if account.archived or character.archived:
-            raise HTTPException(409, "请先恢复账号和角色，再修改装备")
-        if slot not in SLOT_KEYS:
-            raise HTTPException(422, "装备部位无效")
-        return require(session, WornEquipment, (character_id, slot))
-
-    def save_worn(session, account_id, worn, config_id, expected_version, intent=None, fingerprint=None):
-        before = dump(worn)
-        result = session.execute(update(WornEquipment).where(
-            WornEquipment.character_id == worn.character_id, WornEquipment.slot == worn.slot,
-            WornEquipment.version == expected_version,
-        ).values(config_id=config_id, version=WornEquipment.version + 1).execution_options(synchronize_session=False))
-        if result.rowcount != 1:
-            raise HTTPException(409, "此格装备已在其他页面修改，请关闭编辑并刷新后重试")
-        session.expire(worn)
-        audit(session, "replace_equipment", f"{worn.character_id}:{worn.slot}", before, dump(worn), account_id)
-        result = {"version": worn.version}
-        if intent is not None:
-            return finish_creation(session, intent, fingerprint, result)
-        session.commit()
-        return result
-
-    @app.put("/api/accounts/{account_id}/characters/{character_id}/equipment/{slot}")
-    def equip(account_id: str, character_id: str, slot: str, payload: EquipInput, session: Session = WRITE):
-        fingerprint, replay = begin_creation(session, f'equipment:{account_id}:{character_id}:{slot}', payload)
-        if replay is not None:
-            return replay
-        worn = writable_slot(session, account_id, character_id, slot)
-        template = require(session, Template, payload.template_id) if payload.template_id else create_template(session, payload.equipment)
-        if template.equipment_type != equipment_type(slot):
-            raise HTTPException(422, "装备模板与角色部位不匹配")
-        config = create_config(session, template, payload.choices)
-        return save_worn(session, account_id, worn, config.id, payload.expected_version, payload, fingerprint)
-
-    @app.delete("/api/accounts/{account_id}/characters/{character_id}/equipment/{slot}")
-    def clear_equipment(account_id: str, character_id: str, slot: str, payload: MutationInput | None = None, expected_version: int = Query(ge=0), session: Session = WRITE):
-        fingerprint, replay = begin_creation(session, f'clear_equipment:{account_id}:{character_id}:{slot}:{expected_version}', payload) if payload else (None, None)
-        if replay is not None:
-            return replay
-        worn = writable_slot(session, account_id, character_id, slot)
-        return save_worn(session, account_id, worn, None, expected_version, payload, fingerprint)
 
     app.include_router(make_inventory_router(engine, database))
-    app.include_router(make_warehouse_batch_router(engine))
-    app.include_router(make_batch_router(engine))
-    app.include_router(make_cycle_data_router(engine, database))
-    app.include_router(make_growth_router(engine, database))
+    app.include_router(loadouts.create_router(engine,DB,WRITE))
+    cycles = make_cycle_data_router(engine, database)
+    app.include_router(cycles)
+
     app.include_router(make_data_router(engine, database))
     app.include_router(make_management_router(engine))
     app.include_router(make_raid_router(engine))

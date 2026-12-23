@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from threading import Lock
@@ -12,16 +13,22 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix='/api/catalog')
-KINDS = {6: 'weapon', 7: 'armor', 8: 'trinket'}
+KINDS = {6: 'weapon', 7: 'armor', 8: 'trinket', 9: 'enchant'}
 GREEN = {'atPhysicsShieldBase', 'atMagicShield', 'atHasteBase'}
 _lock = Lock()
 _retry_at = 0.0
 
 
+class PublicLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal[6,7,8]
+    ids: list[Annotated[int, Field(strict=True, gt=0, le=2147483647)]]=Field(min_length=1,max_length=12)
+
+
 class Lookup(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    kind: Literal[6, 7, 8]
-    ids: list[Annotated[int, Field(strict=True, gt=0, le=2147483647)]] = Field(min_length=1, max_length=12)
+    kind: Literal[6, 7, 8, 9]
+    ids: list[Annotated[int, Field(strict=True, gt=0, le=2147483647)]] = Field(min_length=1, max_length=72)
 
 
 def enabled():
@@ -50,7 +57,7 @@ def attribute(row, field, green):
     return None
 
 
-def project(row):
+def project(row, details=False):
     grade, subtype, name = row.get('Level'), row.get('SubType'), row.get('Name')
     if type(grade) is not int or not 0 < grade <= 2147483647 or type(subtype) is not int:
         return None
@@ -79,13 +86,48 @@ def project(row):
                 and k.lstrip('_') not in {f'DiamondAttributeID{i}' for i in (1, 2, 3)}
                 for k, v in row.items())
     hint = row.get('GetType')
-    return dict(**({'amounts': amounts} if amounts else {}), id=row['ID'], name=name, grade=grade, subtype=subtype,
+    info = {}
+    if details:
+        info['holes'] = None if extra or None in holes else [key for key in holes if key]
+        info['set'] = row.get('SetID') or 0
+        info['limit'] = row.get('MaxStrengthLevel')
+        info['bonus'] = {}
+        data = row.get('_SetData') or {}
+        if isinstance(data, dict):
+            for k,v in data.items():
+                if isinstance(v,dict) and 'atVitalityBase' in str(v):
+                    info['bonus'][k] = v.get('attr')
+    return dict(**info, **({'amounts': amounts} if amounts else {}), id=row['ID'], name=name, grade=grade, subtype=subtype,
                 hint=hint[:40] if isinstance(hint, str) else '',
                 socket=None if extra or None in holes else 'atVitalityBase' in holes,
                 green=None if None in attrs else GREEN <= attrs)
 
 
-def normalize(payload, ids):
+def attachment(row):
+    name = row.get('Name')
+    if not isinstance(name, str) or not name or len(name)>100:
+        return None
+    stone = re.fullmatch(r'五行石[（(]([一二三四五六七八])级[）)]', name)
+    result = dict(id=row['ID'], name=name, effects=[], stone=bool(row.get('is_stone')))
+    if stone:
+        level=' 一二三四五六七八'.index(stone[1])
+        result['level']={6216:6,6214:4}.get(row['ID'],level)
+        result['named_level']=level
+    for n in '123':
+        prefix = 'Attribute'+n
+        if row.get(prefix+'ID') != 'atVitalityBase':
+            continue
+        value = str(row.get(prefix+'Value1'))
+        if not value.isdecimal() or value != str(row.get(prefix+'Value2')):
+            return None
+        result['effects'].append([int(value),row.get('DiamondType'+n),
+                                  row.get('DiamondCount'+n),row.get('DiamondIntensity'+n)])
+    if not stone and not row.get('Attribute1ID') and not row.get('_Attrs'):
+        return None
+    return result
+
+
+def normalize(payload, ids, kind=0):
     records = payload if isinstance(payload, list) else [payload]
     found = {}
     for row in records:
@@ -93,7 +135,7 @@ def normalize(payload, ids):
             continue
         key = row.get('ID')
         if type(key) is int and key in ids:
-            found[key] = None if key in found else project(row)
+            found[key] = None if key in found else (attachment(row) if kind == 9 else project(row, bool(kind)))
     return [value for value in found.values() if value]
 
 
@@ -108,13 +150,17 @@ def retry_seconds(header):
 
 
 @router.post('/lookup')
+def public_lookup(query:PublicLookup,response:Response):
+    return lookup(Lookup(**query.model_dump()),response)
+
+
 def lookup(query: Lookup, response: Response):
     global _retry_at
     response.headers['Cache-Control'] = 'no-store'
     if not enabled():
         raise HTTPException(403, '魔盒查询未启用')
     if not _lock.acquire(blocking=False):
-        raise HTTPException(429, '正在查询，请先使用个人模板')
+        raise HTTPException(429, '正在查询，请稍后重新识别')
     try:
         if monotonic() < _retry_at:
             raise HTTPException(429, '魔盒查询冷却中，请稍后再试')
@@ -134,10 +180,10 @@ def lookup(query: Lookup, response: Response):
             body = result.read(524289)
             if len(body) > 524288:
                 raise HTTPException(502, '魔盒响应过大')
-            return normalize(json.loads(body), ids)
+            return normalize(json.loads(body), ids, query.kind)
         finally:
             conn.close()
     except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
-        raise HTTPException(502, '魔盒查询失败，请用个人模板补录') from exc
+        raise HTTPException(502, '魔盒查询失败，可稍后重新识别') from exc
     finally:
         _lock.release()
