@@ -10,7 +10,7 @@ type Rules={initial:N;step:N;cap:N;sleeve:N;purple:N[];gold:N[];use:boolean[]}
 type Fix={base?:N;refine?:N;enchant?:N;hole?:string}
 type Cells=Record<string,{
   label:string;equipment:{name:string;actual_grade:N}|null;values:Record<string,N>;subtotal:N;gems:N[];
-  holes:string[]|null;fix:Fix;raw:import('./mingyi').Item;enchant?:string;rainbow?:string
+  holes:string[]|null;conflicts:string[];fix:Fix;raw:import('./mingyi').Item;enchant?:string;rainbow?:string
 }>
 type Summary={equipment_total:N;regular:N;naked:N;missing:string[];known_subtotal:number;rules:Rules;version:number;updated:string;imported:boolean;canUndo:boolean}
 type Preview=Summary & {cells:Cells;token:string;warnings:string[];hits:number;changed:string[];replaced:boolean}
@@ -53,8 +53,12 @@ function SelectBuffs({r,change}:{r:Rules;change:(v:boolean[])=>void}){
 function Simulation({s}:{s:Summary}){
  const [use,set]=useState(s.rules.use)
  const vals=[s.naked,s.rules.sleeve,...use.map((g,i)=>(g?s.rules.gold:s.rules.purple)[i])]
- return <details className="out-sim"><summary>模拟消耗品 · 仅本次查看</summary>
- <SelectBuffs r={{...s.rules,use}} change={set}/><p>模拟 {value(vals.includes(null)?null:(vals as number[]).reduce((a,b)=>a+b,0),s.rules,true)}　
+ const simulated=vals.includes(null)?null:(vals as number[]).reduce((a,b)=>a+b,0)
+ const delta=simulated!=null&&s.regular!=null?simulated-s.regular:null
+ return <details className="out-sim" onToggle={e=>{if(!e.currentTarget.open)set(s.rules.use)}}><summary>模拟消耗品 · 仅本次查看</summary>
+ <SelectBuffs r={{...s.rules,use}} change={set}/><p>常规 {value(s.regular,s.rules)} → 模拟 {value(simulated,s.rules,true)}
+ {delta!=null&&delta!==0&&<b>（{delta>0?'+':''}{delta} 体质）</b>}
+ {vals.slice(1).includes(null)&&<small>请在装备周期补充所选增益</small>}　
  <button onClick={()=>set(s.rules.use)}>恢复常规</button></p></details>
 }
 function Fields({cell:c,v,set}:{cell:Cells[string];v:Fix;set:(v:Fix)=>void}){
@@ -62,7 +66,7 @@ function Fields({cell:c,v,set}:{cell:Cells[string];v:Fix;set:(v:Fix)=>void}){
  return <div className="out-fields">
  <NumberField name="基础体质" v={v.base} change={base=>set({...v,base})}/>
  <NumberField name="精炼增量" v={v.refine} change={refine=>set({...v,refine})}/>
- {c.raw.dwPermanentEnchantID>0&&(c.values.附魔==null||v.enchant!=null)&&<NumberField name="永久附魔体质" v={v.enchant} change={enchant=>set({...v,enchant})}/>}
+ {c.raw.dwPermanentEnchantID>0&&(c.values.附魔==null||v.enchant!=null)&&<><NumberField name="永久附魔体质" v={v.enchant} change={enchant=>set({...v,enchant})}/><button type="button" onClick={()=>set({...v,enchant:0})}>不加体质</button></>}
  {c.raw.nPos!==6&&c.raw.nPos!==7&&(!c.holes||v.hole)&&<label>体质孔<select value={v.hole??''} onChange={e=>set({...v,hole:e.target.value||undefined})}>
  <option value="">自动 / 未知</option><option value="no">无体质孔</option>
  <option value="yes">{simple?'有体质孔':'有孔 · 孔序未知'}</option>
@@ -95,7 +99,7 @@ export function Outfit({data,character,run,pending,close,dirty,mode}:Props){
    let items
    if(text!=null){
     const parsed=await decodeMingyi(text)
-    if(parsed.items.length!==12||parsed.items.some(x=>!eligible(x))||new Set(parsed.items.map(x=>x.nPos)).size!==12||parsed.items.filter(x=>positions[x.nPos]==='weapon').length!==1)
+    if(parsed.skipped.some(pos=>![0,1,23].includes(pos))||parsed.items.length!==12||parsed.items.some(x=>!eligible(x))||new Set(parsed.items.map(x=>x.nPos)).size!==12||parsed.items.filter(x=>positions[x.nPos]==='weapon').length!==1)
       throw new Error('配装不完整、武器有歧义或类型不支持。请重新导出完整 12 格，原套装未变。')
     items=parsed.items.map(({nPos,dwTabType,dwTabIndex,dwTabSubIndex,nStrengthLevel,nMaxStrengthLevel,dwPermanentEnchantID,dwTemporaryEnchantID,dwItemFEAEnchantID,aDiamondEnchant})=>({nPos,dwTabType,dwTabIndex,dwTabSubIndex,nStrengthLevel,nMaxStrengthLevel,dwPermanentEnchantID,dwTemporaryEnchantID,dwItemFEAEnchantID,aDiamondEnchant}))
    }
@@ -164,15 +168,16 @@ export function Outfit({data,character,run,pending,close,dirty,mode}:Props){
  <div className="out-grid">
  {titles.map(({key:k,name})=>{
   const c=cells[k],raw=c.raw
-  if(!raw||(!all&&!changed.includes(k)&&c.subtotal!=null&&c.equipment?.actual_grade&&focus!==k))return null
+  if(!raw||(!all&&!changed.includes(k)&&!c.conflicts.length&&c.subtotal!=null&&c.equipment?.actual_grade&&focus!==k))return null
   const f=fixes[k]??c.fix
   return <details key={k} open={focus===k||undefined} className={changed.includes(k)?'is-change':''}>
    <summary><b>{name}</b><span>{summary.imported&&changed.includes(k)?data.matrix!.cells[id][k].label+' → ':''}{c.label} {c.equipment?.name||'编号 '+raw.dwTabIndex}</span>
     <small>精炼 {raw.nStrengthLevel}/{raw.nMaxStrengthLevel}</small>
-    <span>{c.subtotal==null?'待补':c.subtotal+' 体质'}</span><small>详情 / 补值</small></summary>
+    <span>{c.subtotal==null?'待补':c.subtotal+' 体质'}</span><small>{c.conflicts.length?'补值有差异':'详情 / 补值'}</small></summary>
    <div className="out-detail">
     <div>{Object.entries(c.values).filter(([x])=>x!=='五彩石'||k==='weapon').map(([x,v])=>x+' '+show(v)).join('　')}</div>
     <small>#{raw.dwTabIndex}　{c.gems.map((l,i)=>'孔'+(i+1)+(c.holes?.[i]==='atVitalityBase'?' 体质':'')+' '+(l==null?'待识别':l?(raw.aDiamondEnchant[i]===6216?'七级·实测按六级':raw.aDiamondEnchant[i]===6214?'五级·效果待核实':l+'级'):'空')).join('　')}　{c.enchant|| (raw.dwPermanentEnchantID?'附魔 #'+raw.dwPermanentEnchantID:'无永久附魔')}　{c.rainbow}</small>
+    {c.conflicts.length>0&&<strong>{c.conflicts.join('；')}。保留手填，清空对应项可恢复自动值。</strong>}
     <Fields cell={c} v={f} set={v=>update(k,v)}/>
     <small>仅在自动识别不完整时补值。精炼填括号内的体质增量，留空恢复自动。手填项优先，仅对本件生效。</small>
    </div>
@@ -203,17 +208,20 @@ export function BuffSettings({id,run,dirty}:{id:string;run:Run;dirty:(v:boolean)
 
 type Fact={key:string;updated:string;size:number;detail:{name:string;grade?:number;id:number}}
 export function Library(){
+ const [limit,more]=useState(80)
  const [data,set]=useState<{enabled:boolean;online:boolean;data:Fact[]}>(),[q,search]=useState(''),[error,fail]=useState(''),[busy,wait]=useState(false)
  async function load(action?:string,method?:string){
   wait(true);fail('')
   try{if(action)await api('/library/'+action,method);set(await api('/library'))}catch(e){fail(msg(e))}finally{wait(false)}
  }
  useEffect(()=>{void load()},[])
+ const kind=(key:string)=>({'6':'武器与暗器','7':'防具','8':'饰品','9':'附加'}[key.split(':')[1]]??'')
+ const filtered=data?.data.filter(r=>(r.detail.name+r.detail.id+kind(r.key)).includes(q.trim()))??[]
  return <details className="outfit"><summary>个人装备资料库 · {data?.enabled?data.data.length+' 条，'+Math.ceil(data.data.reduce((n,x)=>n+x.size,0)/1024)+' KB':'未启用'}</summary>
  {error&&<p role="alert">{error}</p>}
  {data?.enabled?<><p>仅保存在本机。SQLite 备份包含资料，JSON 不含。删除不改变已确认的穿戴。</p>
- <div className="out-tools"><input placeholder="装备名称或编号" value={q} onChange={e=>search(e.target.value)}/>
+ <div className="out-tools"><input placeholder="名称、编号或类别" value={q} onChange={e=>search(e.target.value)}/>
  <button disabled={busy} className="danger" onClick={()=>confirm('清除全部本地资料？不删除角色与补值。')&&void load('all','DELETE')}>清空资料</button></div>
- {data.data.filter(r=>(r.detail.name+r.detail.id).includes(q)).slice(0,80).map(x=><div className="out-tools" key={x.key}><span>{x.detail.name} #{x.detail.id} {x.detail.grade}</span><small>{new Date(x.updated).toLocaleString()}</small>
- <button disabled={busy||!data.online} onClick={()=>void load(x.key+'/refresh','POST')}>刷新</button><button disabled={busy} onClick={()=>confirm('移除此条资料？')&&void load(x.key,'DELETE')}>删除</button></div>)}</>:<p>核实保存范围后，在部署设置启用 JX3_PERSONAL_LIBRARY。</p>}</details>
+ {filtered.slice(0,limit).map(x=><div className="out-tools" key={x.key}><span>{kind(x.key)} · {x.detail.name} #{x.detail.id} {x.detail.grade}</span><small>{new Date(x.updated).toLocaleString()}</small>
+ <button disabled={busy||!data.online} onClick={()=>void load(x.key+'/refresh','POST')}>刷新</button><button disabled={busy} onClick={()=>confirm('移除此条资料？')&&void load(x.key,'DELETE')}>删除</button></div> )}{filtered.length>limit&&<button onClick={()=>more(limit+80)}>显示更多</button>}</>:<p>核实保存范围后，在部署设置启用 JX3_PERSONAL_LIBRARY。</p>}</details>
 }

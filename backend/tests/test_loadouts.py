@@ -156,3 +156,49 @@ def test_memo_unknown_is_distinct_and_restorable(client,setup):
     rows=daily(client,setup)['warehouse']
     assert any(row['equipment']['green_stats_ok'] is None and row['label'].endswith('?') for row in rows)
     assert client.post('/api/data/import-preview',json=export(client)).is_success
+
+
+def test_missing_item_can_use_known_gems_and_enchant(setup):
+    items=whole(setup)
+    chest=items['items'][2]
+    chest.update(aDiamondEnchant=[6223,6225],nStrengthLevel=6,dwPermanentEnchantID=16501)
+    raw=L.slots(L.Import(**items).items)
+    facts={L.key(9,6223):{'level':6},L.key(9,6225):{'level':8},L.key(9,16501):{'effects':[[72,None,None,None]]}}
+    rows=L.build(raw,{},'C',facts)
+    def read():
+        return L.view(rows,L.Rules(),{'C':''},Account(target_grade=1,comparison_mode='strict'))['cells']['chest']
+    rows['chest']['fix']={'base':931,'refine':70,'hole':'yes'}
+    assert read()['subtotal'] is None
+    rows['chest']['fix']['hole']='2'
+    assert read()['subtotal']==1111
+    rows['chest']['fix'].pop('refine')
+    assert read()['subtotal']==1111
+    rows['chest']['fix']['refine']=0
+    assert read()['subtotal']==1041 and read()['conflicts']
+    raw['chest']['nStrengthLevel']=4
+    assert 'refine' not in L.build(raw,{**rows,'chest':{**rows['chest'],'raw':chest}},'C',facts)['chest']['fix']
+
+
+def test_actual_hole_order():
+    row=dict(ID=100,Name='样本',Level=1,SubType=2,DiamondAttributeID1=0,
+             DiamondAttributeID2=1,_DiamondAttributeID2=[L.VITAL],DiamondAttributeID3=0)
+    assert catalog.project(row,True)['holes']==['',L.VITAL]
+
+
+def test_deleted_cache_invalidates_pending_draft(client,setup,monkeypatch):
+    monkeypatch.setenv('JX3_PERSONAL_LIBRARY','1')
+    v=preview(setup,whole(setup))
+    assert client.delete('/api/library/all').is_success
+    body={'token':v['token'],'request_id':str(uuid4())}
+    assert client.post(outfit(setup)+'/apply',json=body).status_code==409
+    assert not export(client)['tables']['loadouts']
+
+
+def test_restore_invalidates_even_first_import(client,setup):
+    from .test_data_management import apply,review
+    v=preview(setup,whole(setup))
+    doc=export(client)
+    doc['tables']['game_accounts'][0]['name']='恢复账号'
+    assert apply(client,review(client,doc)).is_success
+    body={'token':v['token'],'request_id':str(uuid4())}
+    assert client.post(outfit(setup)+'/apply',json=body).status_code==409

@@ -88,7 +88,9 @@ def project(row, details=False):
     hint = row.get('GetType')
     info = {}
     if details:
-        info['holes'] = None if extra or None in holes else [key for key in holes if key]
+        # Retain physical indices even if a preceding socket is unused.
+        last = max((i for i,k in enumerate(holes,1) if k), default=0)
+        info['holes'] = None if extra or None in holes else holes[:last]
         info['set'] = row.get('SetID') or 0
         info['limit'] = row.get('MaxStrengthLevel')
         info['bonus'] = {}

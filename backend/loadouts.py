@@ -1,7 +1,6 @@
 """Whole-character imports. No stock references, no per-slot writes."""
 import copy
 import json
-import math
 import os
 import threading
 import time
@@ -198,11 +197,13 @@ def view(rows, rules, cycles, account):
         row=rows[slot]
         d,gems,ench,rain=parts[slot]
         item,fix=row['raw'],row['fix']
-        base=fix.get('base',d.get('amounts',{}).get(VITAL))
+        auto_base=d.get('amounts',{}).get(VITAL)
+        base=fix.get('base',auto_base)
         n=item['nStrengthLevel']
-        refine=fix.get('refine')
-        if refine is None and base is not None and n<=8 and d.get('limit',item['nMaxStrengthLevel'])==item['nMaxStrengthLevel']:
-            refine=math.floor(round(base*n*(.7+.3*n)/200,6)+.5)
+        auto_refine=None
+        if base is not None and n<=8 and d.get('limit',item['nMaxStrengthLevel'])==item['nMaxStrengthLevel']:
+            auto_refine=(base*n*(7+3*n)+1000)//2000
+        refine=fix.get('refine',auto_refine)
         socket=d.get('socket')
         holes=d.get('holes')
         indices=[i for i,h in enumerate(holes or []) if h==VITAL]
@@ -219,9 +220,10 @@ def view(rows, rules, cycles, account):
             stone=sum(STONES[gems[i]] for i in indices) if all(item['aDiamondEnchant'][i]!=6214 for i in indices) else None
         elif socket and not indices and len(set(gems))==1 and gems[0] is not None:
             stone=STONES[gems[0]] if 6214 not in item['aDiamondEnchant'] else None
-        enchant=0 if not item['dwPermanentEnchantID'] else fix.get('enchant')
-        if enchant is None and ench and not ench.get('stone') and not ench.get('level'):
-            enchant=sum(e[0] for e in ench['effects'])
+        auto_enchant=0 if not item['dwPermanentEnchantID'] else None
+        if auto_enchant is None and ench and not ench.get('stone') and not ench.get('level'):
+            auto_enchant=sum(e[0] for e in ench['effects'])
+        enchant=fix.get('enchant',auto_enchant)
         rainbow=0
         if item['dwItemFEAEnchantID']:
             if not rain.get('stone'):
@@ -256,7 +258,12 @@ def view(rows, rules, cycles, account):
                    socket_applicable=needed,short_label=str(grade or '?'),note='',base_constitution_override=None,
                    catalog_constitution=base)
         text=label(str(grade),socket,green,needed) if grade else '?'
-        cells[slot]=dict(equipment=equip,choices=None,version=0,label=text,**comparison,values=values,
+        automatic={'基础':auto_base,'精炼':auto_refine,'附魔':auto_enchant}
+        conflicts=[f'{k} · 手填 {values[k]} / 自动 {v}' for k,v in automatic.items() if v is not None and values[k]!=v]
+        if h and d.get('socket') is not None and (socket!=d['socket'] or
+                h.isdigit() and indices!=[i for i,x in enumerate(holes or []) if x==VITAL]):
+            conflicts.append('手填体质孔与资料不一致')
+        cells[slot]=dict(conflicts=conflicts,equipment=equip,choices=None,version=0,label=text,**comparison,values=values,
                          subtotal=plus(list(values.values())),gems=gems,fix=fix,raw=item,holes=holes,
                          enchant=ench.get('name'),rainbow=rain.get('name'))
     equipment=total if rows and not missing else None
@@ -376,6 +383,7 @@ def create_router(engine, DB, WRITE):
         current=rec.current if rec else '{}'
         old=json.loads(current)
         state=rule_state(db)
+        check(not (body.items and body.refresh),'导入和重新识别不能同时进行')
         check(body.cycle==state['cycle'] and body.version==(rec.version if rec else 0))
         raw=slots(body.items) if body.items else {k:v['raw'] for k,v in old.items()}
         check(raw and (not body.refresh or body.refresh in raw or body.refresh=='all'),'没有可识别的穿戴')
