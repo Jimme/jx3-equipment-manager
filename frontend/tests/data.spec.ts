@@ -79,7 +79,7 @@ test('数据维护：下载、无效文件、预览取消、冲突保护、JSON 
   await dialog.getByLabel('确认整体替换工作空间').check();
   await dialog.getByRole('button',{name:'确认替换并备份',exact:true}).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('heading',{name:'数据验收账号装备矩阵'})).toBeVisible();
+  await expect(page.getByLabel('游戏账号',{exact:true}).locator('option:checked')).toHaveText('数据验收账号');
   await page.getByRole('button',{name:'数据与备份',exact:true}).click();
   const stored=dialog.getByRole('group',{name:dbFile.suggestedFilename(),exact:true});
   await expect(stored).toBeVisible();

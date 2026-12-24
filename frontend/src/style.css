@@ -179,7 +179,7 @@ h1 svg { width:24px; height:27px }
   min-width:100%;
   border-collapse:separate;
   border-spacing:0;
-  width:max-content;
+  table-layout:fixed;
   max-width:none;
   text-align:left
 }
@@ -236,7 +236,6 @@ h1 svg { width:24px; height:27px }
 .equipment-cell:focus-visible { outline-offset:-2px }
 .equipment-cell strong { min-width:0; max-width:11ch; overflow:hidden; text-overflow:ellipsis }
 .cell-grade { margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums }
-.character-heading { display:flex; align-items:center; flex-wrap:wrap; gap:2px 7px; width:144px; margin:auto }
 .raid-checks { display:flex; flex-wrap:wrap; gap:2px 5px }
 .raid-checks label { gap:2px; min-height:20px; font-size:11px; cursor:pointer }
 .raid-checks input { margin:0 }
@@ -558,7 +557,6 @@ dialog .menu-tabs { margin-bottom:8px; border-bottom:1px solid var(--line) }
   .toolbar select { max-width:13ch }
   .matrix-controls { margin-left:0; gap:8px; font-size:12px }
   .matrix thead th { min-width:108px }
-  .character-heading { width:108px }
   .matrix th:first-child { min-width:58px }
   dialog { padding:12px }
 }
@@ -606,10 +604,8 @@ dialog .menu-tabs { margin-bottom:8px; border-bottom:1px solid var(--line) }
   .matrix .stock-cell .stock-quick { top:6px }
   .matrix tbody th,.matrix .growth-entry,.matrix .stock-heading-button { font-size:14px }
   .matrix .raid-checks label { font-size:12px }
-  .matrix .stock-cell:not(.warehouse-cell,.stock-new-column) { width:208px }
   .matrix .stock-cell .stock-entry small { font-size:11px }
   .matrix .cell-grade,.matrix .stock-grade,.legend { font-size:13px }
-  .character-heading { width:158px }
 }
 .batch-table { min-width:650px; width:100%; table-layout:fixed; }
 .batch-table :is(th,td) { padding:2px 5px; vertical-align:middle; }
@@ -674,11 +670,8 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .my-import .batch-toolbar select { max-width:134px; }
 
 /* Keep character actions aligned even with long names. */
-.matrix .character-heading {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:3px;width:146px;max-width:100%}
 .matrix .growth-entry {display:block;min-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .matrix .character-heading .import-entry {background:var(--accent);color:white;border-color:var(--accent)}
-.role-meta {display:flex;grid-column:1/-1;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted)}
-.role-meta .raid-checks {flex-wrap:nowrap;gap:2px}
 .stock-total {margin-inline:4px;white-space:nowrap;color:var(--muted)}
 .stock-entry .stock-name {display:block;max-width:90px;overflow:hidden;text-overflow:ellipsis}
 .equip-choices {max-height:35dvh;overflow:auto;margin:6px 0}
@@ -695,7 +688,6 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 @media(max-width:800px){
  .matrix .character-heading .batch-entry {padding-inline:3px}
  .role-meta .raid-checks label {font-size:10px;gap:1px}
- .role-meta .raid-checks {gap:2px}
  .equip-choices button {font-size:12px;padding:5px 3px;max-width:40%}
 }
 
@@ -742,4 +734,62 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
   .warehouse-batch-table td:nth-child(4)::before { content:'件数' }
   .batch-table .batch-inline { flex-wrap:wrap }
   .batch-table .batch-inline input[type=number] { min-width:0; width:100%; max-width:100% }
+}
+
+/* Role columns adapt independently of viewport size and account size. */
+.version-note { color:#884912; font-size:13px }
+.toolbar .legend { margin-left:auto }
+.toolbar .matrix-controls { margin-left:0 }
+.toolbar .matrix-jumps { margin-left:0; flex-wrap:wrap }
+.matrix .role-column { vertical-align:top }
+.role-box,.cell-actions { container-type:inline-size; min-width:0 }
+.matrix .character-heading {
+  display:grid; align-items:center; gap:2px 8px;
+  grid-template-columns:minmax(0,1fr) auto minmax(40px,1fr);
+}
+.matrix .character-heading .import-entry { justify-self:end }
+.role-meta,.role-meta .raid-checks { display:flex; align-items:center; gap:6px; flex-wrap:nowrap }
+.role-meta { color:var(--muted); justify-content:space-between }
+.role-meta small,.raid-checks label,.gear-refine { white-space:nowrap }
+.matrix .out-summary {
+  width:100%; grid-template-columns:auto auto; justify-content:space-between;
+  font-variant-numeric:tabular-nums; padding:2px; gap:1px 6px;
+}
+.matrix .out-summary:hover { background:#deebe4 }
+.matrix .equipment-cell { min-width:0 }
+.matrix .equipment-cell strong { flex-shrink:0 }
+.gear-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px }
+.gear-refine { margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums }
+.matrix .stock-entry { min-width:0 }
+.matrix .stock-entry .stock-name { min-width:0; flex-shrink:10 }
+.matrix .stock-entry .stock-main { min-width:0; overflow-wrap:anywhere; white-space:normal }
+.matrix .stock-entry small:not(.stock-name) { flex:none }
+.matrix .stock-new-column .stock-entry { justify-content:center }
+@container (max-width:270px) {
+  .matrix .character-heading { grid-template-columns:minmax(0,1fr) auto }
+  .role-meta { grid-row:2; grid-column:1/-1 }
+  .matrix .role-meta .raid-checks { gap:2px }
+}
+@container (max-width:218px) {
+  .matrix .out-summary { grid-template-columns:1fr }
+  .gear-name { display:none }
+  .matrix .role-meta { flex-wrap:wrap; gap:1px 4px }
+  .matrix .role-meta .raid-checks label { font-size:11px }
+}
+@container (max-width:180px) {
+  .gear-refine { display:none }
+}
+.wide-dialog:has(.cycle-settings) { width:820px }
+.wide-dialog:has(section.outfit):not(:has(.out-grid)) { width:660px }
+.cycle-settings .rules { padding:6px 0 }
+.cycle-settings .rules .out-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)) }
+.cycle-settings .rules .out-fields label { justify-content:space-between }
+.cycle-settings .rules .out-fields input { max-width:100%; width:76px }
+.outfit .out-bottom { justify-content:space-between }
+@media(max-width:760px) {
+  .toolbar .legend { margin-left:0 }
+  .cycle-settings .rules .out-fields { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .cycle-settings .rules .out-fields label { align-items:stretch; flex-direction:column }
+  .cycle-settings .rules .out-fields input { width:100% }
+  .outfit .out-bottom .primary { flex:auto }
 }

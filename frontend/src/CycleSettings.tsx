@@ -13,7 +13,7 @@ export function CycleSettings({data,run,pending,onDirty}:{data:Data;run:Run;pend
  useEffect(()=>onDirty(unsaved),[unsaved,onDirty])
  function select(x:string){choose(x);mark(false);edit('');setExcept(undefined);copyFrom(false)}
  const holes=except??c?.socket_exempt_types.split(',').filter(Boolean)??[]
- return <div className="outfit">
+ return <div className="outfit cycle-settings">
  <div className="out-tools">
  {cycles.length>0&&<label>查看周期 <select value={id} disabled={unsaved} onChange={e=>select(e.target.value)}>{cycles.map(x=><option key={x.id} value={x.id}>{x.name}{x.id===data.cycleId?'（当前）':x.archived?'（归档）':''}</option>)}</select></label>}
  {c&&!c.archived&&c.id!==data.cycleId&&<button disabled={unsaved} onClick={()=>void run(()=>api('/workspace/active-cycle','PUT',{cycle_id:id}),'已切换周期')}>设为当前周期</button>}

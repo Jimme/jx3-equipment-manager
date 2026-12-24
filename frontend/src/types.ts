@@ -1,6 +1,6 @@
 export type Account = { id: string; name: string; sort_order: number; archived: boolean; version: number; target_grade: number | null; comparison_mode: 'strict' | 'grade' | 'combined' };
 export type RaidDifficulty = '10' | '25pt' | '25yx';
-export type Character = { id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
+export type Character = { imported?: boolean; id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
 export type Cycle = { id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };
 export type Template = {
   id: string; cycle_origin_id: string; catalog_constitution: number | null;
@@ -13,7 +13,7 @@ export type Template = {
 export type AttachmentChoice = { state: 'unknown' | 'none' | 'configured'; name: string; constitution: number | null };
 export type EquipmentChoices = { enchant: AttachmentChoice; rainbow: AttachmentChoice };
 export type EquipmentInput = Pick<Template, 'cycle_origin_id' | 'actual_grade' | 'catalog_constitution' | 'equipment_type' | 'has_constitution_socket' | 'green_stats_ok' | 'base_constitution_override' | 'name' | 'note'>;
-export type Cell = { equipment: Template | null; choices: EquipmentChoices | null; version: number; status: 'unset' | 'missing' | 'met' | 'gap' | 'grade_met'; reasons: string[]; label: string };
+export type Cell = { raw?: Pick<import('./mingyi').Item,'nStrengthLevel'|'nMaxStrengthLevel'>; equipment: Template | null; choices: EquipmentChoices | null; version: number; status: 'unset' | 'missing' | 'met' | 'gap' | 'grade_met'; reasons: string[]; label: string };
 export type Matrix = { account: Account; characters: Character[]; cells: Record<string, Record<string, Cell>>; growth: Record<string, GrowthSummary>; constitution: { status: string; message: string; total: null; stacks: null } };
 export type RaidCD = { enabled: boolean; version: number; timezone: string; next_10: string; next_25: string; period_10: string; period_25: string; clock_warning: boolean };
 export type Workspace = { active_cycle_id: string | null; cycles: Cycle[]; accounts: Account[]; slots: { key: string; name: string }[]; raid_cd: RaidCD };
