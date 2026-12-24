@@ -158,6 +158,7 @@ def public_lookup(query:PublicLookup,response:Response):
 
 def lookup(query: Lookup, response: Response):
     global _retry_at
+    response.catalog_sent = False
     response.headers['Cache-Control'] = 'no-store'
     if not enabled():
         raise HTTPException(403, '魔盒查询未启用')
@@ -169,6 +170,7 @@ def lookup(query: Lookup, response: Response):
         ids = sorted(set(query.ids))
         conn = http.client.HTTPSConnection('node.jx3box.com', timeout=5)
         try:
+            response.catalog_sent = True
             conn.request('POST', '/resource/std/' + KINDS[query.kind],
                          json.dumps({'ids': ids}), {'Content-Type': 'application/json'})
             result = conn.getresponse()

@@ -127,7 +127,7 @@ def test_library_is_private_and_offline(client,setup,monkeypatch):
     calls=[]
     def lookup(query,response):
         calls.append(query.kind)
-        return [dict(id=104,subtype=3,grade=100,name='样本',socket=False,green=None)] if query.kind==7 else []
+        return [dict(id=104,subtype=3,grade=100,name='样本',socket=False,green=False,holes=[],limit=6,amounts={L.VITAL:0})] if query.kind==7 else []
     monkeypatch.setattr(catalog,'lookup',lookup)
     v=preview(setup,dict(whole(setup),online=True))
     assert sorted(calls)==[6,7,8]

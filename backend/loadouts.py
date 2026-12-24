@@ -4,16 +4,17 @@ import json
 import os
 import threading
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
-from . import catalog
+from . import catalog, library as facts_lib
+from .library import key
 from .creation import begin_creation, finish_creation
 from .database import backup_database
 from .domain import SLOTS, compare, equipment_type, label, socket_required
@@ -85,6 +86,7 @@ class Import(Strict):
 
 
 class Apply(Strict):
+    cache_only: bool = False
     token: str
     fixes: dict[str,Fix] = Field(default_factory=dict,max_length=12)
     request_id: str = Field(default='',max_length=100)
@@ -136,10 +138,6 @@ def references(raw):
         raw['aDiamondEnchant']+[raw['dwPermanentEnchantID'],raw['dwItemFEAEnchantID']] if i]
 
 
-def key(kind,idx):
-    return f'std1:{kind}:{idx}'
-
-
 def build(raw, old, cycle, facts):
     pair_rings(raw,old)
     rows={}
@@ -149,7 +147,8 @@ def build(raw, old, cycle, facts):
         data={}
         for kind,idx in references(item):
             k=key(kind,idx)
-            value=facts.get(k) or (before['facts'].get(k) if same else None)
+            previous=before['facts'].get(k) if same else None
+            value=facts_lib.combine(previous,facts.get(k)) if previous and k in facts else facts.get(k) or previous
             if value and (kind==9 or (value['subtype']==SUB.index(equipment_type(slot))
                                        and not (slot.startswith('ring') and value.get('socket')))):
                 data[k]=value
@@ -312,36 +311,45 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def fetch(keys):
-    groups=defaultdict(list)
-    for k in keys:
-        _,kind,idx=k.split(':')
-        groups[int(kind)].append(int(idx))
-    facts={}
-    errors=[]
-    for kind,ids in groups.items():
-        try:
-            for value in catalog.lookup(catalog.Lookup(kind=kind,ids=ids),Response()):
-                facts[key(kind,value['id'])]=value
-        except HTTPException as e:
-            errors.append(e.detail)
-            if e.status_code in (403,429):
-                break
-    return facts,errors
+def merge(db,draft):
+    if not load_allowed() or not draft['facts']:
+        return 0
+    current={r.key:r for r in db.scalars(select(LocalFact).where(LocalFact.key.in_(draft['facts'])))}
+    saved=0
+    for code,value in draft['facts'].items():
+        row=current.get(code)
+        if row:
+            # Another import may have completed after the preview.
+            if row.value==pack(value):
+                continue
+            check(row.value==draft['original'].get(code),'本地资料已更新，请重新核对')
+            row.value=pack(value)
+            row.updated=now()
+        else:
+            db.add(LocalFact(key=code,value=pack(value),updated=now()))
+        saved+=1
+    return saved
 
 
-def merge(db,facts):
-    if not load_allowed():
-        return
-    if facts:
-        from sqlalchemy.dialects.sqlite import insert
-        statement=insert(LocalFact).values([dict(key=k,value=pack(v),updated=now()) for k,v in facts.items()])
-        db.execute(statement.on_conflict_do_nothing(index_elements=['key']))
+def requirements(raw, scope):
+    result={}
+    for slot,item in raw.items():
+        if scope not in (None,'all',slot):
+            continue
+        result[key(*identity(item)[:2])]=SUB.index(equipment_type(slot))
+        for idx in item['aDiamondEnchant']:
+            if idx:
+                result[key(9,idx)]='gem'
+        for field,kind in [('dwPermanentEnchantID','enchant'),('dwItemFEAEnchantID','rainbow')]:
+            if item[field]:
+                result[key(9,item[field])]=kind
+    return result
 
 
 def create_router(engine, DB, WRITE):
     router=APIRouter(prefix='/api')
     drafts={}
+    queries=facts_lib.Queries()
     lock=threading.Lock()
     epoch=0
     path='/accounts/{aid}/characters/{cid}/outfit'
@@ -373,7 +381,7 @@ def create_router(engine, DB, WRITE):
         replaced=any(k not in old or old[k]['raw']!=row['raw'] for k,row in rows.items())
         _,rules,cycles=context(db)
         return dict(**view(rows,rules,cycles,account),token=token,changed=changed,
-                    replaced=replaced,warnings=draft['warnings'],hits=draft['hits'])
+                    replaced=replaced,warnings=draft['warnings'],**draft['stats'])
 
     @router.post(path+'/preview')
     def prepare(aid:str,cid:str,body:Import,db=DB):
@@ -387,23 +395,39 @@ def create_router(engine, DB, WRITE):
         check(body.cycle==state['cycle'] and body.version==(rec.version if rec else 0))
         raw=slots(body.items) if body.items else {k:v['raw'] for k,v in old.items()}
         check(raw and (not body.refresh or body.refresh in raw or body.refresh=='all'),'没有可识别的穿戴')
-        keys={key(*ref) for k,r in raw.items() if body.refresh in (None,'all',k) for ref in references(r)}
-        cached={x.key:json.loads(x.value) for x in db.scalars(select(LocalFact).where(LocalFact.key.in_(keys)))} if load_allowed() and (body.items or body.refresh) else {}
+        matching=bool(body.items or body.refresh)
+        needed=requirements(raw,body.refresh) if matching else {}
+        original={r.key:r.value for r in db.scalars(select(LocalFact).where(LocalFact.key.in_(needed)))} if needed and load_allowed() else {}
         db.rollback()
+        cached={}
+        for code,entry in original.items():
+            value=json.loads(entry)
+            if facts_lib.compatible(code,value,needed[code]):
+                cached[code]=value
+        hits={k for k,v in cached.items() if not facts_lib.missing(v)}
         queried,errors={},[]
-        if body.online and catalog.enabled() and (body.items or body.refresh):
-            queried,errors=fetch(keys-cached.keys())
-        rows=build(raw,old,body.cycle,{**cached,**queried})
-        # Never reuse a rejected subtype or ring socket in the common library.
-        accepted={k for row in rows.values() for k in row['facts']}
-        queried={k:v for k,v in queried.items() if k in accepted}
+        stats=dict(lookups=0,requests=0,cooling=0,shared=0)
+        if needed and body.online and catalog.enabled():
+            queried,errors,stats=queries.fetch(needed.keys()-hits,start,force=bool(body.refresh))
+        resolved=dict(cached)
+        changes={}
+        for code,value in queried.items():
+            if not facts_lib.compatible(code,value,needed[code]):
+                errors.append('编号与部位或附加类型不符，已忽略')
+                continue
+            resolved[code]=facts_lib.combine(cached.get(code),value)
+            if load_allowed() and original.get(code)!=pack(resolved[code]):
+                changes[code]=resolved[code]
+        rows=build(raw,old,body.cycle,resolved)
+        stats.update(enabled=load_allowed(),hits=len(hits),matching=matching,saveable=len(changes),
+                     unresolved=sum(k not in resolved or bool(facts_lib.missing(resolved[k])) for k in needed))
         token=new_id()
         with lock:
             for k in list(drafts):
                 if drafts[k]['until']<stamp() or len(drafts)>=64:
                     drafts.pop(k)
             drafts[token]=dict(target=(aid,cid),prefs=prefs,until=stamp()+1800,epoch=start,current=current,
-                               version=body.version,rules=state,rows=rows,warnings=errors,hits=len(cached),facts=queried)
+                               version=body.version,rules=state,rows=rows,warnings=errors,stats=stats,facts=changes,original=original)
         return preview(db,aid,cid,token,{})
 
     @router.post(path+'/calculate')
@@ -419,6 +443,11 @@ def create_router(engine, DB, WRITE):
         draft,account,rec,rows=draft_for(db,aid,cid,body.token,body.fixes)
         old=json.loads(draft['current'])
         changed=rows!=old
+        if body.cache_only:
+            check(not changed and load_allowed() and draft['facts'],'请重新核对可补存的资料')
+            saved=merge(db,draft)
+            db.commit()
+            return {'changed':False,'saved':saved}
         if not changed:
             return {'changed':False}
         replaced=any(k not in old or old[k]['raw']!=v['raw'] for k,v in rows.items())
@@ -431,7 +460,7 @@ def create_router(engine, DB, WRITE):
             rec.updated=now()
         rec.current=pack(rows)
         rec.version+=1
-        merge(db,draft['facts'])
+        merge(db,draft)
         audit(db,'import_set' if replaced else 'fix_set',cid,None,{'version':rec.version},aid)
         return finish_creation(db,body,fp,{'changed':True})
 
@@ -467,7 +496,7 @@ def create_router(engine, DB, WRITE):
 
     @router.get('/library')
     def library(db=DB):
-        data=[dict(key=r.key,updated=r.updated,detail=json.loads(r.value),size=len(r.value.encode()))
+        data=[dict(key=r.key,updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact),size=len(r.value.encode()))
               for r in db.scalars(select(LocalFact).order_by(LocalFact.updated.desc()))] if load_allowed() else []
         return dict(enabled=load_allowed(),online=catalog.enabled(),data=data)
 
@@ -485,15 +514,22 @@ def create_router(engine, DB, WRITE):
     def refresh(code:str,db=DB):
         nonlocal epoch
         check(load_allowed() and catalog.enabled() and db.get(LocalFact,code),'资料不存在或未开启联网')
+        check(code.startswith('std1:'),'旧版资料无法刷新，请删除后重新识别')
         start=epoch
         db.rollback()
-        facts,errors=fetch([code])
+        facts,errors,_=queries.fetch({code},start,force=True)
         check(code in facts,errors[0] if errors else '未查到资料，已保留原值')
         with lock:
             check(epoch==start)
             item=db.get(LocalFact,code)
             check(item is not None)
-            item.value=pack(facts[code])
+            before=json.loads(item.value)
+            fresh=facts[code]
+            check(before.get('subtype')==fresh.get('subtype'),'资料部位不符，已保留原值')
+            check(not set(facts_lib.missing(fresh))-set(facts_lib.missing(before)),'返回资料不完整，已保留原值')
+            merged=facts_lib.combine(before,fresh)
+            check(merged!=before or fresh==before,'资料冲突，已保留原值')
+            item.value=pack(merged)
             item.updated=now()
             db.commit()
             epoch+=1
