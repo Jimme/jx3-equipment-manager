@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react'
+import React,{useLayoutEffect, useEffect,useRef,useState} from 'react'
 import {api} from './api'
 import {requestId} from './requestId'
 import {decodeMingyi,eligible,positions} from './mingyi'
@@ -102,7 +102,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  useEffect(()=>{let ok=true;api<{enabled:boolean}>('/catalog/status').then(x=>{
    if(ok){setEnabled(x.enabled);try{setOnline(x.enabled&&localStorage.getItem('jx3-online26')!=='off')}catch{setOnline(false)}}
  }).catch(()=>{});return()=>{ok=false;seq.current++}},[])
- useEffect(()=>dirty(!!code||!!Object.keys(fixes).length||!!result?.changed.length),[code,fixes,result])
+ useLayoutEffect(()=>dirty(!!code||!!Object.keys(fixes).length||!!result?.changed.length),[code,fixes,result])
  async function prepare(text?:string,refresh?:string,net=online){
   const turn=++seq.current
   setErr('');setBusy(true);setResult(null);setStale(false);intent.current=requestId()

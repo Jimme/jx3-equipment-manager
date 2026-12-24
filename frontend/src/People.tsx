@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { api, optionalInteger } from './api';
 import type { Account, Character, Data, Run } from './types';
 import { requestId } from './requestId';
@@ -21,7 +21,7 @@ export function People({ data, run, selectAccount, onDirty, addCharacter }: { da
     return () => cancelAnimationFrame(frame);
   }, [formOpen, kind, entity]);
   const dirty = formOpen && (name !== initial.name || sort !== initial.sort);
-  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
+  useLayoutEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   const discard = () => !dirty || window.confirm('有未保存的名称或排序，继续会丢弃。确定继续？');
   function edit(nextKind: 'account' | 'character', value: Account | Character | null) {
     if (!discard()) return;

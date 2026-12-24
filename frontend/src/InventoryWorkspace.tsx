@@ -1,5 +1,5 @@
 import { requestId as newRequestId } from './requestId';
-import { useEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useEffect, useMemo, useState } from 'react';
 import { api, isMutationUncertain, optionalInteger } from './api';
 import { choiceSummary } from './ChoicesFields';
 
@@ -332,7 +332,7 @@ function DropTransfer({ data, item, requestId, run, pending, close, savedClose, 
   const [quantity, setQuantity] = useState('1');
   const [baseline, setBaseline] = useState(item);
   const [latest, setLatest] = useState<InventoryItem | null>(null);
-  useEffect(() => { onDirty(quantity !== '1'); return () => onDirty(false); }, [quantity, onDirty]);
+  useLayoutEffect(() => { onDirty(quantity !== '1'); return () => onDirty(false); }, [quantity, onDirty]);
   return <form onSubmit={e => { e.preventDefault(); void guardQuantities(run,'drops',[item])(() => transfer(`/accounts/${item.account_id}/drops/${item.id}/transfer`, { request_id: requestId, expected_version: baseline.version, quantity: optionalInteger(quantity) },[baseline],Number(quantity)), '已转入共享仓库，并扣减对应掉落数量', savedClose); }}><fieldset disabled={pending}>
     <button type="button" onClick={() => void run(async () => {
       const daily = await api<{drops: InventoryItem[]}>(`/accounts/${item.account_id}/daily?include_gaps=false`);

@@ -51,9 +51,13 @@ test('周期参数保留金色、零和混搭，复制及跨页草稿受保护',
   await tab('体质与增益').press('ArrowLeft')
   await button('＋ 新建周期').click()
   await dlg.getByLabel(/^复制/).check()
-  page.once('dialog',d=>d.dismiss())
-  await page.keyboard.press('Escape')
-  await expect(dlg.getByLabel(/^复制/)).toBeChecked()
+  for(let attempt=0;attempt<5;attempt++){
+    let protectedClose=false
+    page.once('dialog',async d=>{protectedClose=d.message().includes('未保存');await d.dismiss()})
+    await page.keyboard.press('Escape')
+    await expect.poll(()=>protectedClose).toBe(true)
+    await expect(dlg.getByLabel(/^复制/)).toBeChecked()
+  }
   await button('取消').click()
   await field('项链').check()
   await button('保存免孔设置').click()

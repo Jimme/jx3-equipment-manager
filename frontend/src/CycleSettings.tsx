@@ -1,4 +1,4 @@
-import {useState,useEffect} from 'react'
+import {useState,useLayoutEffect} from 'react'
 import {api} from './api'
 import {requestId} from './requestId'
 import {RaidCDSettings} from './RaidCDSettings'
@@ -17,7 +17,7 @@ export function CycleSettings({data,run,pending,onDirty,clearNotice}:{clearNotic
  const [revision,setRevision]=useState<number>()
  const [raidDirty,markRaid]=useState(false)
  const unsaved=dirty||!!draft||!!except||copy||raidDirty
- useEffect(()=>onDirty(unsaved),[unsaved,onDirty])
+ useLayoutEffect(()=>onDirty(unsaved),[unsaved,onDirty])
  function select(x:string,next=tab){
   if(pending||unsaved&&!confirm('有未保存的设置，放弃修改并切换？'))return
   clearNotice();reset(x);setTab(next)

@@ -1,6 +1,6 @@
 import { GradeOptions, Origin } from './GradeFields';
 import type { ReactNode } from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
 import { equipmentInput } from './batchFields';
 import { ChoicesFields, draftChoices, serializeChoices } from './ChoicesFields';
@@ -40,7 +40,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
   const dirty = extraDirty || JSON.stringify([fields, choices]) !== initial.current;
   const specificDirty = !!(fields.has_constitution_socket || fields.green_stats_ok || fields.base_constitution_override || fields.name || fields.note)
     || JSON.stringify(choices) !== JSON.stringify(draftChoices());
-  useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
+  useLayoutEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
   useEffect(() => { onSpecificDirty?.(specificDirty); }, [specificDirty, onSpecificDirty]);
   const previousType = useRef(type);
   useEffect(() => {
