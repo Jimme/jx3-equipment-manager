@@ -30,7 +30,7 @@ TRANSIENT = {'cycle_change_previews', 'data_change_previews'}
 TABLES = [table for table in Base.metadata.sorted_tables if table.name != "personal_catalog" and table.name not in TRANSIENT]
 TABLE_MAP = {table.name: table for table in TABLES}
 FORMAT = 'jx3-equipment-workspace'
-REVISION = '0014'
+REVISION = '0015'
 
 
 def now():
@@ -149,6 +149,11 @@ def validate_business(tables):
                     reject('副本重置时间必须包含时区')
             except ValueError:
                 reject('副本重置时间格式错误')
+    from .raid_cd import validate_schedule
+    try:
+        validate_schedule(settings[0], tables['characters'])
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        reject('副本配置或角色勾选无效')
     for row in tables['creation_receipts']:
         try:
             if not re.fullmatch('[a-f0-9]{64}', row['fingerprint']) or not isinstance(json.loads(row['result']), dict):
@@ -239,7 +244,7 @@ def validate_document(payload, directory):
     if not isinstance(payload, dict) or set(payload) != {'format', 'format_version', 'schema_revision', 'exported_at', 'tables'}:
         reject('不是完整的工作空间 JSON 文件')
     if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] != REVISION:
-        reject('请使用结构版本 0014 的 数据文件')
+        reject('请使用结构版本 0015 的 数据文件')
     if not isinstance(payload['exported_at'], str):
         reject('导出时间格式无效')
     tables = payload['tables']
@@ -285,7 +290,7 @@ def sqlite_document(raw, directory):
                     reject('备份完整性检查失败')
                 revisions = connection.execute('SELECT version_num FROM alembic_version').fetchall()
                 if revisions != [(REVISION,)]:
-                    reject('请使用结构版本 0014 的 SQLite 备份')
+                    reject('请使用结构版本 0015 的 SQLite 备份')
                 objects = connection.execute("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','view','trigger')").fetchall()
                 expected = {(name, 'table') for name in set(Base.metadata.tables) | {'alembic_version'}}
                 if {(name, kind) for name, kind, _ in objects} != expected or any('VIRTUAL TABLE' in sql.upper() for _, kind, sql in objects if kind == 'table'):

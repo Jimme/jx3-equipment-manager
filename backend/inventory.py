@@ -423,6 +423,8 @@ def make_inventory_router(engine, read_database):
             if row.operation == 'raid_check':
                 before, after = snapshot['before'], snapshot['after']
                 changes = [name + ('：已完成' if after[key] else '：未完成') for key, name in [('raid_10', '10人'), ('raid_25pt', '25pt'), ('raid_25yx', '25yx')] if before[key] != after[key]]
+                if 'raid_label' in after:
+                    changes = [after['raid_label'] + ('：已完成' if after['cleared'] else '：未完成')]
                 summary = f"{names.get(row.entity_id, after.get('name', '历史角色'))}：{'，'.join(changes)}"
             if row.operation in ('import_set','fix_set','undo_set'):
                 summary = names.get(row.entity_id,'历史角色') + ' · 仓库和掉落不变'

@@ -69,7 +69,7 @@ def make_management_router(engine):
         history = list(session.scalars(select(AuditEvent).where(AuditEvent.account_id == account_id)))
         used = any(row.operation not in allowed and character_id in row.snapshots for row in history)
         if (session.get(Loadout, character_id) or not character.history_complete or used or
-            character.raid_10 or character.raid_25pt or character.raid_25yx):
+            character.raid_extra != '[]' or character.raid_10 or character.raid_25pt or character.raid_25yx):
             raise HTTPException(409, '此角色存在业务或无法确认完整历史，请使用移除角色并保留记录')
         before = dump(character)
         expire_creation(session, character_id)

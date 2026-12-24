@@ -2,7 +2,6 @@ from contextlib import asynccontextmanager
 import asyncio
 from contextlib import suppress
 from pathlib import Path
-from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
@@ -56,7 +55,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.28", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.29", lifespan=lifespan)
     app.include_router(catalog_router)
     app.state.engine = engine
 
@@ -240,7 +239,7 @@ def create_app(data_dir: Path | None = None):
         require(session, Account, account_id)
         setting = None
         rows = session.execute(
-            select(Character.id, Character.raid_version, Character.raid_10, Character.raid_25pt, Character.raid_25yx)
+            select(Character.id, Character.raid_version, Character.raid_10, Character.raid_25pt, Character.raid_25yx, Character.raid_extra)
             .where(Character.account_id == account_id)
         ).mappings()
         result = {'app_version': app.version, 'raid_cd': raid_state(session, setting, now), 'characters': [dict(row) for row in rows]}
@@ -248,7 +247,7 @@ def create_app(data_dir: Path | None = None):
         return result
 
     @app.put("/api/accounts/{account_id}/characters/{character_id}/raid-checks/{difficulty}")
-    def set_raid_check(account_id: str, character_id: str, difficulty: Literal['10', '25pt', '25yx'],
+    def set_raid_check(account_id: str, character_id: str, difficulty: str,
                        payload: RaidCheckInput, session: Session = WRITE):
         now = raid_cd.utc_now()
         setting = reconcile(session, now)
@@ -258,18 +257,23 @@ def create_app(data_dir: Path | None = None):
         state = raid_state(session, setting, now)
         if state['clock_warning']:
             raise HTTPException(409, '服务时间异常，请先核对服务器时钟，进度未修改')
-        period = state['period_10' if difficulty == '10' else 'period_25']
-        if (payload.period is not None and payload.period != period) or (setting.enabled and payload.period is None):
+        entry = next((x for x in state['entries'] if x['key'] == difficulty), None)
+        if not entry or not entry['visible']:
+            raise HTTPException(422, '副本已删除或隐藏，请刷新')
+        period = entry['period']
+        if (payload.period is not None and payload.period != period) or (
+            (setting.enabled or setting.schedule is not None) and payload.period is None
+        ) or (setting.schedule is not None and payload.expected_version is None):
             session.commit()
             raise HTTPException(409, '副本 CD 已变化，请读取本期进度后核对')
         if payload.expected_version is not None and character.raid_version != payload.expected_version:
             session.commit()
             raise HTTPException(409, '副本进度已变化，请读取最新记录后核对')
         before = dump(character)
-        if getattr(character, f'raid_{difficulty}') != payload.cleared:
-            setattr(character, f'raid_{difficulty}', payload.cleared)
+        if raid_cd.checked(character, difficulty) != payload.cleared:
+            raid_cd.mark(character, difficulty, payload.cleared)
             character.raid_version += 1
-            audit(session, 'raid_check', character_id, before, dump(character), account_id)
+            audit(session, 'raid_check', character_id, before, {**dump(character), 'raid_label': entry['name'], 'cleared': payload.cleared}, account_id)
         session.commit()
         return {"cleared": payload.cleared, 'raid_version': character.raid_version, 'period': period}
 

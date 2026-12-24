@@ -1,6 +1,7 @@
 import {useState,useEffect} from 'react'
 import {api} from './api'
 import {requestId} from './requestId'
+import {RaidCDSettings} from './RaidCDSettings'
 import {BuffSettings} from './Outfit'
 import type {Data,Run} from './types'
 
@@ -9,11 +10,14 @@ export function CycleSettings({data,run,pending,onDirty}:{data:Data;run:Run;pend
  const cycles=data.workspace.cycles,c=cycles.find(x=>x.id===id)
  const [dirty,mark]=useState(false),[draft,edit]=useState('')
  const [except,setExcept]=useState<string[]>(),[copy,copyFrom]=useState(false)
- const unsaved=dirty||!!draft||!!except
+ const [raidDirty,markRaid]=useState(false)
+ const unsaved=dirty||!!draft||!!except||raidDirty
  useEffect(()=>onDirty(unsaved),[unsaved,onDirty])
  function select(x:string){choose(x);mark(false);edit('');setExcept(undefined);copyFrom(false)}
  const holes=except??c?.socket_exempt_types.split(',').filter(Boolean)??[]
  return <div className="outfit cycle-settings">
+ <RaidCDSettings value={data.workspace.raid_cd} run={run} onDirty={markRaid} blocked={dirty||!!draft||!!except}/>
+ <fieldset disabled={raidDirty} className="cycle-body">
  <div className="out-tools">
  {cycles.length>0&&<label>查看周期 <select value={id} disabled={unsaved} onChange={e=>select(e.target.value)}>{cycles.map(x=><option key={x.id} value={x.id}>{x.name}{x.id===data.cycleId?'（当前）':x.archived?'（归档）':''}</option>)}</select></label>}
  {c&&!c.archived&&c.id!==data.cycleId&&<button disabled={unsaved} onClick={()=>void run(()=>api('/workspace/active-cycle','PUT',{cycle_id:id}),'已切换周期')}>设为当前周期</button>}
@@ -32,5 +36,6 @@ export function CycleSettings({data,run,pending,onDirty}:{data:Data;run:Run;pend
  <div className="out-fields">{data.workspace.slots.filter(x=>!x.key.startsWith('ring')).map(x=><label key={x.key}><input type="checkbox" checked={holes.includes(x.key)} onChange={e=>setExcept(e.target.checked?[...holes,x.key]:holes.filter(h=>h!==x.key))}/>{x.name}</label>)}
  <button disabled={!except} onClick={()=>void run(()=>api('/cycles/'+id,'PUT',{name:c.name,expected_version:c.version,socket_exempt_types:holes.join(',')}),'免孔设置已更新',()=>setExcept(undefined))}>保存免孔设置</button></div></details>
  <BuffSettings key={id} id={id} run={run} dirty={mark}/></>}
+ </fieldset>
  </div>
 }

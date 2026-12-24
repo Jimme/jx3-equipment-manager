@@ -656,8 +656,6 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .binary-choice small { display:block; margin-top:3px; color:var(--muted); font-size:var(--detail-size); }
 
 .recovery-notice,.latest-record { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:6px 0; }
-.raid-cd-settings { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:6px 0; border-bottom:1px solid var(--line); margin-bottom:8px; }
-.raid-cd-settings small { color:var(--muted); }
 .entity-row { flex-wrap:wrap; }
 .entity-row .danger { white-space:nowrap; }
 .stock-cell { position:relative; }
@@ -792,4 +790,32 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
   .cycle-settings .rules .out-fields label { align-items:stretch; flex-direction:column }
   .cycle-settings .rules .out-fields input { width:100% }
   .outfit .out-bottom .primary { flex:auto }
+}
+
+/* Shared schedules live outside the cycle-specific form. */
+.cycle-body { display:grid; gap:10px; min-width:0 }
+.raid-settings[open]:not(:has(.raid-blocked)) + .cycle-body { display:none }
+.raid-settings { border-bottom:1px solid var(--line); padding-bottom:8px }
+.raid-settings summary { padding:5px 0 }
+.raid-settings > .out-tools { margin:6px 0 }
+.raid-settings > .out-tools button { margin-left:auto }
+.raid-row { display:grid; grid-template-columns:minmax(92px,1fr) minmax(190px,2fr) auto; gap:6px; align-items:center; padding:4px 0; border-top:1px solid var(--line) }
+.raid-row label { overflow-wrap:anywhere; min-width:0 }
+.raid-row button { min-height:28px; padding:3px 8px }
+.raid-edit { padding:8px; background:#edf4ef; display:grid; gap:8px }
+.raid-edit input:not([type=checkbox]) { width:140px }
+.matrix .role-meta { min-width:0 }
+.matrix .role-meta .raid-checks { min-width:0; flex-wrap:wrap; max-width:100%; max-height:100px; overflow-y:auto }
+.matrix .raid-checks label { min-width:0; max-width:100% }
+.matrix .raid-checks label span { white-space:normal; overflow-wrap:anywhere }
+.matrix .character-heading:has(.raid-checks) { grid-template-columns:minmax(52px,1fr) minmax(0,max-content) minmax(42px,1fr) }
+@container (max-width:270px) {
+  .matrix .character-heading:has(.raid-checks) { grid-template-columns:minmax(0,1fr) auto }
+  .matrix .role-meta:empty { display:none }
+}
+@media(max-width:650px){
+  .raid-row { grid-template-columns:1fr auto }
+  .raid-row > span { grid-row:2; grid-column:1/-1 }
+  .raid-row .out-tools { gap:4px }
+  .raid-row button { padding-inline:5px }
 }

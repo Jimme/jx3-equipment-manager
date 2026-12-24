@@ -15,8 +15,16 @@ from backend.data_management import REVISION, TABLE_MAP, fingerprint
 
 
 def verify_tables(before, after):
-    assert before['schema_revision'] == after['schema_revision'] == REVISION
-    assert fingerprint(before['tables']) == fingerprint(after['tables']), 'Business data differs'
+    assert after['schema_revision'] == REVISION
+    tables = before['tables']
+    if before['schema_revision'] == '0014' and REVISION == '0015':
+        for row in tables['characters']:
+            row['raid_extra'] = '[]'
+        for row in tables['raid_cd_settings']:
+            row['schedule'] = None
+    else:
+        assert before['schema_revision'] == REVISION
+    assert fingerprint(tables) == fingerprint(after['tables']), 'Business data differs'
     return 0
 
 
@@ -39,7 +47,7 @@ def main():
     parser.add_argument('phase', choices=['before', 'after'])
     parser.add_argument('--url', required=True, help='Application URL without /api')
     parser.add_argument('--state', type=Path, default=Path('.tools/update-verification.json'))
-    parser.add_argument('--version', default='0.1.28')
+    parser.add_argument('--version', default='0.1.29')
     args = parser.parse_args()
     if '.tools' not in args.state.resolve().parts:
         parser.error('Private update state must be stored under .tools')

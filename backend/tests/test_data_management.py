@@ -46,7 +46,7 @@ def comparable(payload):
 def test_empty_and_seeded_export_round_trip_preserves_null_and_zero(client,setup,tmp_path):
     seed_worn(client,setup)
     payload=export(client)
-    assert payload['schema_revision']=='0014'
+    assert payload['schema_revision']=='0015'
     assert 'cycle_change_previews' not in payload['tables'] and 'mutation_receipts' in payload['tables']
     assert json.loads(payload['tables']['loadouts'][0]['current'])['hat']['fix']['base']==0
     with TestClient(create_app(tmp_path/'destination')) as destination:

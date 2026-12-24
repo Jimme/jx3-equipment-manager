@@ -3,7 +3,7 @@ import { requestId as newRequestId } from './requestId';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, optionalInteger } from './api';
-import type { Cell, Character, DailyData, Data, InventoryItem, Matrix, RaidCD, RaidDifficulty, Run, Template, Workspace } from './types';
+import type { Cell, Character, DailyData, Data, InventoryItem, Matrix, RaidCD, RaidDifficulty, RaidEntry, Run, Template, Workspace } from './types';
 import { Modal } from './Modal';
 import { Header, Outfit, Library } from './Outfit'
 
@@ -21,7 +21,13 @@ import './style.css';
 
 type Editing = { character: Character; slot: string; slotName: string; cell: Cell; improvements?: boolean };
 type Panel = 'people' | 'add-character' | 'sources' | 'data' | null;
-const raidChecks = [['10', '10人'], ['25pt', '25pt'], ['25yx', '25yx']] as const;
+function original(key:string): key is RaidDifficulty {
+  return key==='10' || key==='25pt' || key==='25yx';
+}
+
+function completed(c:Character, key:string) {
+  return original(key) ? c[`raid_${key}`] : (JSON.parse(c.raid_extra ?? '[]') as string[]).includes(key);
+}
 const stockColumns = [['drops', '团本掉落', '记录掉落'], ['warehouse', '共享仓库', '添加库存']] as const;
 
 function indexStock(items: InventoryItem[] = []) {
@@ -61,7 +67,7 @@ function improves(cell: Cell, item: InventoryItem, mode: Matrix['account']['comp
     (!cell.equipment || compareEquipment(item.equipment, cell.equipment, mode) > 0);
 }
 
-type Progress = Pick<Character, 'id' | 'raid_version' | `raid_${RaidDifficulty}`>;
+type Progress = Pick<Character, 'id' | 'raid_version' | 'raid_extra' | `raid_${RaidDifficulty}`>;
 type ProgressResult = { app_version?: string; raid_cd: RaidCD; characters: Progress[] };
 
 function mergeProgress(previous: Data | null, accountId: string, result: ProgressResult) {
@@ -70,7 +76,8 @@ function mergeProgress(previous: Data | null, accountId: string, result: Progres
   const update = (character: Character) => {
     const next = progress.get(character.id);
     if (!next || (next.raid_version === character.raid_version &&
-      raidChecks.every(([key]) => next[`raid_${key}`] === character[`raid_${key}`]))) return character;
+      next.raid_extra === character.raid_extra && next.raid_10 === character.raid_10 &&
+      next.raid_25pt === character.raid_25pt && next.raid_25yx === character.raid_25yx)) return character;
     return { ...character, ...next };
   };
   const characters = previous.characters.map(update);
@@ -330,10 +337,17 @@ function App() {
     dismissEquipment();
   };
 
-  async function setRaidCheck(character: Character, difficulty: RaidDifficulty, checked: boolean) {
+  async function setRaidCheck(character: Character, entry: RaidEntry, checked: boolean) {
+    const difficulty=entry.key;
     if (pendingRef.current) return;
     function showCheck(cleared: boolean, version = character.raid_version) {
-      const update = (row: Character) => row.id === character.id ? { ...row, [`raid_${difficulty}`]: cleared, raid_version: version } : row;
+      const update = (row: Character) => {
+        if (row.id !== character.id) return row;
+        if (original(difficulty)) return {...row, [`raid_${difficulty}`]:cleared, raid_version:version};
+        const keys=new Set<string>(JSON.parse(row.raid_extra ?? '[]'));
+        if (cleared) keys.add(difficulty); else keys.delete(difficulty);
+        return {...row, raid_extra:JSON.stringify([...keys].sort()), raid_version:version};
+      };
       setData(previous => {
         if (!previous?.matrix || previous.accountId !== character.account_id) return previous;
         return { ...previous, characters: previous.characters.map(update), matrix: { ...previous.matrix, characters: previous.matrix.characters.map(update) } };
@@ -345,10 +359,10 @@ function App() {
       try {
         const result = await api<{cleared: boolean; raid_version: number}>(
           `${base}/characters/${character.id}/raid-checks/${difficulty}`,
-          'PUT', { cleared: checked, expected_version: character.raid_version, period: data!.workspace.raid_cd[difficulty === '10' ? 'period_10' : 'period_25'] });
+          'PUT', { cleared: checked, expected_version: character.raid_version, period: entry.period });
         showCheck(result.cleared, result.raid_version);
       } catch (error) {
-        showCheck(character[`raid_${difficulty}`]);
+        showCheck(completed(character,difficulty));
         if (error instanceof ApiError && error.status === 404) throw error;
         try {
           const fresh = await api<ProgressResult>(base + '/raid-progress');
@@ -374,6 +388,7 @@ function App() {
     warehouse: warehouse.reduce((sum, group) => sum + group.width, 1),
     drops: Math.max(1, ...[...drops.values()].map(items => items.length + 1)),
   };
+  const visibleRaids = (workspace.raid_cd.entries ?? []).filter(entry=>entry.visible);
   const roles = matrix?.characters.length ?? 0;
   const stockCount = stockWidths.warehouse - 1;
   const dropCount = stockWidths.drops - 1;
@@ -454,11 +469,11 @@ function App() {
             <div className="role-meta">
               {!c.imported && <small>未导入</small>}
               {c.imported && account.target_grade!==null && <ComparisonCount cells={matrix!.cells[c.id]}/>}
-            <fieldset className="raid-checks" disabled={pending} aria-label={`${c.name} 副本完成记录`}>
-              {raidChecks.map(([difficulty, label]) => <label className="check" key={difficulty}>
-                <input type="checkbox" checked={c[`raid_${difficulty}`]} onChange={event => setRaidCheck(c, difficulty, event.target.checked)}/>{label}
+            {visibleRaids.length>0 && <fieldset className="raid-checks" disabled={pending} aria-label={`${c.name} 副本完成记录`}>
+              {visibleRaids.map(entry => <label className="check" key={entry.key} title={entry.name}>
+                <input type="checkbox" checked={completed(c,entry.key)} onChange={event => setRaidCheck(c, entry, event.target.checked)}/><span>{entry.name}</span>
               </label>)}
-            </fieldset></div>
+            </fieldset>}</div>
             <button className="batch-entry import-entry" disabled={pending || !cycleId} title="导入茗伊配装码" aria-label={c.name+' 导入茗伊配装码'} onClick={()=>{setError('');setBatchCharacter(c);}}>导入</button>
           </div>
           {c.imported && <Header summary={matrix!.growth[c.id] as never} open={()=>setGrowthCharacter(c)}/>}</div>

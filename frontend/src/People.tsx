@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { api, optionalInteger } from './api';
 import type { Account, Character, Data, Run } from './types';
 import { requestId } from './requestId';
-import { RaidCDSettings } from './RaidCDSettings';
 
 export function People({ data, run, selectAccount, onDirty, addCharacter }: { data: Data; run: Run; selectAccount: (id: string) => Promise<void>; onDirty: (dirty: boolean) => void; addCharacter: boolean }) {
   const [formOpen, setFormOpen] = useState(addCharacter || data.workspace.accounts.length === 0);
@@ -55,7 +54,7 @@ export function People({ data, run, selectAccount, onDirty, addCharacter }: { da
   }
   const characterRow = (c: Character) => <div className="entity-row" key={c.id}><span>{display(c)}</span><button onClick={() => edit('character', c)}>编辑</button><button className={c.archived ? undefined : 'danger'} onClick={() => archive(c, 'character')}>{c.archived ? '恢复角色' : '移除角色'}</button><button className="danger" onClick={() => removeEmpty(c, 'character')}>删除空角色</button></div>;
   return <>
-    <RaidCDSettings value={data.workspace.raid_cd} pending={false} run={run}/>
+
     <div className="people-heading"><h3>游戏账号</h3><button onClick={() => edit('account', null)}>＋ 添加账号</button></div>
     <div className="entity-list">{accounts.map(accountRow)}</div>
     {archivedAccounts.length > 0 && <details className="menu-disclosure"><summary>已归档账号（{archivedAccounts.length}）</summary><div className="entity-list">{archivedAccounts.map(accountRow)}</div></details>}

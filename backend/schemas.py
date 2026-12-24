@@ -34,6 +34,36 @@ class RaidCDInput(Input):
     expected_version: Nonnegative
 
 
+class RaidEntry(Input):
+    key: Annotated[str, Field(pattern=r'^(10|25pt|25yx|[0-9a-f]{32})$')] | None = None
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+    visible: Annotated[bool, Field(strict=True)]
+    auto: Annotated[bool, Field(strict=True)]
+    days: list[Annotated[int, Field(strict=True, ge=0, le=6)]] = Field(min_length=1, max_length=7)
+    time: Annotated[str, Field(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')]
+
+    @field_validator('days')
+    @classmethod
+    def unique_days(cls, days):
+        if len(set(days)) != len(days):
+            raise ValueError('重置星期不能重复')
+        return sorted(days)
+
+
+class RaidListInput(Input):
+    expected_version: Nonnegative
+    entries: list[RaidEntry] = Field(max_length=64)
+    delete_key: str | None = None
+
+    @model_validator(mode='after')
+    def unique(self):
+        if len({e.name.casefold() for e in self.entries}) != len(self.entries):
+            raise ValueError('副本名称不能重复')
+        if len({e.key for e in self.entries}) != len(self.entries):
+            raise ValueError('副本编号不能重复')
+        return self
+
+
 class RaidCheckInput(Input):
     cleared: Annotated[bool, Field(strict=True)]
     expected_version: Nonnegative | None = None
