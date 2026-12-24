@@ -13,7 +13,7 @@ test('数据维护：下载、无效文件、预览取消、冲突保护、JSON 
   await page.getByLabel('游戏账号',{exact:true}).selectOption(account.id);
   await page.getByRole('button',{name:'数据与备份',exact:true}).click();
   const dialog=page.getByRole('dialog');
-  const actions=dialog.locator('.button-row').first().locator(':scope > :is(button,.file-button)');
+  const actions=dialog.locator('section[aria-label=数据与备份] > fieldset > .button-row > :is(button,.file-button)');
   await expect(actions).toHaveCount(3);
   for (const width of [1280, 390]) {
     await page.setViewportSize({width,height:844});
@@ -24,7 +24,8 @@ test('数据维护：下载、无效文件、预览取消、冲突保护、JSON 
     expect(styles[0]).toEqual(styles[1]);
     expect(styles[0]).toEqual(styles[2]);
     const tops=await actions.evaluateAll(elements=>elements.map(element=>element.getBoundingClientRect().top));
-    expect(new Set(tops).size).toBe(1);
+    expect(tops[0]).toBeLessThan(tops[1]);
+    expect(tops[1]).toBe(tops[2]);
     expect(await dialog.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
     await dialog.screenshot({path:`../.tools/screenshots/menu-backup-${width}.png`});
   }
@@ -88,10 +89,10 @@ test('数据维护：下载、无效文件、预览取消、冲突保护、JSON 
   await expect(dialog.getByRole('heading',{name:'数据库恢复预览',exact:true})).toBeVisible();
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
   page.once('dialog', prompt => prompt.dismiss());
-  await stored.getByRole('button',{name:'删除备份',exact:true}).click();
+  if(!await stored.locator('details[open]').count())await stored.getByText('更多').click(); await stored.getByRole('button',{name:'删除备份',exact:true}).click();
   await expect(stored).toBeVisible();
   page.once('dialog', prompt => prompt.accept());
-  await stored.getByRole('button',{name:'删除备份',exact:true}).click();
+  if(!await stored.locator('details[open]').count())await stored.getByText('更多').click(); await stored.getByRole('button',{name:'删除备份',exact:true}).click();
   await expect(stored).toHaveCount(0);
   expect((await request.get(`/api/data/backups/${dbFile.suggestedFilename()}`)).status()).toBe(404);
   expect(await (await request.get('/api/data/backups')).json()).toEqual(

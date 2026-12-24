@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api';
 import { equipmentInput } from './batchFields';
 import { ChoicesFields, draftChoices, serializeChoices } from './ChoicesFields';
-import type { Data, EquipmentChoices, EquipmentInput, Run, Template } from './types';
+import type { Data, EquipmentChoices, EquipmentInput, InventoryItem, Run, Template } from './types';
 
 export function BinaryChoice({ title, value, yes, no, hint, onChange }: { title: string; value: string; yes: string; no: string; hint?: string; onChange: (value: string) => void }) {
   const name = useId();
@@ -23,13 +23,13 @@ type Props = {
   data: Data; type: string; current?: Template | null; initialChoices?: EquipmentChoices | null; initialGrade?: number; initialCycle?:string; onContinue?:(grade:number,cycle:string)=>void;
   pending: boolean; run: Run; close: () => void; savedClose?: () => void;
   onSave: (equipment: EquipmentInput, choices: EquipmentChoices) => Promise<unknown>;
-  lastEquipment?: Template | null; description?: string; leadingFields?: ReactNode; actions?: ReactNode;
+  lastEquipment?: Template | null; description?: string; leadingFields?: ReactNode; correction?: {quantity:number; baseline:InventoryItem; items:InventoryItem[]};
   allowCopy?: boolean;
   onDirty?: (dirty: boolean) => void; onSpecificDirty?: (dirty: boolean) => void; extraDirty?: boolean;
   submitLabel?: string; success?: string;
 };
 
-export function EquipmentForm({ data, type, current = null, initialChoices = null, initialGrade, initialCycle, onContinue, pending, run, close, savedClose, onSave, lastEquipment, description, leadingFields, actions, allowCopy = true, onDirty, onSpecificDirty, extraDirty = false, submitLabel = '保存装备', success = '装备已保存' }: Props) {
+export function EquipmentForm({ data, type, current = null, initialChoices = null, initialGrade, initialCycle, onContinue, pending, run, close, savedClose, onSave, lastEquipment, description, leadingFields, correction, allowCopy = true, onDirty, onSpecificDirty, extraDirty = false, submitLabel = '保存装备', success = '装备已保存' }: Props) {
   const fieldsFor = (t: Template | null) => ({
     grade:String(t?.actual_grade ?? initialGrade ?? ''), cycle_origin_id:t?.cycle_origin_id ?? initialCycle ?? data.cycleId, catalog_constitution:t?.catalog_constitution ?? null, has_constitution_socket:t?.has_constitution_socket!=null?String(t.has_constitution_socket):'',green_stats_ok:t?.green_stats_ok!=null?String(t.green_stats_ok):'',
     base_constitution_override: t?.base_constitution_override?.toString() ?? '', name: t?.name ?? '', note: t?.note ?? '',
@@ -70,6 +70,19 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
     setFields(fieldsFor(equipment));
     setChoices(draftChoices());
   }
+  function correctionPreview(){
+    if(!correction||!changed||!actualGrade)return null
+    const {quantity,baseline,items}=correction
+    if(!Number.isInteger(quantity)||quantity<1||quantity>baseline.quantity)return null
+    const next=equipmentInput(fields,type)
+    const match=items.find(row=>row.id!==baseline.id&&
+      (Object.keys(next) as (keyof EquipmentInput)[]).every(key=>row.equipment[key]===next[key])&&
+      JSON.stringify(draftChoices(row.choices))===JSON.stringify(draftChoices(serializeChoices(choices))))
+    return <div className="buff-sum" role="status"><b>更正后</b>
+      <span>原配置 {baseline.label} × {baseline.quantity-quantity}</span>
+      <span>{match?'合并至已有配置':'新配置'} {actualGrade} 品 × {(match?.quantity??0)+quantity}</span>
+    </div>
+  }
   return <form onSubmit={e => { e.preventDefault();
     const more=(e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='continue';
     void run(async () => {
@@ -98,7 +111,9 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
         </div>
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
       </details>}
-      <div className="dialog-actions">{actions}<button type="button" onClick={close}>取消</button><button className="primary" disabled={!type || !actualGrade || !cycleId || !changed}>{submitLabel}</button>{onContinue&&<button value="continue" disabled={!type||!actualGrade||!cycleId}>保存并继续</button>}</div>
+      {correctionPreview()}
+      {onContinue&&<small>保存并继续仅保留品级和原周期，下一件重新选择部位和属性。</small>}
+      <div className="dialog-actions"><button type="button" onClick={close}>取消</button><button className="primary" disabled={!type || !actualGrade || !cycleId || !changed}>{submitLabel}</button>{onContinue&&<button value="continue" disabled={!type||!actualGrade||!cycleId}>保存并继续</button>}</div>
     </fieldset>
   </form>;
 }

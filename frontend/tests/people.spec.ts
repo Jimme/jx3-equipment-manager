@@ -12,7 +12,7 @@ test('多账号连续创建角色、切换草稿、移除与恢复保持归属�
   await dialog.getByLabel('管理名称').fill(`乙账号${suffix}`);
   await dialog.getByRole('button', { name: '保存账号', exact: true }).click();
   await expect(dialog.getByText(`当前账号角色 · 乙账号${suffix}`, { exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: '＋ 添加角色', exact: true }).click();
+  await dialog.getByRole('button', { name: /^＋ 添加角色/ }).click();
   await dialog.getByLabel('管理名称').fill('乙角色');
   await dialog.getByRole('button', { name: '保存角色', exact: true }).click();
   const row = dialog.locator('.entity-row').filter({ hasText: '乙角色' });
@@ -33,11 +33,11 @@ test('多账号连续创建角色、切换草稿、移除与恢复保持归属�
   await expect(dialog.getByLabel('管理名称')).toHaveCount(0);
   await dialog.getByLabel('管理账号', { exact: true }).selectOption({ label: `乙账号${suffix}` });
   page.once('dialog', prompt => prompt.accept());
-  await row.getByRole('button', { name: '移除角色', exact: true }).click();
+  await row.getByRole('button', { name: '归档角色', exact: true }).click();
   await expect(dialog.getByText('这个账号还没有角色', { exact: true })).toBeVisible();
-  await dialog.getByText('已移除角色（1）', { exact: true }).click();
+  await dialog.getByText('已归档角色（1）', { exact: true }).click();
   await row.getByRole('button', { name: '恢复角色', exact: true }).click();
-  await expect(row.getByRole('button', { name: '移除角色', exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: '归档角色', exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(page.locator('.matrix thead')).toContainText('乙角色');
   const raid = page.getByRole('group', { name: '乙角色 副本完成记录' });
@@ -80,7 +80,7 @@ test('多账号连续创建角色、切换草稿、移除与恢复保持归属�
   await dialog.getByLabel('管理账号', { exact: true }).selectOption(second.id);
   await expect(row).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog.getByRole('button', { name: '移除角色', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '归档角色', exact: true })).toBeVisible();
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: '../.tools/screenshots/0.1.2-people-mobile.png', fullPage: true });
 });

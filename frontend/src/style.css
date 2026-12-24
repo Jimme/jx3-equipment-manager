@@ -601,7 +601,6 @@ dialog .menu-tabs { margin-bottom:8px; border-bottom:1px solid var(--line) }
 .batch-table input[type=checkbox] { accent-color:var(--accent) }
 @media(min-width:1600px) {
   .matrix :is(.equipment-cell,.stock-entry) { min-height:34px; font-size:14px; padding-inline:10px }
-  .matrix .stock-cell .stock-quick { top:6px }
   .matrix tbody th,.matrix .growth-entry,.matrix .stock-heading-button { font-size:14px }
   .matrix .raid-checks label { font-size:12px }
   .matrix .stock-cell .stock-entry small { font-size:11px }
@@ -659,8 +658,6 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .entity-row { flex-wrap:wrap; }
 .entity-row .danger { white-space:nowrap; }
 .stock-cell { position:relative; }
-.stock-cell:has(.stock-quick) .stock-entry { padding-right:64px; }
-.stock-quick { position:absolute; right:3px; top:3px; min-height:22px; padding:2px 5px; font-size:var(--detail-size); }
 
 .batch-inline.batch-source input[type=number] { flex:1; min-width:74px; max-width:126px; }
 .batch-common-source input, .my-import .batch-toolbar input[type=number] { width:96px; }
@@ -694,8 +691,6 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .matrix .role-meta>span {white-space:nowrap;font-size:10px}
 .matrix .raid-checks label {gap:1px}
 .matrix .stock-cell:has(.stock-quick + .stock-quick) {min-width:190px}
-.matrix .stock-cell:has(.stock-quick + .stock-quick) .stock-entry {padding-right:104px}
-.stock-quick:has(+ .stock-quick) {right:52px}
 .stock-cell:not(.warehouse-cell) .stock-entry {flex-wrap:wrap;justify-content:flex-start}
 .verify-stock[hidden] {display:none}
 .verify-stock {float:right;font-size:12px;padding:3px 6px}
@@ -777,24 +772,15 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 @container (max-width:180px) {
   .gear-refine { display:none }
 }
-.wide-dialog:has(.cycle-settings) { width:820px }
 .wide-dialog:has(section.outfit):not(:has(.out-grid)) { width:660px }
-.cycle-settings .rules { padding:6px 0 }
-.cycle-settings .rules .out-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)) }
-.cycle-settings .rules .out-fields label { justify-content:space-between }
-.cycle-settings .rules .out-fields input { max-width:100%; width:76px }
 .outfit .out-bottom { justify-content:space-between }
 @media(max-width:760px) {
   .toolbar .legend { margin-left:0 }
-  .cycle-settings .rules .out-fields { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .cycle-settings .rules .out-fields label { align-items:stretch; flex-direction:column }
-  .cycle-settings .rules .out-fields input { width:100% }
   .outfit .out-bottom .primary { flex:auto }
 }
 
 /* Shared schedules live outside the cycle-specific form. */
 .cycle-body { display:grid; gap:10px; min-width:0 }
-.raid-settings[open]:not(:has(.raid-blocked)) + .cycle-body { display:none }
 .raid-settings { border-bottom:1px solid var(--line); padding-bottom:8px }
 .raid-settings summary { padding:5px 0 }
 .raid-settings > .out-tools { margin:6px 0 }
@@ -808,7 +794,7 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 .matrix .role-meta .raid-checks { min-width:0; flex-wrap:wrap; max-width:100%; max-height:100px; overflow-y:auto }
 .matrix .raid-checks label { min-width:0; max-width:100% }
 .matrix .raid-checks label span { white-space:normal; overflow-wrap:anywhere }
-.matrix .character-heading:has(.raid-checks) { grid-template-columns:minmax(52px,1fr) minmax(0,max-content) minmax(42px,1fr) }
+.matrix .character-heading:has(.raid-checks) { grid-template-columns:minmax(52px,1fr) minmax(0,max-content) auto }
 @container (max-width:270px) {
   .matrix .character-heading:has(.raid-checks) { grid-template-columns:minmax(0,1fr) auto }
   .matrix .role-meta:empty { display:none }

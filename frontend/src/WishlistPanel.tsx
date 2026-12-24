@@ -88,12 +88,12 @@ export function Wishlist({ data, refresh, pending, error }: {
         <button disabled={pending} onClick={() => { setNotice(undefined); void refresh(); }}>刷新装备</button>
       </div>
       <div className="wish-row wish-head"><span>角色</span><span>最低品级</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
-      {people.length > 1 && <div className="wish-row wish-all"><span>统一已选</span>{fields('统一', uniform, setUniform)}
+      {people.length > 1 && <div className="wish-row wish-all"><span>统一 {selected.length} 人</span>{fields('统一', uniform, setUniform)}
         <button title="应用到已选角色" disabled={!valid(uniform) || !selected.length}
           onClick={() => save({ ...saved, ...Object.fromEntries(selected.map(p => [p.id, uniform])) })}>应用</button></div>}
       {people.map(({ id, name }) => <div key={id} className="wish-row" data-invalid={ids.includes(id) && !valid(rule(id))}>
         <div><label className="check"><input type="checkbox" checked={ids.includes(id)}
-          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}{saved[id]&&<button aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])}>恢复默认</button>}</div>
+          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label><small>{ids.includes(id)&&!valid(rule(id))?'请填写有效品级':saved[id]?'自定义':'跟随目标'}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}{saved[id]&&<button aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])}>恢复默认</button>}</div>
         {fields(name, rule(id), r => save({ ...saved, [id]:r }))}
         <strong>{!blocked && rules[id] ? remaining.filter(n => n.character === id).length : '—'}</strong>
       </div>)}
@@ -110,6 +110,7 @@ export function Wishlist({ data, refresh, pending, error }: {
         <label className="check"><input type="checkbox" checked={short} onChange={e => setShort(e.target.checked)}/>精简</label>
       </div>
       {blocked ? <p role="status">{blocked}</p> : <>
+        <small>已选 {selected.length} 人 · {stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、'):'不抵扣'} · {waive?'高品级免孔和绿字':'高品级同样检查所选条件'}</small>
         {unknown.length>0&&<p role="status">未计入 · {unknown.join("、")}</p>}<div className="wish-bar"><strong>已确认还缺 {remaining.length} 件</strong><span>已抵扣 {matches.size} · 已排除 {skipped}</span></div>
         <textarea readOnly ref={preview} rows={8} aria-label="待复制清单" value={text}/>
 

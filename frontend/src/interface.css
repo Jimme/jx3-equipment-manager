@@ -1,0 +1,115 @@
+/* Task navigation and shared form actions */
+dialog { max-height:94dvh; scroll-padding-block:56px 76px; font-size:14px }
+dialog :is(input,select,button,.button-link,textarea) { font:inherit }
+dialog :is(input,select,textarea) { min-width:0; max-width:100% }
+dialog input:is([type=checkbox],[type=radio]) { flex:none; width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer }
+dialog label:has(input:is([type=checkbox],[type=radio])) { flex-direction:row; align-items:center; cursor:pointer }
+dialog :is(small,.hint) { font-size:13px; color:var(--muted) }
+dialog :is(.check,.button-row) { flex-wrap:wrap }
+dialog summary { cursor:pointer; color:var(--accent) }
+dialog :focus-visible { outline:2px solid #287e6a; outline-offset:2px }
+dialog :is(.outfit,.out-grid,.out-detail,.out-tools,.cycle-body,.buff-form,fieldset) { min-width:0; overflow-wrap:anywhere }
+dialog .outfit { font-size:14px; gap:12px }
+.section-tabs,.daily-shortcuts,.form-foot,.buff-sum,.quality { display:flex; align-items:center; gap:8px }
+.section-tabs { gap:18px; border-bottom:1px solid var(--line); margin-bottom:12px; flex-wrap:wrap }
+.section-tabs button { background:none; color:var(--muted); border:none; border-bottom:3px solid transparent; border-radius:0; padding:7px 2px }
+.section-tabs button[aria-selected=true] { color:var(--accent); font-weight:700; border-color:#187860 }
+.form-foot,.out-bottom { position:sticky; bottom:-16px; z-index:3; background:white; padding:10px 0; border-top:1px solid var(--line); justify-content:flex-end; flex-wrap:wrap }
+.form-foot>small:first-child,.form-foot>.danger { margin-right:auto }
+.inset,.reference[open] { padding:12px; background:#f4f8f6; border-radius:8px; margin:8px 0 }
+.entity-row:focus { background:#e3f3ec; outline:2px solid #287e6a }
+.entity-row details[open],.backup-row details[open] { flex-basis:100% }
+.daily-shortcuts { margin-left:auto }
+.matrix .out-summary { grid-template-columns:1fr; justify-content:stretch; font-size:13px }
+.out-summary>span { display:flex; justify-content:space-between }
+.matrix .cell-reason { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.matrix .cell-reason:empty {display:none}
+.matrix .character-heading .import-entry { white-space:nowrap; padding-inline:6px }
+.matrix .raid-checks label { min-height:26px }
+@container(max-width:245px){ .matrix .cell-reason {display:none} }
+dialog .outfit-target { position:sticky; top:-16px; background:white; z-index:2; padding-block:8px; border-bottom:1px solid var(--line) }
+.out-grid .out-detail { background:#f6faf8; padding:14px }
+.out-grid .out-detail .out-fields { gap:8px 16px }
+.out-grid .out-detail .out-fields label { flex-wrap:wrap }
+.out-grid .out-detail .out-fields select {max-width:100%}
+dialog .out-grid summary { min-height:36px }
+dialog .out-grid summary small { font-size:12px }
+dialog .wish-row input[type=number] { width:100%; max-width:110px }
+.wish-row small { display:block }
+.wish-row[data-invalid=true] small { color:#943b20 }
+.wide-dialog:has(.cycle-settings) { width:720px; padding:18px 22px }
+.cycle-settings .section-tabs { margin-bottom:0 }
+.cycle-body,.buff-form,.cycle-create { display:grid; gap:14px }
+.cycle-create>label { display:flex; flex-direction:row; gap:10px; align-items:center }
+.cycle-body .out-tools label { min-width:0 }
+.cycle-body .out-tools select { max-width:42vw; width:auto }
+.cycle-body { position:relative }
+.not-imported { display:block; margin:4px; text-align:left; color:var(--muted) }
+@media(min-width:651px) {
+ .cycle-body:not(:has(> .out-tools button)) .reference:not([open]) { position:absolute; right:0; top:7px }
+}
+.cycle-body .reference summary { text-align:right }
+.reference label.check { display:inline-flex; margin:6px 14px 6px 0 }
+.buff-basic { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 38px; padding:0 0 16px; margin-bottom:14px; border-bottom:1px solid var(--line) }
+.buff-basic label { flex-direction:row; align-items:center; justify-content:space-between }
+.buff-basic input { width:46% }
+.buff-grid,.raid-settings { margin-top:10px; border:1px solid var(--line); border-radius:8px }
+.buff-grid>div { display:grid; grid-template-columns:1fr 1.3fr 1.3fr .7fr; gap:12px; padding:7px 14px; align-items:center }
+.buff-grid>div+div { border-top:1px solid var(--line) }
+.buff-grid>div:first-child,.raid-columns { background:#f2f7f4; font-size:13px }
+.buff-grid>div:first-child b:nth-child(2) { color:#755399 }
+.buff-grid>div:first-child b:nth-child(3) { color:#875511 }
+.quality { min-width:0 }
+.quality input[type=number] { width:94px }
+.buff-sum { padding:12px; color:#125443; background:#eaf6ef; border-radius:7px; justify-content:space-between; flex-wrap:wrap; font-variant-numeric:tabular-nums }
+.buff-sum strong { font-size:20px }
+.hole-list { display:grid; grid-template-columns:repeat(5,1fr); gap:8px }
+.hole-list .check { border:1px solid var(--line); padding:10px; border-radius:6px }
+.hole-list .check:has(:checked) { background:#e6f5eb }
+.raid-settings { padding:6px 12px }
+.raid-row { padding:7px; grid-template-columns:minmax(100px,1fr) minmax(160px,1.6fr) 148px }
+.raid-row .out-tools { justify-content:flex-end; gap:4px }
+.raid-row .out-tools>:first-child {margin-right:0}
+.raid-row label.check {flex-wrap:nowrap}
+.raid-row small {display:block}
+.raid-columns b:last-child {text-align:right;padding-right:6px}
+.raid-row label.check { display:grid; grid-template-columns:65px 1fr }
+.raid-row label.check input {justify-self:center}
+dialog .reset-toggle input[type=checkbox] {appearance:none; padding:2px; width:34px;height:20px;min-height:0;background:#697b75;border-radius:10px;border:none}
+.reset-toggle input:before {content:'';display:block;width:16px;height:16px;border-radius:50%;background:white}
+dialog .reset-toggle input[type=checkbox]:checked {background:#10775d}
+.reset-toggle input:checked:before {transform:translateX(14px)}
+.socket-options {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.socket-options button[aria-pressed=true] {color:var(--accent);background:#e3f3ec;border-color:#287e6a}
+.stock-actions {display:flex;align-items:center;gap:3px}
+.stock-actions .stock-quick {flex:none;min-height:28px;padding:2px 4px;font-size:12px}
+.stock-actions .stock-quick:last-child {margin-right:3px}
+@media(pointer:coarse){
+ .matrix .stock-cell:has(.stock-quick) .stock-entry,.matrix .stock-cell .stock-quick,.matrix .import-entry,.matrix .raid-checks label,dialog .socket-options button {min-height:40px}
+}
+.raid-edit .form-foot { position:static; background:transparent }
+.raid-edit .form-foot small { order:-2; width:100% }
+.raid-edit .primary { order:1 }
+@media(max-width:650px) {
+ .wide-dialog:has(.cycle-settings),dialog { padding:12px }
+ .section-tabs { gap:12px }
+ .form-foot,.out-bottom { bottom:-12px }
+ dialog .outfit-target { top:-12px }
+ .buff-basic { gap:10px }
+ .buff-basic label {flex-direction:column;align-items:stretch}
+ .buff-basic input {width:100%}
+ .buff-grid>div {grid-template-columns:45px minmax(0,1fr) minmax(0,1fr) 46px; gap:4px; padding:6px 4px; font-size:13px}
+ .quality {gap:3px}
+ .quality input[type=number]{padding:3px;width:100%}
+ .buff-sum span {font-size:12px}
+ .hole-list {grid-template-columns:repeat(2,1fr)}
+ .raid-settings {padding:4px}
+ .raid-columns {display:none}
+ .raid-row {grid-template-columns:minmax(0,1fr) auto}
+ .raid-row label.check {grid-template-columns:18px 1fr}
+ .raid-row>span {grid-row:2;grid-column:1/-1}
+ .raid-edit .out-tools label,.cycle-create>label {flex-wrap:wrap}
+ .raid-row button,dialog .section-tabs button,dialog .form-foot button,dialog .check,.quality,.matrix .raid-checks label { min-height:40px }
+ .daily-shortcuts {margin-left:0}
+ dialog .out-grid summary {grid-template-columns:40px minmax(0,1fr) 72px}
+}

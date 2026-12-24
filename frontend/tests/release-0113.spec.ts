@@ -25,7 +25,7 @@ test('清空仓库确认、清空前备份与独立掉落保留', async ({ page,
   await clear.click();
   await expect(clear).toBeDisabled();
   await expect(page.getByText('共享仓库还没有库存。')).toBeVisible();
-  await expect(page.locator('.stock-grade-headings th')).toHaveText(['新增']);
+  await expect(page.locator('.stock-grade-headings th')).toHaveText(['暂无库存']);
   const daily = await (await request.get(base + '/daily')).json();
   expect(daily.warehouse).toEqual([]);
   expect(daily.drops).toHaveLength(1);

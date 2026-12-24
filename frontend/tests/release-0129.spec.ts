@@ -10,11 +10,11 @@ test('副本独立配置、显隐、删除和小屏操作',async({page,request})
   const dlg=page.getByRole('dialog');
   const button=(name:string)=>page.getByRole('button',{name,exact:true});
   const open=async()=>{
-    await button('装备周期').click();
-    await dlg.locator('.raid-settings summary').click();
+    await button('设置').click();
+    await dlg.getByRole('tab',{name:'副本进度'}).click();
   };
   const close=()=>button('关闭').click();
-  const row=(name:string)=>dlg.locator('.raid-row').filter({hasText:name});
+  const row=(name:string)=>dlg.locator('.raid-row:not(.raid-columns)').filter({hasText:name});
   const flag=(name:string)=>dlg.getByLabel('显示 '+name,{exact:true});
   const role=page.locator('.role-column').filter({hasText:'角色甲'});
   await open();
@@ -37,7 +37,8 @@ test('副本独立配置、显隐、删除和小屏操作',async({page,request})
   await expect(row('tz1')).toContainText('下次');
   page.once('dialog',d=>d.accept());
   await dlg.getByLabel('副本 CD 自动重置').uncheck();
-  await expect(row('tz1')).toContainText('总开关已关闭');
+  await expect(dlg.locator('.reset-toggle')).toContainText('已暂停');
+  await expect(row('tz1')).not.toContainText('下次');
   await close();
   await expect(role.locator('.raid-checks input')).toHaveCount(4);
   await expect(role.getByLabel('tz2')).toBeInViewport();
@@ -48,7 +49,7 @@ test('副本独立配置、显隐、删除和小屏操作',async({page,request})
   await expect(page.locator('.raid-checks input:checked')).toHaveCount(1);
   await open();
   await button('上移 tz2').click();
-  await expect(dlg.locator('.raid-row').nth(3)).toContainText('tz2');
+  await expect(dlg.locator('.raid-row:not(.raid-columns)').nth(3)).toContainText('tz2');
   await row('tz2').getByText('编辑').click();
   await dlg.getByLabel('副本名称').fill('挑战二');
   await dlg.getByLabel('按计划重置').uncheck();
@@ -69,10 +70,10 @@ test('副本独立配置、显隐、删除和小屏操作',async({page,request})
   await expect(role.getByLabel('挑战二')).toBeChecked();
   await open();
   page.once('dialog',d=>d.dismiss());
-  await row('挑战二').getByText('删除').click();
+  if(!await dlg.locator('.raid-edit').count())await row('挑战二').getByText('编辑').click(); await button('删除副本').click();
   await expect(flag('挑战二')).toBeVisible();
   page.once('dialog',d=>d.accept());
-  await row('挑战二').getByText('删除').click();
+  if(!await dlg.locator('.raid-edit').count())await row('挑战二').getByText('编辑').click(); await button('删除副本').click();
   await expect(flag('挑战二')).toHaveCount(0);
   await button('添加副本').click();
   await dlg.getByLabel('副本名称').fill('暂不提交');

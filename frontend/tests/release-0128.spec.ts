@@ -10,7 +10,10 @@ test('构建版本与后端一致，旧页面仅提醒并保留输入', async ({
   await page.addInitScript(id=>localStorage.setItem('jx3-selected-account',id),account.id);
   await page.goto('/');
   await expect(page.locator('footer span')).toHaveText('v'+version);
-  await page.getByRole('button',{name:'装备周期',exact:true}).click();
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('tab',{name:'装备周期'}).click();
+  const create=page.getByRole('button',{name:'＋ 新建周期'});
+  if(await create.count())await create.click();
   const draft=page.getByLabel('周期名称',{exact:true});
   await draft.fill('暂未保存');
   await page.route('**/raid-progress',async route=>{
@@ -111,9 +114,9 @@ test.describe('触屏与小窗口',()=>{
     await page.goto('/');
     await page.getByLabel('游戏账号',{exact:true}).selectOption(a.id);
     const dialog=page.getByRole('dialog');
-    for(const name of ['装备周期','触屏角色 导入茗伊配装码','触屏角色 装备与体质']){
+    for(const name of ['设置','触屏角色 导入茗伊配装码','触屏角色 装备与体质']){
       await page.getByRole('button',{name,exact:true}).tap();
-      if(name==='装备周期')await expect(dialog.locator('.rules')).toBeVisible();
+      if(name==='设置')await expect(dialog.locator('.buff-form')).toBeVisible();
       await expect(dialog).toBeVisible();
       expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
       await dialog.getByRole('button',{name:'关闭',exact:true}).tap();

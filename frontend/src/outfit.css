@@ -6,8 +6,8 @@
 .full-buff{color:#12734c;font-weight:700}
 .out-tools,.out-fields{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
 .out-tools>:first-child{margin-right:auto}
-.out-tools label,.out-fields label{display:inline-flex;align-items:center;gap:5px}
-.out-fields input{width:80px;min-width:0}
+.out-tools label,.out-fields label{display:inline-flex;flex-direction:row;align-items:center;gap:5px}
+.out-fields input[type=number]{width:80px;min-width:0}
 .out-totals{padding:7px 10px;line-height:1.7;background:#eff6f1;border:1px solid #d0e4d8;border-radius:6px;font-variant-numeric:tabular-nums}
 .out-totals b{display:inline-block;min-width:76px}
 .out-sim[open],.out-detail,.rules{display:grid;padding:10px;gap:8px}
