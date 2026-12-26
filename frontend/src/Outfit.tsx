@@ -59,7 +59,7 @@ function Simulation({s}:{s:Summary}){
  const vals=[s.naked,s.rules.sleeve,...use.map((g,i)=>(g?s.rules.gold:s.rules.purple)[i])]
  const simulated=vals.includes(null)?null:(vals as number[]).reduce((a,b)=>a+b,0)
  const delta=simulated!=null&&s.regular!=null?simulated-s.regular:null
- return <details className="out-sim" onToggle={e=>{if(!e.currentTarget.open)set(s.rules.use)}}><summary>模拟消耗品 · 仅本次查看</summary>
+ return <details className="out-sim" onToggle={e=>{if(!e.currentTarget.open)set(s.rules.use)}}><summary>模拟消耗品 · 仅本次查看，收起即还原</summary>
  <SelectBuffs r={{...s.rules,use}} change={set}/><p>常规 {value(s.regular,s.rules)} → 模拟 {value(simulated,s.rules,true)}
  {delta!=null&&delta!==0&&<b>（{delta>0?'+':''}{delta} 体质）</b>}
  {vals.slice(1).includes(null)&&<small>请在装备周期补充所选增益</small>}　
@@ -91,6 +91,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  const [focus,setFocus]=useState(mode),[fixes,setFixes]=useState<Record<string,Fix>>({})
  const [stale,setStale]=useState(false)
  const seq=useRef(0)
+ const [retry,recheck]=useState(0)
  const modifying=mode==='import'
  const detailsRef=useRef<HTMLDetailsElement|null>(null)
  const ready=!!result
@@ -102,7 +103,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  useEffect(()=>{let ok=true;api<{enabled:boolean}>('/catalog/status').then(x=>{
    if(ok){setEnabled(x.enabled);try{setOnline(x.enabled&&localStorage.getItem('jx3-online26')!=='off')}catch{setOnline(false)}}
  }).catch(()=>{});return()=>{ok=false;seq.current++}},[])
- useLayoutEffect(()=>dirty(!!code||!!Object.keys(fixes).length||!!result?.changed.length),[code,fixes,result])
+ useLayoutEffect(()=>dirty((!!code&&!result)||!!result?.changed.length||stale),[code,fixes,result,stale])
  async function prepare(text?:string,refresh?:string,net=online){
   const turn=++seq.current
   setErr('');setBusy(true);setResult(null);setStale(false);intent.current=requestId()
@@ -139,7 +140,25 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
    }catch(e){if(seq.current===turn)setErr(msg(e))}
   },220)
   return()=>{clearTimeout(timer);seq.current++}
- },[fixes,stale,result])
+ },[fixes,stale,result,retry])
+ async function retryCalculation(){
+  if(!result || busy || pending)return
+  if(!err.includes('预览过期')){setErr('');recheck(x=>x+1);return}
+  const turn=++seq.current
+  setBusy(true)
+  try{
+   const items=modifying?Object.values(result.cells).map(cell=>cell.raw):undefined
+   const next=await api<Preview>(base+'preview','POST',{items,version:summary.version,cycle:data.cycleId,online:modifying&&online})
+   if(turn!==seq.current)return
+   if(Object.keys(fixes).some(slot=>JSON.stringify(next.cells[slot]?.raw)!==JSON.stringify(result.cells[slot]?.raw))){
+    setErr('预览过期，装备已变化，请核对输入后重新打开')
+    return
+   }
+   intent.current=requestId()
+   setResult(next);setErr('');recheck(x=>x+1)
+  }catch(e){if(turn===seq.current)setErr('预览过期 · '+msg(e))}
+  finally{if(turn===seq.current)setBusy(false)}
+ }
  const changed=result?.changed??[]
  const needs=(c:Cells[string])=>!!c.raw&&(c.subtotal==null||!c.equipment?.actual_grade||c.conflicts.length>0)
  const incomplete=result?Object.values(result.cells).filter(needs).length:0
@@ -150,6 +169,19 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  }):[]
  const reset=()=>{dirty(false);close()}
  const titles=data.workspace.slots
+ function firstMissing(){
+  const index=titles.findIndex(x=>needs(cells[x.key]))
+  if(index<0)return
+  const slot=titles[index].key
+  setFocus(slot)
+  requestAnimationFrame(()=>{
+   const detail=document.getElementById('outfit-'+slot) as HTMLDetailsElement|null
+   if(!detail)return
+   detail.open=true
+   detail.scrollIntoView({block:'nearest'});
+   (detail.querySelector<HTMLElement>('input:enabled')??detail.querySelector('summary'))?.focus()
+  })
+ }
  function apply(){
   if(!result||stale||busy||(!changed.length&&!cacheOnly))return
   if(cacheOnly){
@@ -173,15 +205,16 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  {code&&!busy&&!result&&!code.includes('\\_')&&<button onClick={()=>void prepare(code)}>重新解析</button>}</>:
  <div className="out-tools"><span>{summary.updated?'更新于 '+new Date(summary.updated).toLocaleString():'尚未导入'}</span>
  {summary.imported&&<button disabled={busy||pending||stale} onClick={()=>{if(!Object.keys(fixes).length||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,focus==='detail'?'all':focus)}}>重新识别{focus==='detail'?'整套':'该件'}</button>}
- {summary.canUndo&&<button className="danger" disabled={busy||pending} onClick={()=>{if(confirm('撤销 '+character.name+' 最近一次整套导入及之后的补值？首次导入将恢复为未导入。仓库与进度不变。'))
- void run(()=>api(base+'undo','POST',{version:summary.version,request_id:requestId()}),'已撤销整套导入',reset)}}>撤销最近导入</button>}</div>}
+ {summary.canUndo&&<details><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={()=>{if(confirm('撤销 '+character.name+' 最近一次整套导入及之后的补值？首次导入将恢复为未导入。仓库与进度不变。'))
+ void run(()=>api(base+'undo','POST',{version:summary.version,request_id:requestId()}),'已撤销整套导入',reset)}}>撤销最近导入</button></details>}</div>}
  {busy&&<p role="status">正在匹配装备与附加资料…</p>}
  {err&&<p role="alert" className="error message">{err}</p>}
  {result&&<>
  {result.warnings.length>0&&<div className="error">{result.warnings.join(' · ')}</div>}
- {stale?<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
+ {stale?err?<button disabled={busy||pending} onClick={()=>void retryCalculation()}>{err.includes('预览过期')?'重新预览并核对补值':'重试核对补值'}</button>:<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
  {!modifying&&!stale&&<Simulation s={result}/>}
  <div className="out-tools"><span><b>{changed.length?changed.length+' 个部位变化':'整套无变化'} · 待补 {incomplete} 格{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<small> · {result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small>}</span>
+ {incomplete>0&&<button onClick={firstMissing}>定位首个待补</button>}
  <button onClick={()=>{setFocus('detail');setAll(!all)}}>{all?'只看变化与待补':'展开全部 12 格'}</button></div>
  {result.cooling>0&&<small role="status">{result.cooling} 个编号刚查过，暂未收录或资料不完整。10 分钟内跳过自动补查，可在角色详情主动重新识别。</small>}
  <div className="out-grid">
@@ -189,12 +222,12 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
   const c=cells[k],raw=c.raw
   if(!raw||(!all&&!changed.includes(k)&&!needs(c)&&focus!==k&&!fixes[k]))return null
   const f=fixes[k]??c.fix
-  return <details key={k} ref={mode===k?detailsRef:undefined} open={focus===k||undefined} className={changed.includes(k)?'is-change':''}>
+  return <details id={'outfit-'+k} key={k} ref={mode===k?detailsRef:undefined} open={focus===k||undefined} className={changed.includes(k)?'is-change':''}>
    <summary><b>{name}</b><span>{summary.imported&&changed.includes(k)?data.matrix!.cells[id][k].label+' → ':''}{c.label} {c.equipment?.name||'编号 '+raw.dwTabIndex}</span>
     <small>精炼 {raw.nStrengthLevel}/{raw.nMaxStrengthLevel}</small>
-    <span>{stale&&fixes[k]?'核对中':c.subtotal==null?known(c.values):c.subtotal+' 体质'}</span><small>{c.conflicts.length?'补值有差异':'详情 / 补值'}</small></summary>
+    <span>{stale&&fixes[k]?(err?'核对失败':'核对中'):c.subtotal==null?known(c.values):c.subtotal+' 体质'}</span><small>{c.conflicts.length?'补值有差异':'详情 / 补值'}</small></summary>
    <div className="out-detail">
-    <div>{stale&&fixes[k]?'正在核对…':Object.entries(c.values).filter(([x])=>x!=='五彩石'||k==='weapon').map(([x,v])=>{
+    <div>{stale&&fixes[k]?(err?'核对失败，输入已保留':'正在核对…'):Object.entries(c.values).filter(([x])=>x!=='五彩石'||k==='weapon').map(([x,v])=>{
      const manual=({基础:f.base,精炼:f.refine,附魔:f.enchant,体质孔:f.hole} as Record<string,unknown>)[x]!=null
      return <span key={x}>{x} <b>{show(v)}</b> <small>{manual?'手填':v==null?'':'自动'}</small>　</span>
     })}</div>
@@ -207,7 +240,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  })}
  </div>
  <div className="out-tools out-bottom"><small>{cacheOnly?'仅保存静态资料，不改变穿戴和撤销记录':result.replaced?'整套生效 · 不改变仓库及掉落':'资料变更不影响仓库和掉落'}</small>
- <b>{character.name}</b>{modifying&&<button onClick={cancel}>取消导入</button>}{(changed.length>0||cacheOnly)&&<button disabled={pending||busy||stale} className="primary" onClick={apply}>{cacheOnly?'仅补存资料（'+result.saveable+' 条）':result.replaced?'确认整套更新':'保存资料'}</button>}</div>
+ <b>{character.name}</b>{modifying&&(changed.length||cacheOnly||stale?<button onClick={cancel}>取消导入</button>:<button className="primary" onClick={reset}>完成</button>)}{(changed.length>0||cacheOnly)&&<button disabled={pending||busy||stale} className="primary" onClick={apply}>{cacheOnly?'仅补存资料（'+result.saveable+' 条）':result.replaced?(summary.imported?'更新'+character.name+'的装备':'导入到'+character.name):'保存资料'}</button>}</div>
  </>}
  </section>
 }
@@ -295,5 +328,5 @@ export function Library(){
  <details><summary>管理缓存</summary><button disabled={busy} className="danger" onClick={()=>confirm('清除全部本地资料？不删除角色与补值。')&&void load('all','DELETE')}>清空资料</button></details></div>
  {!filtered.length&&<small>{q?'没有匹配资料':'还没有缓存资料'}</small>}
  {filtered.slice(0,limit).map(x=><div className="out-tools" key={x.key}><span>{kind(x.key)} · {x.detail.name} #{x.detail.id} {x.detail.grade}</span>{x.missing.length>0&&<small>待补 · {x.missing.join('、')}</small>}<small>{new Date(x.updated).toLocaleString()}</small>
- <button disabled={busy||!data.online} onClick={()=>void load(x.key+'/refresh','POST')}>刷新</button><button disabled={busy} onClick={()=>confirm('移除此条资料？')&&void load(x.key,'DELETE')}>删除</button></div> )}{filtered.length>limit&&<button onClick={()=>more(limit+80)}>显示更多</button>}</>:<p>本地缓存未开启。部署设置 JX3_PERSONAL_LIBRARY=1 并重建容器后生效。</p>)}</section>
+ <button disabled={busy||!data.online} onClick={()=>void load(x.key+'/refresh','POST')}>刷新</button><button disabled={busy} onClick={()=>confirm('移除本地资料「'+x.key+'」？不影响已保存穿戴。')&&void load(x.key,'DELETE')}>删除</button></div> )}{filtered.length>limit&&<button onClick={()=>more(limit+80)}>显示更多</button>}</>:<p>本地缓存未开启。部署设置 JX3_PERSONAL_LIBRARY=1 并重建容器后生效。</p>)}</section>
 }

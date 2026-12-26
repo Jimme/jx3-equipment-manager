@@ -37,8 +37,10 @@ export function requirements(data: Data, rules: Record<string, Rule>, waive: boo
     const cycle = data.workspace.cycles.find(c => c.id === data.cycleId);
     for (const slot of data.workspace.slots) {
       const e = data.matrix!.cells[id][slot.key].equipment;
-      if(e && (e.actual_grade==null || e.actual_grade>=rule.grade && !(waive&&e.actual_grade>rule.grade) &&
-        ((rule.green&&e.green_stats_ok==null)||(rule.socket&&e.socket_applicable&&e.has_constitution_socket==null)))) {
+      const hole = rule.socket && e?.socket_applicable && e.equipment_type!=='ring';
+      const fails = hole && e?.has_constitution_socket===false || rule.green && e?.green_stats_ok===false;
+      if(e && (e.actual_grade==null || !fails && e.actual_grade>=rule.grade && !(waive&&e.actual_grade>rule.grade) &&
+        ((rule.green&&e.green_stats_ok==null)||(hole&&e.has_constitution_socket==null)))) {
         unknown?.push(name+'·'+slot.name)
         continue
       }

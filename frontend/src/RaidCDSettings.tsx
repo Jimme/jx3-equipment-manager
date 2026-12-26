@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useLayoutEffect } from 'react';
 import { api } from './api';
 import type { RaidCD, RaidEntry, Run } from './types';
 
@@ -17,13 +17,15 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
   const [pendingKey,setPendingKey] = useState<string>();
   const [switching,setSwitching] = useState(false);
   const [draft,setDraft] = useState<Rule>();
+  const [original,remember]=useState<Rule>();
+  useLayoutEffect(()=>onDirty(JSON.stringify(draft)!==JSON.stringify(original)),[draft,original,onDirty]);
   const [revision,setRevision] = useState(0);
   const entries = value.entries ?? [];
   const locked = !!draft || blocked || value.clock_warning;
   function edit(rule?:Rule) {
     setDraft(rule);
     setRevision(value.version);
-    onDirty(!!rule);
+    remember(rule);
   }
   function save(rows:Rule[], message:string, deleteKey?:string) {
     return run(()=>api('/raid-cd/entries','PUT',{
@@ -46,7 +48,7 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
             void run(()=>api('/raid-cd','PUT',{enabled,expected_version:value.version}),'已更新总开关').finally(()=>setSwitching(false));
           }
       }}/>副本 CD 自动重置 <b>{value.enabled?'已开启':'已暂停'}</b></label>
-      <small>全部账号 · 跨周期 · 上海时间</small></div><div className="out-tools"><b>首页显示 {entries.filter(e=>e.visible).length} / {entries.length}</b><small>隐藏不影响重置计划</small>
+      <small>全部账号 · 跨周期 · 上海时间</small></div><div className="out-tools"><b>首页显示 {entries.filter(e=>e.visible).length} / {entries.length}</b><small>所有账号共用 · 上海时间 · 隐藏不影响重置计划</small>
       <button className="primary" disabled={locked||entries.length>=64} title={entries.length>=64?'最多 64 个副本':undefined} onClick={()=>edit({key:'',name:'',visible:true,auto:true,days:[0],time:'06:00'})}>添加副本</button>
     </div>
     {value.clock_warning&&<p role="alert">服务器时间异常，请先校准时钟。</p>}
@@ -72,7 +74,7 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
           if(saved&&confirm('删除「'+saved.name+'」并清除所有账号和角色（含归档）的这项进度？未保存的修改会丢弃，不能撤销。只想暂时不看，请取消并去掉显示勾选。'))
             void save(entries.filter(x=>x.key!==draft.key),'已删除副本',draft.key)
         }}>删除副本</button>}
-        <button className="primary" disabled={!!duplicate||!draft.name.trim()||revision!==value.version||value.clock_warning||draft.auto&&!draft.days.length}>保存副本</button>
+        <button className="primary" disabled={JSON.stringify(draft)===JSON.stringify(original)||!!duplicate||!draft.name.trim()||revision!==value.version||value.clock_warning||draft.auto&&!draft.days.length}>保存副本</button>
         <button type="button" onClick={()=>edit()}>取消</button>
         <small>{revision!==value.version?'配置已变化，请取消后重新编辑':duplicate?'名称已存在':draft.auto&&!draft.days.length?'请至少选一天':draft.auto&&!value.enabled?'总开关已关闭，当前不会自动重置':'修改保留已勾选进度'}</small>
       </div>

@@ -249,8 +249,7 @@ def view(rows, rules, cycles, account):
         grade,green=d.get('grade'),d.get('green')
         needed=socket_required(slot,cycles.get(row['origin'],''))
         comparison=compare(grade,socket,green,account.target_grade,account.comparison_mode,needed)
-        if grade is None or (grade==account.target_grade and account.comparison_mode!='grade'
-                and (green is None or needed and socket is None) and green is not False and not (needed and socket is False)):
+        if grade is None and account.target_grade is not None:
             comparison=dict(status='unset',reasons=['待识别'])
         equip=dict(id=str(item['dwTabIndex']),name=d.get('name',''),actual_grade=grade,green_stats_ok=green,
                    equipment_type=equipment_type(slot),cycle_origin_id=row['origin'],has_constitution_socket=socket,

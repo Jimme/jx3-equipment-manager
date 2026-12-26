@@ -113,3 +113,43 @@ dialog .reset-toggle input[type=checkbox]:checked {background:#10775d}
  .daily-shortcuts {margin-left:0}
  dialog .out-grid summary {grid-template-columns:40px minmax(0,1fr) 72px}
 }
+
+/* Account ownership stays visible alongside the editor. */
+.people-grid { display:grid; grid-template-columns:minmax(255px,34%) minmax(0,1fr); gap:18px; align-items:start }
+.people-grid section { min-width:0; overflow-wrap:anywhere }
+.people-grid section:first-child { background:#f4f8f6; padding:12px; border-radius:10px }
+.people-grid .people-heading { min-height:36px; justify-content:space-between; margin-bottom:8px }
+.people-grid .entity-row { flex-wrap:wrap; gap:6px; padding:7px 2px }
+.people-grid .select-account { flex:1; height:auto; min-width:80px; text-align:left; white-space:normal; overflow-wrap:anywhere; border-color:transparent; background:transparent }
+.people-grid .select-account[aria-pressed=true] { color:#064f42; background:#d9eee6; font-weight:700 }
+.people-grid .subform,.transfer-preview { border:1px solid #bddacf; border-radius:9px; background:#f3faf7; padding:12px; margin:8px 0 }
+.people-grid .subform input { width:100%; max-width:100% }
+.people-grid .dialog-actions { flex-wrap:wrap; gap:6px }
+.people-grid details>button { margin:4px 6px 4px 0 }
+.people-grid .entity-row>button:not(.select-account) { background:none; border:0; color:#126756 }
+.mode-choice { display:inline-flex; gap:2px; padding:2px; background:#e1eae5; border-radius:8px }
+.mode-choice button { border:0; background:transparent }
+.mode-choice button[aria-pressed=true] { color:white; background:#106454 }
+.matrix .cell-unset .cell-reason { color:#385e80 }
+.matrix .equipment-cell:disabled { opacity:1; cursor:default }
+.gap-filters:focus { outline:2px solid #67a997; outline-offset:2px }
+@media(max-width:720px) {
+ .people-grid { grid-template-columns:minmax(0,1fr); gap:12px }
+ .people-grid .entity-list { max-height:32vh; overflow:auto }
+ .people-grid .subform { padding:8px }
+}
+
+.people-grid .compact-account { display:none }
+.people-grid:has(section[hidden]) { grid-template-columns:1fr }
+.people-grid section[hidden] { display:none }
+.row-more[open] { display:flex; flex-wrap:wrap; gap:6px }
+@media(max-width:720px) {
+ .people-grid .compact-account { display:flex; align-items:center; gap:10px }
+ .compact-account select { min-width:0; flex:1 }
+ .people-grid .active-accounts .entity-row[data-current=false] { display:none }
+}
+
+.people-grid .select-account { justify-content:flex-start; gap:8px }
+.people-grid .entity-row:has(.select-account) { align-items:center }
+.people-grid .subform .dialog-actions .primary { order:2 }
+.people-grid .subform .dialog-actions [value=continue] { order:1 }

@@ -97,6 +97,7 @@ test('更正配置、切换前保护、部分入库与减件互相隔离',async(
   page.once('dialog',d=>d.accept())
   await tab('入库').click()
   await expect(dlg).toContainText('1110+')
+  await expect(dlg.locator('.transfer-preview')).toContainText('共享仓库 0 → 1')
   await button('确认转入').click()
   await expect(dlg).toHaveCount(0)
   const daily=async()=> (await request.get('/api/'+path+'/daily')).json()

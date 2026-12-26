@@ -7,8 +7,10 @@ export function Tabs({labels,active,select,title}:{labels:string[]; active:numbe
     if(next==null)return
     e.preventDefault()
     const button=e.currentTarget.parentElement!.children[next] as HTMLButtonElement
+    const prior=e.currentTarget
     button.focus()
     button.click()
+    requestAnimationFrame(()=>{if(prior.getAttribute("aria-selected")==="true")prior.focus()})
    }}>{label}</button>)}
  </div>
 }

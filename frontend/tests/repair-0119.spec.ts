@@ -23,6 +23,7 @@ test('切换后保留数量草稿，核对清仓不会写入，重试须独立�
   page.on('request', req => { if (req.method() !== 'GET') writes++; });
   await page.route('**/warehouse/clear', r => r.abort(), {times:1});
   page.once('dialog', d => d.accept());
+  await page.getByText('更多操作',{exact:true}).click();
   await btn('清空共享仓库').click();
   await page.getByRole('button',{name:/核对上一笔操作.*清空共享仓库.*2 件/}).click();
   await expect(page.getByText(/尚未查到回执/)).toBeVisible();

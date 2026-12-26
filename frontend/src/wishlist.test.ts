@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { allocate, characterLabels, matches, shareText, type Need, type Supply } from './wishlist';
+import { allocate, characterLabels, requirements, matches, shareText, type Need, type Supply } from './wishlist';
 import type { Data, InventoryItem, Template } from './types';
 
 function need(id: string, socket=true, green=true, type='hat'): Need {
@@ -48,4 +48,16 @@ test('戒指共享容量，格式保留不同条件，免孔与重名', () => {
   expect(shareText([need('甲'),need('乙',false,false)],'合并',false,false).split('\n')).toHaveLength(2);
   const data = { matrix:{ characters:[{ name:'甲' },{ name:'甲' }] } } as Data;
   expect(characterLabels(data).map(p => p.name)).toEqual(['甲','甲（2）']);
+});
+
+test('已确定缺孔不会被未知绿字吞掉，只有未知才待判',()=>{
+  const gear={actual_grade:100,green_stats_ok:null,has_constitution_socket:false,socket_applicable:true};
+  const data={workspace:{cycles:[],slots:[{key:'hat',name:'帽子'}]},matrix:{characters:[{id:'c',name:'甲'}],cells:{c:{hat:{equipment:gear}}}}} as unknown as Data;
+  const unknown:string[]=[];
+  const check=()=>requirements(data,{c:{grade:100,socket:true,green:true}},true,unknown);
+  expect(check()).toHaveLength(1);
+  expect(unknown).toHaveLength(0);
+  gear.has_constitution_socket=true;
+  expect(check()).toHaveLength(0);
+  expect(unknown).toHaveLength(1);
 });

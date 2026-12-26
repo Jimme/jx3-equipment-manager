@@ -12,6 +12,18 @@ from .creation import begin_creation, finish_creation
 from .services import audit, dump, require
 
 
+ACCOUNT_ADMIN_EVENTS = ('create_account', 'edit_account', 'create_character', 'edit_character', 'delete_character')
+
+
+def account_rows(session):
+    # One grouped read for deletion blockers, including archived children.
+    refs = [select(m.account_id).distinct() for m in (Character, WarehouseStack, RaidDrop, MutationReceipt)]
+    refs.append(select(AuditEvent.account_id).distinct().where(AuditEvent.operation.not_in(ACCOUNT_ADMIN_EVENTS)))
+    blocked = set(session.scalars(refs[0].union_all(*refs[1:])))
+    return [dict(dump(a), can_delete=a.id not in blocked and a.target_grade is None and a.comparison_mode == 'strict')
+            for a in session.scalars(select(Account).order_by(Account.sort_order, Account.name, Account.id))]
+
+
 def edit_entity(session, entity, payload, account_id):
     operation = ('manage_account:' if isinstance(entity, Account) else 'manage_character:') + entity.id
     fingerprint, replay = begin_creation(session, operation, payload)
@@ -91,7 +103,7 @@ def make_management_router(engine):
         references = any(session.scalar(select(model).where(model.account_id == account_id).limit(1)) is not None
                          for model in (Character, WarehouseStack, RaidDrop, MutationReceipt))
         events = list(session.scalars(select(AuditEvent).where(AuditEvent.account_id == account_id)))
-        allowed = {'create_account', 'edit_account', 'create_character', 'edit_character', 'delete_character'}
+        allowed = ACCOUNT_ADMIN_EVENTS
         if references or any(row.operation not in allowed for row in events) or account.target_grade is not None or account.comparison_mode != 'strict':
             raise HTTPException(409, '此账号存在角色、库存或业务历史，请使用归档账号')
         before = dump(account)

@@ -133,15 +133,24 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
     from .loadouts import matrix
     reports = matrix(session, account, characters)
 
-    def rank(grade, socket=False, green=False):
-        return (grade,) if account.comparison_mode == 'grade' else (grade, bool(socket), bool(green))
+    def conditions(e):
+        return (True if not e['socket_applicable'] else e['has_constitution_socket'], e['green_stats_ok'])
+
+    def improves(current, candidate):
+        grade = candidate['actual_grade']
+        if grade != current['actual_grade']:
+            return grade > current['actual_grade']
+        if grade != account.target_grade or account.comparison_mode == 'grade':
+            return False
+        before, after = conditions(current), conditions(candidate)
+        return (all(x is True or y is False for y, x in zip(before, after))
+                and any(y is False and x is True for y, x in zip(before, after)))
 
     candidates_by_type = defaultdict(list)
     for item in warehouse:
         equipment = item['equipment']
-        candidates_by_type[equipment['equipment_type']].append((
-            item['id'], rank(equipment['actual_grade'], equipment['has_constitution_socket'] or not equipment['socket_applicable'], equipment['green_stats_ok']),
-        ))
+        if item['quantity'] > 0:
+            candidates_by_type[equipment['equipment_type']].append((item['id'], equipment))
 
     names = set()
     for character in characters:
@@ -156,11 +165,17 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
             if cell['status'] in ('met','unset'):
                 continue
             e = cell['equipment']
-            rank_now = rank(e['actual_grade'], bool(e['has_constitution_socket']) or not e['socket_applicable'],bool(e['green_stats_ok']))
-            candidates = [k for k,r in candidates_by_type[equipment_type(slot)] if r>rank_now]
+            candidates = [k for k, candidate in candidates_by_type[equipment_type(slot)] if improves(e, candidate)]
+            tradeoffs = []
+            if e['actual_grade'] == account.target_grade and account.comparison_mode != 'grade':
+                for key, candidate in candidates_by_type[equipment_type(slot)]:
+                    if candidate['actual_grade'] != account.target_grade or improves(e, candidate):
+                        continue
+                    if any(old is False and new is True for old, new in zip(conditions(e), conditions(candidate))):
+                        tradeoffs.append(key)
             gaps.append(dict(character_id=character.id,character_name=display,slot=slot,slot_name=slot_name,
                              current_label=cell['label'],actual_grade=e['actual_grade'],expected_version=0,
-                             target_grade=account.target_grade,status=cell['status'],reasons=cell['reasons'],candidate_ids=candidates))
+                             target_grade=account.target_grade,status=cell['status'],reasons=cell['reasons'],candidate_ids=candidates, tradeoff_ids=tradeoffs))
     if gaps_only:
         ids = {key for gap in gaps for key in gap['candidate_ids']}
         result['warehouse'] = [item for item in warehouse if item['id'] in ids]

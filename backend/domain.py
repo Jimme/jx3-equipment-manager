@@ -29,10 +29,17 @@ def compare(grade, socket, green, target, mode, socket_required=True):
         good = grade >= target
         return {"status": "met" if good else "gap", "reasons": [] if good else ["品级不足"]}
     reasons = []
-    if socket_required and not socket:
+    if socket_required and socket is False:
         reasons.append("同品级缺体质孔")
-    if not green:
+    if green is False:
         reasons.append("同品级绿字未达标")
+    unknown = (socket_required and socket is None) or green is None
+    if unknown and not reasons:
+        return {"status": "unset", "reasons": ["待识别"]}
+    if socket_required and socket is None:
+        reasons.append("孔待核实")
+    if green is None:
+        reasons.append("绿字待核实")
     status = ("grade_met" if mode == "combined" else "gap") if reasons else "met"
     return {"status": status, "reasons": reasons}
 

@@ -1,4 +1,4 @@
-export type Account = { id: string; name: string; sort_order: number; archived: boolean; version: number; target_grade: number | null; comparison_mode: 'strict' | 'grade' | 'combined' };
+export type Account = { can_delete?: boolean; id: string; name: string; sort_order: number; archived: boolean; version: number; target_grade: number | null; comparison_mode: 'strict' | 'grade' | 'combined' };
 export type RaidDifficulty = '10' | '25pt' | '25yx';
 export type Character = { imported?: boolean; raid_extra?: string; id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
 export type Cycle = { id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };
@@ -19,7 +19,7 @@ export type RaidEntry = { key:string; name:string; visible:boolean; auto:boolean
 export type RaidCD = { enabled:boolean; version:number; timezone:string; entries:RaidEntry[]; clock_warning:boolean };
 export type Workspace = { active_cycle_id: string | null; cycles: Cycle[]; accounts: Account[]; slots: { key: string; name: string }[]; raid_cd: RaidCD };
 export type InventoryItem = { id: string; account_id: string; config_id: string; quantity: number; version: number; label: string; equipment: Template; choices: EquipmentChoices };
-export type Gap = { character_id: string; character_name: string; slot: string; slot_name: string; current_label: string; actual_grade: number | null; expected_version: number; target_grade: number | null; status: Cell['status']; reasons: string[]; candidate_ids: string[] };
+export type Gap = { character_id: string; character_name: string; slot: string; slot_name: string; current_label: string; actual_grade: number | null; expected_version: number; target_grade: number | null; status: Cell['status']; reasons: string[]; tradeoff_ids?: string[]; candidate_ids: string[] };
 export type DailyData = { warehouse: InventoryItem[]; drops: InventoryItem[]; drop_version: number; gaps: Gap[] };
 export type HistoryItem = { undoable?: boolean; undone?: boolean; id: string; created_at: string; title: string; summary: string };
 export type Data = { workspace: Workspace; matrix: Matrix | null; characters: Character[]; grades: number[]; templates: Template[]; accountId: string; cycleId: string; daily: DailyData | null };

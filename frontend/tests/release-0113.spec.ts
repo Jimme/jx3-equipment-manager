@@ -13,6 +13,7 @@ test('清空仓库确认、清空前备份与独立掉落保留', async ({ page,
   await page.goto('/');
   await page.getByLabel('游戏账号', { exact: true }).selectOption(account.id);
   await page.getByRole('button', { name: '共享仓库', exact: true }).click();
+  await page.getByText('更多操作',{exact:true}).click();
   const clear = page.getByRole('button', { name: '清空共享仓库', exact: true });
   const confirm = page.waitForEvent('dialog');
   const canceled = clear.click();

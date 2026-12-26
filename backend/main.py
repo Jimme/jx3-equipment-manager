@@ -55,7 +55,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.30", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.31", lifespan=lifespan)
     app.include_router(catalog_router)
     app.state.engine = engine
 
@@ -91,11 +91,12 @@ def create_app(data_dir: Path | None = None):
         return read_workspace(session, now)
 
     def read_workspace(session, now):
+        from .management import account_rows
         return {
             "app_version": app.version,
             "active_cycle_id": session.get(Workspace, 1).active_cycle_id,
             "cycles": [dump(c) for c in session.scalars(select(Cycle).order_by(Cycle.name, Cycle.id))],
-            "accounts": [dump(a) for a in session.scalars(select(Account).order_by(Account.sort_order, Account.name, Account.id))],
+            "accounts": account_rows(session),
             "slots": [{"key": key, "name": name} for key, name in SLOTS],
             "raid_cd": raid_state(session, now=now),
         }

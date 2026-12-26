@@ -47,8 +47,9 @@ export function Wishlist({ data, refresh, pending, error }: {
   ].filter(s => s.item.account_id === data.accountId), waive), [data.daily, data.accountId, active, stock, drops, waive]);
   const remaining = active.filter(n => !matches.has(n.id));
   const skipped = needs.length - active.length;
-  const text = blocked ? '' : (unknown.length ? '部分资料待核实，仅列出已确认缺口。\n' : '') + (shareText(remaining, format, short, waive) || (unknown.length?'暂无已确认缺口':
-    (skipped ? '除手动排除的部位外，暂无其他需求' : '已选角色均已满足需求')));
+  const notes = [unknown.length && '部分资料待核实，仅列出已确认缺口。',skipped && '已手动排除 '+skipped+' 件。',matches.size && '已模拟抵扣 '+matches.size+' 件。'].filter(Boolean);
+  const empty = unknown.length?'暂无已确认缺口，仍有待核实项':matches.size?'模拟抵扣后暂无额外需求':skipped?'除手动排除的部位外，暂无其他需求':'已选角色均已满足需求';
+  const text = blocked ? '' : [...notes,shareText(remaining, format, short, waive)||empty].join('\n');
 
   function resetRules(targets:string[]) {
     save(Object.fromEntries(Object.entries(saved).filter(([id])=>!targets.includes(id))));
@@ -90,12 +91,12 @@ export function Wishlist({ data, refresh, pending, error }: {
       <div className="wish-row wish-head"><span>角色</span><span>最低品级</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
       {people.length > 1 && <div className="wish-row wish-all"><span>统一 {selected.length} 人</span>{fields('统一', uniform, setUniform)}
         <button title="应用到已选角色" disabled={!valid(uniform) || !selected.length}
-          onClick={() => save({ ...saved, ...Object.fromEntries(selected.map(p => [p.id, uniform])) })}>应用</button></div>}
+          onClick={() => save({ ...saved, ...Object.fromEntries(selected.map(p => [p.id, uniform])) })}>应用到 {selected.length} 人</button></div>}
       {people.map(({ id, name }) => <div key={id} className="wish-row" data-invalid={ids.includes(id) && !valid(rule(id))}>
         <div><label className="check"><input type="checkbox" checked={ids.includes(id)}
           onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label><small>{ids.includes(id)&&!valid(rule(id))?'请填写有效品级':saved[id]?'自定义':'跟随目标'}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}{saved[id]&&<button aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])}>恢复默认</button>}</div>
         {fields(name, rule(id), r => save({ ...saved, [id]:r }))}
-        <strong>{!blocked && rules[id] ? remaining.filter(n => n.character === id).length : '—'}</strong>
+        <strong>{!blocked && rules[id] ? remaining.filter(n => n.character === id).length || (unknown.some(x=>x.startsWith(name+'·')||x===name+'未导入')?'待核实':0) : '—'}</strong>
       </div>)}
       <div className="wish-bar wish-options">
         <label className="check"><input type="checkbox" checked={waive} onChange={e => setWaive(e.target.checked)}/>高品级免孔和绿字要求</label>
@@ -110,8 +111,8 @@ export function Wishlist({ data, refresh, pending, error }: {
         <label className="check"><input type="checkbox" checked={short} onChange={e => setShort(e.target.checked)}/>精简</label>
       </div>
       {blocked ? <p role="status">{blocked}</p> : <>
-        <small>已选 {selected.length} 人 · {stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、'):'不抵扣'} · {waive?'高品级免孔和绿字':'高品级同样检查所选条件'}</small>
-        {unknown.length>0&&<p role="status">未计入 · {unknown.join("、")}</p>}<div className="wish-bar"><strong>已确认还缺 {remaining.length} 件</strong><span>已抵扣 {matches.size} · 已排除 {skipped}</span></div>
+        <small>穿戴缺 {needs.length} · 排除 {skipped} · 抵扣 {matches.size} · 仍需 {remaining.length} · 待核实 {unknown.length} 项</small><small>已选 {selected.length} 人 · {stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、'):'不抵扣'} · {waive?'高品级免孔和绿字':'高品级同样检查所选条件'}</small>
+        {unknown.length>0&&<p role="status">未计入 · {unknown.join("、")}</p>}
         <textarea readOnly ref={preview} rows={8} aria-label="待复制清单" value={text}/>
 
       </>}
