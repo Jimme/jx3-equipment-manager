@@ -1,0 +1,142 @@
+/* Compact desktop dialogs and touch layout */
+dialog:has(.wish),dialog:has(.library),dialog:has(.backup-list),dialog:has(.restore-actions) {font-size:14px}
+dialog:has(.backup-list),dialog:has(.library),dialog:has(.restore-actions) {width:min(1000px,96vw)}
+dialog .dialog-heading h2 {font-size:18px}
+dialog small {font-size:12px}
+dialog :is(.wish,.library,.backup-row,.restore-actions) button {min-height:32px}
+.wish {grid-template-columns:minmax(0,1.14fr) minmax(0,1fr);gap:16px;font-size:14px}
+.wish .wish-bar {margin:0 0 8px;gap:6px;flex-wrap:wrap}
+.wish .wish-bar>button:last-child {margin-left:auto}
+.wish .wish-row {grid-template-columns:minmax(0,1fr) 92px 58px 46px 44px;padding:4px 6px;gap:4px;font-size:14px}
+.wish .wish-head {min-height:34px;font-weight:600}
+.wish .wish-head span:first-child {text-align:left}
+.wish-name,.wish-all,.share-title,.share-stats,.catalog-filters {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.wish-name {min-width:0}
+.wish .wish-name label {flex:1;min-width:52px;text-align:left;justify-content:flex-start;white-space:normal;overflow-wrap:anywhere}
+.wish-name small:empty {display:none}
+.wish .wish-name button {background:none;color:#0d6858;border:0;padding:2px 4px;text-decoration:underline;text-underline-offset:3px}
+.wish .wish-all {padding:8px;background:#e3f4ed;border-radius:6px;margin-bottom:8px;gap:8px}
+.wish-all>span {font-weight:600}
+.wish-all input[type=number] {width:80px;min-width:0}
+.wish-all button {margin-left:auto;white-space:nowrap}
+.wish :is(.wish-all,.wish-name) input[type=checkbox] {width:16px;height:16px;margin:0;accent-color:var(--accent)}
+.wish .wish-row input[type=number] {width:100%;min-width:0;text-align:center}
+.wish .wish-options {margin:12px 0 6px;gap:6px 12px}
+.share-preview {padding-left:16px;border-left:1px solid var(--line)}
+.share-title {justify-content:space-between;margin-bottom:10px}
+.share-title b {font-size:16px}
+.share-title span {font-size:13px;color:#506961}
+.share-preview .menu-tabs {display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.share-preview .menu-tabs button[aria-pressed=true],.catalog-filters button[aria-pressed=true] {color:#fff;background:#126756;border-radius:6px}
+.share-stats {margin:10px 0;color:#31554c}
+.share-stats b {font-size:17px;color:#0a594a}
+.share-stats span {font-size:13px;background:#eef4ef;padding:3px 5px;border-radius:4px}
+.wish .share-preview textarea {display:block;margin-top:6px;padding:10px;line-height:1.65;min-height:132px;height:clamp(140px,25vh,260px)}
+.wish>details,.wish>div[role=status] {grid-column:1/-1}
+.wish>details {padding-top:10px}
+.wish>details[open]>summary {margin-bottom:8px}
+.share-preview details {overflow-wrap:anywhere}
+dialog .backup-list {max-height:46vh}
+dialog .backup-row,.catalog-row {display:grid;align-items:center;grid-template-columns:170px 92px minmax(0,1fr) 238px;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+dialog .backup-row .button-row,.catalog-row .button-row {justify-content:flex-end;gap:6px}
+.filename,.catalog-row time {color:#506961;font-size:13px}
+.list-head {background:#e8f2ec;font-weight:600;min-height:36px}
+.list-head span:last-child {text-align:right}
+dialog .backup-heading {justify-content:space-between;margin:14px 0 6px}
+dialog .backup-heading h3 {font-size:15px}
+dialog section[aria-label="数据与备份"]>fieldset>.button-row {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+dialog .file-button {margin-left:auto}
+dialog .restore-actions {position:sticky;bottom:-16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;background:white;padding:12px 0;border-top:1px solid var(--line)}
+.restore-actions .dialog-actions {margin:0;position:static;padding:0}
+dialog .loss {color:#ac3029;font-weight:bold}
+dialog .gain {color:#067056;font-weight:600}
+.library .warn {color:#885500}
+.catalog-filters {margin:6px 0}
+.catalog-filters input {flex:1;min-width:120px}
+.catalog-row {grid-template-columns:minmax(140px,1fr) 86px 62px minmax(110px,1fr) 158px 118px}
+.library .share-title {position:sticky;top:-16px;background:#fff;z-index:2;padding:8px 0}
+.library .share-title b {margin-right:auto}
+dialog .out-grid .out-detail {padding:10px 12px}
+dialog .out-detail .out-fields {margin-top:6px}
+dialog .people-grid .entity-row details[open],.row-more[open],.backup-row details[open],.catalog-row details[open] {background:#f5f9f6;padding:6px;border:1px solid var(--line);border-radius:6px}
+.stock-detail .item-details {display:inline-block;margin-left:8px}
+.stock-detail .item-details p {max-width:360px;white-space:normal;overflow-wrap:anywhere}
+.history-list time {font-variant-numeric:tabular-nums}
+@media(max-width:980px){
+ .wish {grid-template-columns:minmax(0,1fr);gap:12px}
+ .share-preview {grid-row:1;padding:0 0 8px;border:0;border-bottom:1px solid var(--line)}
+ .wish .share-preview textarea {height:138px}
+ .catalog-row,.backup-list .backup-row {grid-template-columns:minmax(0,1fr) auto}
+ dialog .backup-row.list-head,.catalog-row.list-head {display:none}
+ .catalog-row b {grid-column:1/-1}
+ .catalog-row .button-row {grid-column:1/-1}
+}
+@media(max-width:760px){
+ dialog section[aria-label="数据与备份"]>fieldset>.button-row button.primary {width:100%}
+ dialog .file-button {margin-left:0}
+ dialog .backup-list .backup-row .button-row,dialog .backup-list .filename {grid-column:1/-1}
+ dialog .backup-list .backup-row .button-row {justify-content:flex-start}
+ dialog .restore-actions {bottom:-12px}
+ .wish .wish-row {grid-template-columns:minmax(0,1fr) 60px 44px 32px 30px;gap:2px;padding:5px 0;font-size:13px}
+ .wish .wish-row input[type=number] {padding:3px}
+ .wish-name label {flex-basis:100%}
+ .wish .wish-name {gap:2px}
+ .wish .wish-name button {padding:0 3px}
+ .share-title {margin-bottom:6px}
+ .wish .wish-all {gap:6px}
+ .wish .wish-all button {margin:0}
+ .wish .wish-bar {gap:4px}
+ .wish .wish-bar button,.share-preview .menu-tabs button {padding:3px 6px}
+ .wish .wish-bar>button:last-child {margin:0}
+ .catalog-filters input {flex-basis:100%}
+ .library .share-title {top:-12px}
+}
+@media(pointer:coarse){
+ dialog :is(.wish,.library,.backup-row,.restore-actions) button,dialog :is(summary,.check,.file-button) {min-height:40px}
+}
+
+.library .catalog-filters select {width:auto}
+.library .catalog-filters input {width:auto}
+.library {grid-template-columns:minmax(0,1fr)}
+.wish-name .check {display:flex;align-items:center;gap:5px}
+.wish .wish-name small {font-size:12px}
+.wish .wish-name small:empty {display:none}
+.wish .wish-row strong {font-variant-numeric:tabular-nums}
+.wish .wish-row .check input {flex:none}
+.wish .wish-all .check {gap:4px;display:flex;align-items:center}
+.wish .wish-options label {display:flex;align-items:center;gap:4px}
+.wish>section>small {line-height:1.6}
+.catalog-row .button-row:has(details[open]) {flex-wrap:wrap}
+.library .catalog-row {margin:0}
+.library {gap:4px}
+.raid-row small {display:block}
+.gap-filters {flex-wrap:wrap}
+.matrix .role-meta .raid-checks label {gap:3px}
+.matrix .role-meta .raid-checks {column-gap:6px}
+.matrix .role-meta {align-items:center}
+@media(max-width:760px){
+ .wish .wish-row {grid-template-columns:minmax(0,1fr) 58px 42px 32px 42px}
+ .wish .wish-name label {flex-basis:auto}
+ .wish .wish-name small {order:3}
+ .wish .wish-name button {font-size:12px}
+ .catalog-filters input {flex:1 0 100%}
+ .catalog-filters select {max-width:46%}
+}
+
+.buff-grid>div {grid-template-columns:64px repeat(3,minmax(0,1fr))}
+.buff-grid>div:first-child b:nth-child(n) {color:inherit}
+.buff-grid .purple>b {color:#755399}
+.buff-grid .gold>b {color:#875511}
+.buff-grid .quality input[type=number] {min-width:0;width:100%}
+.buff-grid .quality input[type=radio] {margin:0;flex:none}
+.buff-grid .quality:has(:checked) input[type=number] {border-color:#589a88;background:#f4faf6}
+@media(max-width:600px){
+ .buff-grid>div {grid-template-columns:34px repeat(3,minmax(0,1fr))}
+ .buff-grid .quality input[type=number] {appearance:textfield}
+ .buff-grid .quality input::-webkit-inner-spin-button {appearance:none}
+}
+
+.attachment-choice {margin-block:6px}
+.attachment-choice>label {display:flex;flex-direction:row;align-items:center;justify-content:space-between}
+.attachment-choice select {max-width:70%}
+.attachment-choice .form-grid {margin-top:6px}

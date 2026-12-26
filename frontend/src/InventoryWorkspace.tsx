@@ -81,6 +81,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   const [improvementsOnly, setImprovementsOnly] = useState(false);
   const [characterFilter, setCharacterFilter] = useState('');
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [reloadHistory,retryHistory]=useState(0)
   const [historyError, setHistoryError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -128,7 +129,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         .catch(e => { if (active) setHistoryError(e.message); }).finally(() => { if (active) setHistoryLoading(false); });
     }
     return () => { active = false; };
-  }, [tab, data.daily, path]);
+  }, [tab, data.daily, path,reloadHistory]);
 
 
   const stockTab = tab === 'warehouse' || tab === 'drops' ? tab : null;
@@ -179,12 +180,12 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
       request_id: newRequestId(), expected_version: current.version, quantity,
     }), `已删除${label}，剩余 ${quantity} 件，可在操作记录恢复`, dialog ? dismiss : undefined);
   }
-  function removeActions(item: InventoryItem,target:StockTarget,compact=false) {
+  function removeActions(item: InventoryItem,target:StockTarget) {
     const label=target==='warehouse'?'库存':'掉落';
     const remove=<button type="button" className="danger" disabled={invalidDraft||pending} onClick={()=>deleteItem(item,target)}>{item.quantity>1?'删除整组 ×'+item.quantity:'删除'+label}</button>;
     return <span className="remove-actions">
       {item.quantity>1&&<button type="button" disabled={invalidDraft||pending} onClick={()=>deleteItem(item,target,true)}>减 1 件</button>}
-      {compact&&item.quantity>1?<details><summary>更多</summary>{remove}</details>:remove}
+      {remove}
     </span>;
   }
   function transferAll(item: InventoryItem) {
@@ -233,7 +234,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
     {plan&&<Modal title={'撤销 · '+plan.title} close={()=>setPlan(undefined)} busy={pending}>
       <div className="undo-changes">{plan.changes.map((change,i)=><p key={i}>{change}</p>)}</div>
       {error&&<p role="alert">{error}</p>}
-      <div className="dialog-actions"><button disabled={pending} onClick={()=>setPlan(undefined)}>取消</button>
+      <div className="dialog-actions"><button disabled={pending} autoFocus onClick={()=>setPlan(undefined)}>取消</button>
       <button className="primary" disabled={pending} onClick={()=>void run(()=>api(plan.endpoint,'POST',{request_id:newRequestId(),token:plan.token}),
         '已撤销 · '+plan.title,()=>{setPlan(undefined);setReceipt(undefined)})}>确认恢复</button></div>
     </Modal>}
@@ -257,7 +258,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
           <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}</strong></td>
           <td>{item.equipment.name} {attributes(item)}
             {tab === 'drops' && item.id in selectedDrops && item.version !== selectedDrops[item.id] && <span className="error"> · 已变化</span>}
-            <details className="item-details"><summary>详情</summary><p>{describe(item)}</p></details>
+             {(item.equipment.note||choiceSummary(item.choices,item.equipment.equipment_type==='weapon'))&&<details className="item-details"><summary>详情</summary><p>{choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note}</p></details>}
           </td>
           <td><InventoryQuantity accountId={data.accountId} target={tab} item={item} run={run} pending={pending}/></td>
           <td><div className="button-row">
@@ -267,7 +268,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
               <button disabled={pending} onClick={() => transferAll(item)}>{item.quantity>1?'全部入库':'一键入库'} · {item.quantity} 件</button><small>{stockChange(stocks.get(item.config_id)??0,item)}</small>
               {item.quantity>1&&<button disabled={pending} onClick={() => setDialog({ kind: 'transfer', inline:matchMedia('(min-width: 721px)').matches, item, requestId: newRequestId() })}>部分入库</button>}
             </>}
-            <details className="row-more"><summary>更多</summary>
+            <details className="row-more"><summary aria-label={equipmentName(data,item.equipment.equipment_type)+item.label+" 更多"}>更多</summary>
             <button disabled={pending} onClick={() => setDialog({ kind: 'edit', target: stockTab!, item, requestId: newRequestId() })}>编辑</button>
               {removeActions(item,tab)}
             </details>
@@ -297,11 +298,11 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
               if (!item) return null;
               return <span key={id}>{item.label} · {attributes(item)} · {candidateStatus(item,targetGrade!,data.matrix!.account.comparison_mode,gap.actual_grade)} × {item.quantity}　</span>;
             })}</div>}
-            {gap.tradeoff_ids?.map(id=><small key={id}>{warehouseById.get(id)?.label} · 条件有取舍或待核实</small>)}</td>
+            {!!gap.tradeoff_ids?.length&&<details><summary>有取舍或待核实 · {gap.tradeoff_ids.length}</summary>{gap.tradeoff_ids.map(id=><small key={id}>{warehouseById.get(id)?.label} · 条件有取舍或待核实</small>)}</details>}</td>
           </tr>)}</tbody></table></div>}
         </>}
       </>}
-      {tab === 'history' && <>{historyError && <p role="alert" className="message error">{historyError}</p>}{historyLoading ? <p className="small-empty">正在读取操作记录…</p> : history.length === 0 ? <p className="small-empty">还没有装备、仓库或掉落操作记录。</p> : <ol className="history-list">{history.map(item => <li key={item.id}><div><strong>{data.matrix!.account.name} · {item.title}</strong>{item.undoable&&<button disabled={pending} onClick={()=>{undo(item);}}>撤销并恢复</button>}{item.undone&&<small>已撤销</small>}<time>{new Date(item.created_at).toLocaleString('zh-CN')}</time></div><p>{item.summary.replaceAll('（附魔未录入）','').replaceAll('（附魔未录入，五彩石未录入）','').replaceAll('（附魔未录入，','（')}</p></li>)}</ol>}</>}
+      {tab === 'history' && <>{historyError && <p role="alert" className="message error">{historyError} <button onClick={()=>retryHistory(x=>x+1)}>重试读取记录</button></p>}{historyError?null:historyLoading ? <p className="small-empty">正在读取操作记录…</p> : history.length === 0 ? <p className="small-empty">还没有装备、仓库或掉落操作记录。</p> : <ol className="history-list">{history.map(item => <li key={item.id}><div><strong>{data.matrix!.account.name} · {item.title}</strong>{item.undoable&&<button disabled={pending} onClick={()=>{undo(item);}}>撤销并恢复</button>}{item.undone&&<small>已撤销</small>}<time>{new Date(item.created_at).toLocaleString('zh-CN')}</time></div><p>{item.summary.replaceAll('（附魔未录入）','').replaceAll('（附魔未录入，五彩石未录入）','').replaceAll('（附魔未录入，','（')}</p></li>)}</ol>}</>}
     </div>
 
     {dialog && !inline && <Modal title={modalTitle} close={close} busy={pending} compact>{invalidDraft && <p role="alert">原账号已失效，已停止提交。请核对草稿后关闭。</p>}{error && <p role="alert" className="message error">{error}</p>}

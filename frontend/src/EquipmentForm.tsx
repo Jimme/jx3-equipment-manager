@@ -62,7 +62,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
 ;
 
   const socketApplicable = type !== 'ring';
-  const changed = !current || JSON.stringify(fields) !== JSON.stringify(fieldsFor(current)) || JSON.stringify(choices) !== JSON.stringify(draftChoices(initialChoices));
+  const changed = !current || JSON.stringify(fields) !== JSON.stringify(fieldsFor(current)) || JSON.stringify(serializeChoices(choices)) !== JSON.stringify(serializeChoices(draftChoices(initialChoices)));
   const canCopyLast = allowCopy && lastEquipment?.equipment_type === type && (!initialGrade || initialGrade === lastEquipment.actual_grade);
   function copyEquipment(equipment: Template) {
     if (dirty && !window.confirm('复制会替换本次未保存的录入，确定继续？')) return;
@@ -110,6 +110,7 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
           <label>装备名称（可空）<input aria-label="装备名称" maxLength={100} value={fields.name} onChange={e => setFields({ ...fields, name: e.target.value })}/></label>
 
         </div>
+        <ChoicesFields value={choices} onChange={setChoices} weapon={type==='weapon'}/>
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
       </details>}
       {correctionPreview()}

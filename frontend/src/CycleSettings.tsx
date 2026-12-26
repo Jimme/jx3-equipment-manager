@@ -57,7 +57,7 @@ export function CycleSettings({data,run,pending,onDirty,clearNotice}:{clearNotic
  :c&&mode!=='manage'&&<>
  <div className="out-tools"><b>免体质孔部位</b><small>只影响比较，不改变实际体质</small></div>
  <div className="hole-list">{data.workspace.slots.filter(x=>!x.key.startsWith('ring')).map(x=><label className="check" key={x.key}><input disabled={c.archived} type="checkbox" checked={holes.includes(x.key)} onChange={e=>{setRevision(revision??c.version);setExcept(e.target.checked?[...holes,x.key]:holes.filter(h=>h!==x.key))}}/>{x.name}</label>)}</div>
- <div className="out-tools"><small>戒指一、戒指二固定免孔</small>已选 {holes.length} 个部位</div>
+ <div className="out-tools"><small>戒指一、戒指二固定免孔</small>已选 {holes.length} 个部位 · 仅影响比较，不改变实际孔位</div>
  {c.archived?<small>已归档，只读</small>:<div className="form-foot"><small>{c.name}{holesChanged?' · 未保存':''}</small><button disabled={!holesChanged} onClick={()=>reset(id)}>取消</button>
  <button className="primary" disabled={!holesChanged} onClick={()=>void run(()=>api('/cycles/'+id,'PUT',{name:c.name,expected_version:revision,socket_exempt_types:holes.join(',')}),'免孔设置已更新',()=>reset(id))}>保存免孔设置</button></div>}
  </>}

@@ -6,7 +6,8 @@ export const RunContext = createContext<Run | null>(null);
 
 function operationName(path: string, method: string) {
   if (path.endsWith('/undo')) return '撤销并恢复';
-  if (path.endsWith('/equip')) return '仓库穿戴';
+  if (path.endsWith('/outfit/apply')) return '整套导入或资料保存'
+  if (path.endsWith('/apply')) return '确认替换'
   if (path.endsWith('/drops/clear')) return '清空掉落';
   if (method === 'DELETE') return '删除记录';
   if (method === 'PATCH') return '管理信息修改';
@@ -18,7 +19,9 @@ function operationName(path: string, method: string) {
   if (path.endsWith('/characters')) return '角色创建';
   if (path.endsWith('/accounts')) return '账号创建';
   if (path.endsWith('/cycles')) return '周期创建';
-  return '装备或库存操作';
+  if(path.includes('/warehouse'))return '库存操作';
+  if(path.includes('/drops'))return '掉落操作';
+  return '装备或设置操作';
 }
 
 export function RecoveryNotice() {

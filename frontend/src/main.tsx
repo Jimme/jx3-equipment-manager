@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, optionalInteger } from './api';
 import type { Cell, Character, DailyData, Data, InventoryItem, Matrix, RaidCD, RaidDifficulty, RaidEntry, Run, Template, Workspace } from './types';
-import { Modal } from './Modal';
+import { Modal, useActionMenus } from './Modal';
 import { Header, Outfit } from './Outfit'
 
 
@@ -20,6 +20,7 @@ import { RecoveryNotice, RunContext } from './RecoveryNotice';
 import { Wishlist } from './WishlistPanel';
 import './style.css';
 import './interface.css';
+import './review.css';
 
 type Editing = { character: Character; slot: string; slotName: string; cell: Cell; improvements?: boolean };
 type Panel = 'people' | 'add-character' | 'sources' | 'data' | null;
@@ -135,6 +136,7 @@ function App() {
   const [pending, setPending] = useState(false);
   const [wishlistAccount,setWishlistAccount]=useState('')
   const [updatedRole,setUpdatedRole]=useState<Character|null>(null)
+  useActionMenus()
   const [panel, setPanel] = useState<Panel>(null);
   const [peopleDirty, setPeopleDirty] = useState(false);
   const [cycleDirty, setCycleDirty] = useState(false);
@@ -569,7 +571,7 @@ function App() {
       })
     }} invalidDraft={invalidDraft} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
     <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v{buildVersion}</span></footer>
-    {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '设置'} close={closePanel} wide={peoplePanel || panel === 'sources'} busy={pending}>
+    {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '设置'} close={closePanel} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       <fieldset disabled={pending}>{peoplePanel ? <People targetDirty={target!==(account?.target_grade?.toString()??'')} data={data} run={run} selectAccount={load} onDirty={setPeopleDirty} addCharacter={panel === 'add-character'}/> : panel === 'data' ? <DataManager run={run} pending={pending} close={closePanel} replaced={()=>setLastEquipment(null)}/> : <CycleSettings clearNotice={()=>setNotice('')} data={data} run={run} pending={pending} onDirty={setCycleDirty}/>}</fieldset>
       {pending ? <p role="status">正在处理…</p> : notice && <p role="status" className="message success">{notice}</p>}

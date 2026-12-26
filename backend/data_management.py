@@ -435,6 +435,11 @@ def make_data_router(engine, read_database):
             raise HTTPException(413, '文件最多 32 MB；更大备份请按停机恢复说明操作')
         return make_preview(sqlite_document(raw, directory), 'restore')
 
+    @router.get('/changes/{preview_id}/status')
+    def preview_status(preview_id: str, session: Session = Depends(read_database)):
+        token = require(session, DataChangePreview, preview_id)
+        return {'applied': bool(token.result_json)}
+
     @router.post('/changes/{preview_id}/apply')
     def apply_preview(preview_id: str, payload: DataApplyInput, session: Session = Depends(write_database)):
         if not payload.confirm_replace:

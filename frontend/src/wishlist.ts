@@ -25,7 +25,7 @@ export function characterLabels(data: Data) {
   });
 }
 
-export function requirements(data: Data, rules: Record<string, Rule>, waive: boolean, unknown?:string[]) {
+export function requirements(data: Data, rules: Record<string, Rule>, waive: boolean, unknown?:string[],pending?:Set<string>) {
   const needs: Need[] = [];
   const cycle = data.workspace.cycles.find(c => c.id === data.cycleId);
   for (const { id, name, imported } of characterLabels(data)) {
@@ -41,6 +41,7 @@ export function requirements(data: Data, rules: Record<string, Rule>, waive: boo
       const fails = hole && e?.has_constitution_socket===false || rule.green && e?.green_stats_ok===false;
       if(e && (e.actual_grade==null || !fails && e.actual_grade>=rule.grade && !(waive&&e.actual_grade>rule.grade) &&
         ((rule.green&&e.green_stats_ok==null)||(hole&&e.has_constitution_socket==null)))) {
+        pending?.add(id)
         unknown?.push(name+'·'+slot.name)
         continue
       }

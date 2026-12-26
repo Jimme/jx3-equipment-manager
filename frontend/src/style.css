@@ -772,7 +772,7 @@ dialog .batch-inline .batch-part { white-space:nowrap; }
 @container (max-width:180px) {
   .gear-refine { display:none }
 }
-.wide-dialog:has(section.outfit):not(:has(.out-grid)) { width:660px }
+.wide-dialog:has(section.outfit:not(.library)):not(:has(.out-grid)) { width:660px }
 .outfit .out-bottom { justify-content:space-between }
 @media(max-width:760px) {
   .toolbar .legend { margin-left:0 }

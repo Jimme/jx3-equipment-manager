@@ -68,6 +68,9 @@ test('多账号连续创建角色、切换草稿、移除与恢复保持归属�
   await dialog.locator('summary').filter({hasText:/^更多$/}).click();
   await expect(dialog.getByText('撤销最近导入')).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('撤销最近导入')).not.toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '账号与角色', exact: true }).click();
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   await dialog.getByLabel('管理名称').fill('关闭保护');

@@ -88,8 +88,8 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
           void save(entries.map(x=>x.key===e.key?{...x,visible:!e.visible}:x),e.visible?'已隐藏，保留进度':'已显示')
             .finally(()=>setPendingKey(undefined));
         }}/>{e.name}</label>
-      <span>{e.auto?'周'+e.days.map(i=>week[i]).join('、')+' '+e.time:'手动重置'}
-        {value.enabled&&e.next&&<small>下次 {shanghai.format(new Date(e.next))}</small>}</span>
+      <span>{e.auto&&!value.enabled?'自动重置已暂停 · 周'+e.days.map(i=>week[i]).join('、')+' '+e.time:e.auto?'周'+e.days.map(i=>week[i]).join('、')+' '+e.time:'手动重置'}
+        {value.enabled&&e.auto&&e.next&&<small>下次（上海）{shanghai.format(new Date(e.next))}</small>}</span>
       <div className="out-tools">
         <button disabled={locked||!i} aria-label={'上移 '+e.name} onClick={()=>move(i,-1)}>↑</button>
         <button disabled={locked||i===entries.length-1} aria-label={'下移 '+e.name} onClick={()=>move(i,1)}>↓</button>

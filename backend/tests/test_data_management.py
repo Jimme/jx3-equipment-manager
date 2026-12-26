@@ -314,3 +314,15 @@ def test_backup_listing_tolerates_a_file_being_moved(client,monkeypatch):
     monkeypatch.setattr(Path,'stat',missing)
     response=client.get('/api/data/backups')
     assert response.status_code==200 and response.json()==[]
+
+
+def test_preview_status_only_reads_result(client):
+    document = export(client)
+    client.post('/api/accounts', json={'name': '新增账号'})
+    preview = review(client, document)
+    url = '/api/data/changes/' + preview['preview_id'] + '/status'
+    before = export(client)
+    assert client.get(url).json() == {'applied': False}
+    assert export(client)['tables'] == before['tables']
+    assert apply(client, preview).is_success
+    assert client.get(url).json() == {'applied': True}

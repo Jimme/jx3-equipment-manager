@@ -24,7 +24,7 @@ test('数据维护：下载、无效文件、预览取消、冲突保护、JSON 
     expect(styles[0]).toEqual(styles[1]);
     expect(styles[0]).toEqual(styles[2]);
     const tops=await actions.evaluateAll(elements=>elements.map(element=>element.getBoundingClientRect().top));
-    expect(tops[0]).toBeLessThan(tops[1]);
+    if(width>760)expect(tops[0]).toBe(tops[1]);else expect(tops[0]).toBeLessThan(tops[1]);
     expect(tops[1]).toBe(tops[2]);
     expect(await dialog.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
     await dialog.screenshot({path:`../.tools/screenshots/menu-backup-${width}.png`});
@@ -59,6 +59,9 @@ test('数据维护：下载、无效文件、预览取消、冲突保护、JSON 
   await dialog.getByLabel('确认整体替换工作空间').check();
   await dialog.getByRole('button',{name:'确认替换并备份',exact:true}).click();
   await expect(dialog.getByRole('alert')).toContainText('工作空间已变化');
+  await expect(dialog.getByRole('button',{name:'确认替换并备份'})).toBeDisabled()
+  await expect(dialog.getByLabel('确认整体替换工作空间')).toHaveCount(0)
+
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
   await dialog.getByLabel('导入或恢复文件').setInputFiles(file);
   await dialog.getByLabel('确认整体替换工作空间').check();

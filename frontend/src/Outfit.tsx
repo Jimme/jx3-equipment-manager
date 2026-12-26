@@ -114,7 +114,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  useLayoutEffect(()=>dirty((!!code&&!result)||!!result?.changed.length||stale),[code,fixes,result,stale])
  async function prepare(text?:string,refresh?:string,net=online){
   const turn=++seq.current
-  pin(target);expire(false);reviewNote('');setErr('');setBusy(true);setResult(null);setStale(false);intent.current=requestId()
+  pin(target);expire(false);reviewNote('');setErr('');setBusy(true);if(!refresh)setResult(null);setStale(false);intent.current=requestId()
   try{
    let items
    if(text!=null){
@@ -243,7 +243,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  {code&&!busy&&!result&&!code.includes('\\_')&&<button onClick={()=>void prepare(code)}>重新解析</button>}</>:
  <div className="out-tools"><span>{summary.updated?'更新于 '+new Date(summary.updated).toLocaleString():'尚未导入'}</span>
  {summary.imported&&<button disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!Object.keys(fixes).length||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,scope)}}>重新识别{scopeLabel}</button>}
- {summary.canUndo&&<details><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={()=>{if(confirm('撤销 '+character.name+' 最近一次整套导入及之后的补值？首次导入将恢复为未导入。仓库与进度不变。'))
+ {summary.canUndo&&<details><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={()=>{if(confirm(data.matrix!.account.name+' · '+cycleName+' · 撤销 '+character.name+' 最近一次整套导入及之后的补值？首次导入将恢复为未导入。仓库与进度不变。'))
  void run(()=>api(base+'undo','POST',{version:summary.version,request_id:requestId()}),'已撤销整套导入',reset)}}>撤销最近导入</button></details>}</div>}
  {busy&&<p role="status">正在匹配装备与附加资料…</p>}
  {err&&<p role="alert" className="error message">{err}</p>}
@@ -321,21 +321,21 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
  </details>}
  <fieldset disabled={archived}>
   <div className="buff-basic">{basicKeys.map((k,i)=><NumberField key={k} name={basicNames[i]} min={i===1||i===2?1:0} v={r[k]} change={v=>patch({[k]:v})}/>)}</div>
-  <div className="out-tools"><b>常规增益</b><small>每行选一种品质，数值可独立修改</small></div>
+  <div className="out-tools"><b>常规增益</b><small>每列选一种品质，未选数值不参与计算</small></div>
   <div className="buff-grid">
-   <div><b>消耗品</b><b>紫色</b><b>金色</b><b>计入</b></div>
-   {labels.map((label,i)=><div key={label}>
-    {label}
-    {(['purple','gold'] as const).map(k=>{
+   <div><b>品质</b>{labels.map(label=><b key={label}>{label}</b>)}</div>
+   {(['purple','gold'] as const).map(k=><div key={k} className={k}>
+    <b>{k==='gold'?'金色':'紫色'}</b>
+    {labels.map((label,i)=>{
      const quality=(k==='gold'?'金色':'紫色')+label
-     return <div className="quality" key={k}>
+     return <div className="quality" key={quality}>
       <input type="radio" aria-label={'选用'+quality} name={'quality'+i} checked={r.use[i]===(k==='gold')} onChange={()=>patch({use:r.use.map((g,j)=>i===j?k==='gold':g)})}/>
       <input type="number" min={0} max={2147483647} aria-label={quality} placeholder="待填" value={r[k][i]??''}
        onChange={e=>patch({[k]:r[k].map((x,j)=>i===j?e.target.value===''?null:e.target.valueAsNumber:x)})}/>
      </div>
     })}
-    <b>{amounts[i+1]==null?'待补':'+'+amounts[i+1]}</b>
    </div>)}
+   <div><b>计入</b>{labels.map((label,i)=><b key={label}>{amounts[i+1]==null?'待补':'+'+amounts[i+1]}</b>)}</div>
   </div>
  </fieldset>
  <div role="status" className="buff-sum"><b>常规增益合计</b>{missing.length?<span>待补 {missing.join('、')}</span>:<>
@@ -347,11 +347,12 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
 }
 
 type Fact={key:string;missing:string[];updated:string;size:number;detail:{name:string;grade?:number;id:number}}
-export function Library(){
+export function Library({run}:{run:Run}){
+ const [category,filter]=useState(''),[missing,only]=useState(false)
  const [limit,more]=useState(80),[notice,notify]=useState('')
  const [data,set]=useState<{enabled:boolean;online:boolean;data:Fact[]}>(),[q,search]=useState(''),[error,fail]=useState(''),[busy,wait]=useState(false)
  async function load(action?:string,method?:string){
-  wait(true);fail('');if(action)notify('')
+  wait(true);fail('');notify('')
   try{if(action){
     await api('/library/'+action,method)
     notify(method==='POST'?'已刷新该条资料，角色穿戴未变':action==='all'?'已清空资料库':'已删除本地资料')
@@ -360,14 +361,31 @@ export function Library(){
  }
  useEffect(()=>{void load()},[])
  const kind=(key:string)=>({'6':'武器与暗器','7':'防具','8':'饰品','9':'附加'}[key.split(':')[1]]??'')
- const filtered=data?.data.filter(r=>(r.detail.name+r.detail.id+kind(r.key)).includes(q.trim()))??[]
- return <section className="outfit"><b>个人装备资料库 · {data?.enabled?data.data.length+' 条，'+Math.ceil(data.data.reduce((n,x)=>n+x.size,0)/1024)+' KB':data?'未启用':busy?'读取中…':'读取失败'}</b>
+ const rows=(data?.data??[]).filter(r=>(!category||kind(r.key)===category)&&(r.detail.name+r.detail.id+kind(r.key)).includes(q.trim()))
+ const filtered=rows.filter(r=>!missing||r.missing.length)
+ const mutate=(key:string,method:string)=>void run(()=>load(key,method),'',undefined,false)
+ return <section className="outfit library">
  {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>重试读取列表</button></p>}
  {notice&&<small role="status">{notice}</small>}
- {data&&(data.enabled?<><small>保存在服务器 data，离线仅复用已缓存资料。SQLite 备份包含资料，JSON 不含。删除不改变角色穿戴。</small>
- <div className="out-tools"><input placeholder="名称、编号或类别" value={q} onChange={e=>search(e.target.value)}/>
- <details><summary>管理缓存</summary><button disabled={busy} className="danger" onClick={()=>confirm('清除全部本地资料？不删除角色与补值。')&&void load('all','DELETE')}>清空资料</button></details></div>
- {!filtered.length&&<small>{q?'没有匹配资料':'还没有缓存资料'}</small>}
- {filtered.slice(0,limit).map(x=><div className="out-tools" key={x.key}><span>{kind(x.key)} · {x.detail.name} #{x.detail.id} {x.detail.grade}</span>{x.missing.length>0&&<small>待补 · {x.missing.join('、')}</small>}<small>{new Date(x.updated).toLocaleString()}</small>
- <button disabled={busy||!data.online} onClick={()=>void load(x.key+'/refresh','POST')}>刷新</button><button disabled={busy} onClick={()=>confirm('移除本地资料「'+x.key+'」？不影响已保存穿戴。')&&void load(x.key,'DELETE')}>删除</button></div> )}{filtered.length>limit&&<button onClick={()=>more(limit+80)}>显示更多</button>}</>:<p>本地缓存未开启。部署设置 JX3_PERSONAL_LIBRARY=1 并重建容器后生效。</p>)}</section>
+ {!data?busy?<p>读取中…</p>:null:!data.enabled?<p>本地缓存未开启。部署设置 JX3_PERSONAL_LIBRARY=1 并重建容器后生效。</p>:<>
+ <div className="share-title"><b>共 {data.data.length} 条 · 约 {Math.ceil(data.data.reduce((n,x)=>n+x.size,0)/1024)} KB</b>
+ <span>{data.online?'允许外查':'仅本地'}</span>
+ <details><summary>管理缓存</summary><button disabled={busy||!data.data.length||!!error} className="danger" onClick={()=>confirm('清除全库 '+data.data.length+' 条资料？包含筛选外的资料，不删除角色与补值。')&&mutate('all','DELETE')}>清空资料</button></details></div>
+ <div className="catalog-filters">
+ <input type="search" aria-label="搜索装备名或编号" placeholder="搜索装备名或编号" value={q} onChange={e=>{search(e.target.value);more(80)}}/>
+ <select aria-label="资料类别" value={category} onChange={e=>{filter(e.target.value);more(80)}}>
+ <option value="">全部类别</option>{['武器与暗器','防具','饰品','附加'].map(x=><option key={x}>{x}</option>)}</select>
+ <button aria-pressed={!missing} onClick={()=>{only(false);more(80)}}>全部 {rows.length}</button>
+ <button aria-pressed={missing} onClick={()=>{only(true);more(80)}}>待补 {rows.filter(x=>x.missing.length).length}</button></div>
+ {!filtered.length?<small>{data.data.length?'没有匹配资料':'还没有缓存资料'}</small>:
+ <div className="catalog-row list-head">{['名称与编号','类别','品级','资料状态','更新时间','操作'].map(x=><span key={x}>{x}</span>)}</div>}
+ {filtered.slice(0,limit).map(x=><div className="catalog-row" key={x.key}>
+ <b>{x.detail.name} #{x.detail.id}</b><span>{kind(x.key)}</span><span>{kind(x.key)==='附加'?'不适用':x.detail.grade??'未知'}</span>
+ <span className={x.missing.length?'warn':'gain'}>{x.missing.length?'待补 '+x.missing.join('、'):'完整'}</span>
+ <time>{new Date(x.updated).toLocaleString('zh-CN')}</time>
+ <div className="button-row"><button disabled={busy||!data.online||!!error} onClick={()=>mutate(x.key+'/refresh','POST')}>刷新</button>
+ <details><summary aria-label={x.detail.name+' 更多'}>更多</summary><button className="danger" disabled={busy||!!error} onClick={()=>confirm('移除本地资料「'+x.detail.name+' #'+x.detail.id+'」？不影响已保存穿戴。')&&mutate(x.key,'DELETE')}>删除</button></details></div></div>)}
+ {filtered.length>limit&&<button onClick={()=>more(limit+80)}>显示更多</button>}
+ <small>保存在服务器 data 目录。刷新只更新本地资料，不改动角色装备。</small></>}
+ </section>
 }
