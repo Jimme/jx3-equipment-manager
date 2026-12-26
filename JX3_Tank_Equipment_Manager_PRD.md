@@ -1,8 +1,8 @@
 # 剑网三坦克装备管理系统 · Web 产品需求文档
 
-**2026-12-26 修订 · 0.1.32 已上线 · 验收见第 14 节**
+**2026-12-26 修订 · 0.1.33 已上线 · 验收见第 14 节**
 
-**0.1.33 · 本地验收通过**　[12E 全站界面与操作复核](#review-033) 收录 30 项修改和四张设计稿的验收要求。
+**0.1.33 · 验收通过**　[12E 全站界面与操作复核](#review-033) 收录 30 项修改和四张设计稿的验收要求。
 
 [12B](#ui-review-next) 定义账号和比较规则，[12C](#ui-paths) 定义各页操作，[交叉验收](#review-cases) 补充边界条件。四张图确认布局方向，省略的字段、错误提示和安全校验仍按正文执行。新增边界细节为建议默认。标明版本的历史观察和第 14 节发布记录仅供追溯。
 
@@ -826,6 +826,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-Local.ps1 -I
 <a id="release-0125"></a>
 
 ### 0.1.33 验收记录
+
+- [v0.1.33](https://github.com/Jimme/jx3-equipment-manager/tree/v0.1.33) 的[标签发布](https://github.com/Jimme/jx3-equipment-manager/actions/runs/51969859960)与[主分支验证](https://github.com/Jimme/jx3-equipment-manager/actions/runs/51969859689)通过，Docker Hub 固定标签与 stable 摘要一致。
 
 - U01～U30 见 12E。隔离环境后端 189 项、前端单元 26 项、Edge 浏览器 32 项通过，TypeScript 与生产构建通过。
 - 复核修复资料库横向溢出、窄屏状态换行、菜单退出顺序和附魔选填未接入。复测 5 档宽度下清单、备份、恢复、资料库、周期与副本布局。清单模拟 4＋9＋9，附魔及五彩石核验保存结果与换部位清理。生产库不演练恢复。
