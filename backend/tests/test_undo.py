@@ -49,14 +49,15 @@ def test_delete_and_clear(client, setup, target, remaining):
 @pytest.mark.parametrize('amount', [1, 3, None])
 def test_transfer(client, setup, amount):
     item, _ = add(client, setup, 'drops', 3)
-    add(client, setup, quantity=2)
+    stock,_ = add(client, setup, quantity=2)
+    expected = {k:stock[k] for k in ('id','version','quantity')}
     if amount:
         post(client, path(setup) + '/drops/' + item['id'] + '/transfer',
-             expected_version=item['version'], quantity=amount)
+             expected_version=item['version'], quantity=amount, expected_stock=expected)
     else:
         other, _ = add(client, setup, 'drops', 4, actual_grade=900)
         post(client, path(setup) + '/drops/batch-transfer',
-             rows=[dict(id=i['id'], expected_version=i['version']) for i in (item, other)])
+             rows=[dict(id=i['id'], expected_version=i['version'], expected_stock=expected if i==item else None) for i in (item, other)])
     undo(client, setup)
     result = daily(client, setup)
     assert sum(x['quantity'] for x in result['drops']) == (3 if amount else 7)

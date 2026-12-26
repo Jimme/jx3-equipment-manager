@@ -23,7 +23,7 @@ type Props = {
   data: Data; type: string; current?: Template | null; initialChoices?: EquipmentChoices | null; initialGrade?: number; initialCycle?:string; onContinue?:(grade:number,cycle:string)=>void;
   pending: boolean; run: Run; close: () => void; savedClose?: () => void;
   onSave: (equipment: EquipmentInput, choices: EquipmentChoices) => Promise<unknown>;
-  lastEquipment?: Template | null; description?: string; leadingFields?: ReactNode; correction?: {quantity:number; baseline:InventoryItem; items:InventoryItem[]};
+  lastEquipment?: Template | null; description?: string; leadingFields?: ReactNode; correction?: {quantity:number; baseline?:InventoryItem; items:InventoryItem[]};
   allowCopy?: boolean;
   onDirty?: (dirty: boolean) => void; onSpecificDirty?: (dirty: boolean) => void; extraDirty?: boolean;
   submitLabel?: string; success?: string;
@@ -73,11 +73,12 @@ export function EquipmentForm({ data, type, current = null, initialChoices = nul
   function correctionPreview(){
     if(!correction||!changed||!actualGrade)return null
     const {quantity,baseline,items}=correction
-    if(!Number.isInteger(quantity)||quantity<1||quantity>baseline.quantity)return null
+    if(!Number.isInteger(quantity)||quantity<1||baseline&&quantity>baseline.quantity)return null
     const next=equipmentInput(fields,type)
-    const match=items.find(row=>row.id!==baseline.id&&
+    const match=items.find(row=>row.id!==baseline?.id&&
       (Object.keys(next) as (keyof EquipmentInput)[]).every(key=>row.equipment[key]===next[key])&&
       JSON.stringify(draftChoices(row.choices))===JSON.stringify(draftChoices(serializeChoices(choices))))
+    if(!baseline)return match?<div role="status" className="buff-sum">合并同配置 · {match.quantity} + {quantity} → {match.quantity+quantity} 件</div>:null
     return <div className="buff-sum" role="status"><b>更正后</b>
       <span>原配置 {baseline.label} × {baseline.quantity-quantity}</span>
       <span>{match?'合并至已有配置':'新配置'} {actualGrade} 品 × {(match?.quantity??0)+quantity}</span>

@@ -289,7 +289,14 @@ class WarehouseEquip(MutationInput):
     choices: EquipmentChoices | None = None
 
 
+class StockExpectation(Input):
+    id: str
+    version: Nonnegative
+    quantity: Grade
+
+
 class DropTransfer(MutationInput):
+    expected_stock: StockExpectation | None = None
     expected_version: Nonnegative
     quantity: Grade
 
@@ -299,6 +306,7 @@ class DropClear(MutationInput):
 
 
 class DropBatchRow(Input):
+    expected_stock: StockExpectation | None = None
     id: str
     expected_version: Nonnegative
 

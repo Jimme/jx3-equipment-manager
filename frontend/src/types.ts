@@ -1,4 +1,4 @@
-export type Account = { can_delete?: boolean; id: string; name: string; sort_order: number; archived: boolean; version: number; target_grade: number | null; comparison_mode: 'strict' | 'grade' | 'combined' };
+export type Account = { role_count?:number; archived_count?:number; can_delete?: boolean; id: string; name: string; sort_order: number; archived: boolean; version: number; target_grade: number | null; comparison_mode: 'strict' | 'grade' | 'combined' };
 export type RaidDifficulty = '10' | '25pt' | '25yx';
 export type Character = { imported?: boolean; raid_extra?: string; id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
 export type Cycle = { id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };

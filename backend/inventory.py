@@ -59,6 +59,18 @@ def memo_state(session, account_id):
     return state
 
 
+def check_transfer_targets(session, account_id, pairs):
+    # Empty stacks are retained internally for undo but absent from the user's snapshot.
+    targets = {row.config_id: row for row in session.scalars(select(WarehouseStack).where(
+        WarehouseStack.account_id == account_id, WarehouseStack.quantity > 0,
+        WarehouseStack.config_id.in_([note.config_id for note, _ in pairs])))}
+    for note, expected in pairs:
+        stock = targets.get(note.config_id)
+        actual = dict(id=stock.id, version=stock.version, quantity=stock.quantity) if stock else None
+        if actual != (expected.model_dump() if expected else None):
+            raise HTTPException(409, '目标库存已变化，本次未转入。请核对最新数量后再确认。')
+
+
 def add_stock(session, account_id, config_id, quantity):
     stack = session.scalar(select(WarehouseStack).where(WarehouseStack.account_id == account_id, WarehouseStack.config_id == config_id))
     if stack is None:
@@ -331,6 +343,7 @@ def make_inventory_router(engine, read_database):
             note = owned(session, RaidDrop, account_id, entry.id)
             check_version(note.version, entry.expected_version)
             notes.append(note)
+        check_transfer_targets(session, account_id, [(n, r.expected_stock) for n, r in zip(notes, payload.rows)])
         before, after = [], []
         total = sum(note.quantity for note in notes)
         for note in notes:
@@ -352,6 +365,7 @@ def make_inventory_router(engine, read_database):
         check_version(note.version, payload.expected_version)
         if payload.quantity > note.quantity:
             raise HTTPException(409, '转入数量超过当前掉落记录，请刷新检查')
+        check_transfer_targets(session, account_id, [(note, payload.expected_stock)])
         before_note = dump(note)
         item = describe_item(session, note)
         stack, before_stock = add_stock(session, account_id, note.config_id, payload.quantity)
@@ -422,16 +436,20 @@ def make_inventory_router(engine, read_database):
                 return '历史装备'
             config, template = pair
             applicable = socket_required(template.equipment_type, cycle_sockets[template.cycle_origin_id])
-            parts = []
+            hole = '不适用' if template.equipment_type == 'ring' else {
+                None: '未知', True: '有', False: '无'}[template.has_constitution_socket]
+            green = {None: '未知', True: '达标', False: '未达标'}[template.green_stats_ok]
+            parts = ['体质孔：' + hole, '绿字：' + green]
             for prefix, title in [('enchant', '附魔'), ('rainbow', '五彩石')]:
                 state = getattr(config, f'{prefix}_state')
-                if state == 'not_applicable':
+                if state in ('not_applicable', 'unknown'):
                     continue
                 name = getattr(config, f'{prefix}_name')
                 value = getattr(config, f'{prefix}_constitution')
-                text = '未录入' if state == 'unknown' else '确认无' if state == 'none' else (name or '手填数值') + ('（按名称查原周期配置）' if value is None else f'（体质{value}）')
+                text = '确认无' if state == 'none' else (name or '手填数值') + ('（按名称查原周期配置）' if value is None else f'（体质{value}）')
                 parts.append(f'{title}{text}')
-            return f"{label(template.short_label, template.has_constitution_socket, template.green_stats_ok, applicable)}（{'，'.join(parts)}）"
+            base = label(template.short_label, template.has_constitution_socket, template.green_stats_ok, applicable)
+            return base + '（' + '，'.join(parts) + '）'
         for row in rows:
             snapshot = snapshots[row.id]
             summary = snapshot.get('summary', '')

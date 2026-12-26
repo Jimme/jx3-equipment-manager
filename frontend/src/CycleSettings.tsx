@@ -18,7 +18,7 @@ export function CycleSettings({data,run,pending,onDirty,clearNotice}:{clearNotic
  const [raidDirty,markRaid]=useState(false)
  const original=c?.socket_exempt_types.split(',').filter(Boolean)??[]
  const holesChanged=!!except&&(except.length!==original.length||except.some(x=>!original.includes(x)))
- const nameChanged=draft.trim()!==(mode==='rename'?c?.name:'')
+ const nameChanged=mode==='rename'?draft.trim()!==(c?.name??''):mode==='new'&&!!draft.trim()
  const unsaved=dirty||nameChanged||holesChanged||copy||raidDirty
  useLayoutEffect(()=>onDirty(unsaved),[unsaved,onDirty])
  function select(x:string,next=tab){

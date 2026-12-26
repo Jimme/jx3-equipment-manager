@@ -2,7 +2,7 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
 from .models import Loadout
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, func
 from sqlalchemy.orm import Session
 
 from .models import (Account, AuditEvent, Character, CreationReceipt,
@@ -17,11 +17,16 @@ ACCOUNT_ADMIN_EVENTS = ('create_account', 'edit_account', 'create_character', 'e
 
 def account_rows(session):
     # One grouped read for deletion blockers, including archived children.
-    refs = [select(m.account_id).distinct() for m in (Character, WarehouseStack, RaidDrop, MutationReceipt)]
+    refs = [select(m.account_id).distinct() for m in (WarehouseStack, RaidDrop, MutationReceipt)]
     refs.append(select(AuditEvent.account_id).distinct().where(AuditEvent.operation.not_in(ACCOUNT_ADMIN_EVENTS)))
     blocked = set(session.scalars(refs[0].union_all(*refs[1:])))
-    return [dict(dump(a), can_delete=a.id not in blocked and a.target_grade is None and a.comparison_mode == 'strict')
-            for a in session.scalars(select(Account).order_by(Account.sort_order, Account.name, Account.id))]
+    counts = select(Character.account_id, func.count().label('total'),
+                    func.count().filter(Character.archived.is_(False)).label('active')).group_by(Character.account_id).subquery()
+    rows = select(Account, counts.c.total, counts.c.active).outerjoin(
+        counts, counts.c.account_id == Account.id).order_by(Account.sort_order, Account.name, Account.id)
+    return [dict(dump(a), role_count=active or 0, archived_count=(total or 0) - (active or 0),
+                 can_delete=not total and a.id not in blocked and a.target_grade is None and a.comparison_mode == 'strict')
+            for a, total, active in session.execute(rows)]
 
 
 def edit_entity(session, entity, payload, account_id):

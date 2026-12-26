@@ -21,20 +21,20 @@ export function characterLabels(data: Data) {
     let name = c.name;
     for (let i = 2; names.has(name); i++) name = c.name + '（' + i + '）';
     names.add(name);
-    return { id: c.id, name };
+    return { id: c.id, name, imported:c.imported!==false };
   });
 }
 
 export function requirements(data: Data, rules: Record<string, Rule>, waive: boolean, unknown?:string[]) {
   const needs: Need[] = [];
-  for (const { id, name } of characterLabels(data)) {
+  const cycle = data.workspace.cycles.find(c => c.id === data.cycleId);
+  for (const { id, name, imported } of characterLabels(data)) {
     const rule = rules[id];
     if (!rule) continue;
-    if ((data.matrix!.characters.find(c=>c.id===id) as {imported?:boolean})?.imported===false) {
+    if (!imported) {
       unknown?.push(name+'未导入')
       continue
     }
-    const cycle = data.workspace.cycles.find(c => c.id === data.cycleId);
     for (const slot of data.workspace.slots) {
       const e = data.matrix!.cells[id][slot.key].equipment;
       const hole = rule.socket && e?.socket_applicable && e.equipment_type!=='ring';

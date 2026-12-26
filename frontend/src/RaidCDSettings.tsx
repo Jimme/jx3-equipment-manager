@@ -8,7 +8,7 @@ const shanghai = new Intl.DateTimeFormat('zh-CN', {
 });
 type Rule = Omit<RaidEntry,'period'|'next'>;
 function fields({key,name,visible,auto,days,time}: Rule): Rule {
-  return {key,name:name.trim(),visible,auto,days,time};
+  return {key,name:name.trim(),visible,auto,days:[...days].sort(),time};
 }
 
 export function RaidCDSettings({value,run,onDirty,blocked}: {
@@ -18,7 +18,8 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
   const [switching,setSwitching] = useState(false);
   const [draft,setDraft] = useState<Rule>();
   const [original,remember]=useState<Rule>();
-  useLayoutEffect(()=>onDirty(JSON.stringify(draft)!==JSON.stringify(original)),[draft,original,onDirty]);
+  const changed=JSON.stringify(draft&&fields(draft))!==JSON.stringify(original&&fields(original))
+  useLayoutEffect(()=>onDirty(changed),[changed,onDirty]);
   const [revision,setRevision] = useState(0);
   const entries = value.entries ?? [];
   const locked = !!draft || blocked || value.clock_warning;
@@ -74,7 +75,7 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
           if(saved&&confirm('删除「'+saved.name+'」并清除所有账号和角色（含归档）的这项进度？未保存的修改会丢弃，不能撤销。只想暂时不看，请取消并去掉显示勾选。'))
             void save(entries.filter(x=>x.key!==draft.key),'已删除副本',draft.key)
         }}>删除副本</button>}
-        <button className="primary" disabled={JSON.stringify(draft)===JSON.stringify(original)||!!duplicate||!draft.name.trim()||revision!==value.version||value.clock_warning||draft.auto&&!draft.days.length}>保存副本</button>
+        <button className="primary" disabled={!changed||!!duplicate||!draft.name.trim()||revision!==value.version||value.clock_warning||draft.auto&&!draft.days.length}>保存副本</button>
         <button type="button" onClick={()=>edit()}>取消</button>
         <small>{revision!==value.version?'配置已变化，请取消后重新编辑':duplicate?'名称已存在':draft.auto&&!draft.days.length?'请至少选一天':draft.auto&&!value.enabled?'总开关已关闭，当前不会自动重置':'修改保留已勾选进度'}</small>
       </div>

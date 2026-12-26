@@ -19,7 +19,7 @@ export function serializeChoices(choices: ChoicesDraft): EquipmentChoices {
 
 export function choiceSummary(choices: EquipmentChoices, weapon: boolean): string {
   const text = (choice: AttachmentChoice) => choice.state === 'unknown' ? '未录入' : choice.state === 'none' ? '确认无' : `${choice.name || '手填数值'}${choice.constitution === null ? '（按名称查原周期配置）' : `（体质 ${choice.constitution}）`}`;
-  return `附魔：${text(choices.enchant)}${weapon ? `；五彩石：${text(choices.rainbow)}` : ''}`;
+  return `附魔：${text(choices.enchant)}${weapon ? `；五彩石：${text(choices.rainbow)}` : ''}`.split('；').filter(x=>!x.endsWith('：未录入')).join('；');
 }
 
 export function draftChoiceSummary(choices: ChoicesDraft, weapon: boolean): string {

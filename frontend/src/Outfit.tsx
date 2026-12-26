@@ -1,5 +1,5 @@
 import React,{useLayoutEffect, useEffect,useRef,useState} from 'react'
-import {api} from './api'
+import {api,ApiError} from './api'
 import {requestId} from './requestId'
 import {decodeMingyi,eligible,positions} from './mingyi'
 import type {Data,Run,Character} from './types'
@@ -18,7 +18,7 @@ type Props={data:Data;character:Character;run:Run;pending:boolean;close:()=>void
 
 const labels=['宴席','小药一','小药二']
 const msg=(x:unknown)=>x instanceof Error?x.message:String(x)
-const show=(n:N)=>n??'待补'
+const show=(n:N|undefined)=>n??'待补'
 const level=(n:N,r:Rules)=>n!=null&&r.step&&r.cap?Math.min(r.cap,Math.floor(n/r.step)):null
 function value(n:N,r:Rules,details=false){
  const l=level(n,r)
@@ -90,6 +90,14 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  const [busy,setBusy]=useState(false),[err,setErr]=useState(''),[all,setAll]=useState(mode!=='import')
  const [focus,setFocus]=useState(mode),[fixes,setFixes]=useState<Record<string,Fix>>({})
  const [stale,setStale]=useState(false)
+ const [expired,expire]=useState(false)
+ const [review,reviewNote]=useState('')
+ const cycleName=data.workspace.cycles.find(c=>c.id===data.cycleId)?.name
+ const target={cycle:data.cycleId,name:cycleName,version:summary.version,role:character.name,account:data.matrix!.account.name}
+ const [previewTarget,pin]=useState(target)
+ const oldPreview=expired || !!result&&(previewTarget.cycle!==target.cycle||previewTarget.version!==target.version)
+ const scope=mode==='detail'?'all':mode
+ const scopeLabel=scope==='all'?'整套':data.workspace.slots.find(x=>x.key===scope)?.name
  const seq=useRef(0)
  const [retry,recheck]=useState(0)
  const modifying=mode==='import'
@@ -106,7 +114,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  useLayoutEffect(()=>dirty((!!code&&!result)||!!result?.changed.length||stale),[code,fixes,result,stale])
  async function prepare(text?:string,refresh?:string,net=online){
   const turn=++seq.current
-  setErr('');setBusy(true);setResult(null);setStale(false);intent.current=requestId()
+  pin(target);expire(false);reviewNote('');setErr('');setBusy(true);setResult(null);setStale(false);intent.current=requestId()
   try{
    let items
    if(text!=null){
@@ -124,48 +132,66 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  useEffect(()=>{if(!modifying&&summary.imported)void prepare(undefined,undefined,false)},[])
  function paste(text:string){
   if(Object.keys(fixes).length&&!confirm('换码将放弃当前补值，继续？'))return
-  setStale(false);setCode(text);setFixes({});setErr('');seq.current++;setResult(null);setBusy(false)
+  pin(target);expire(false);reviewNote('');setStale(false);setCode(text);setFixes({});setErr('');seq.current++;setResult(null);setBusy(false)
   if(text.trim()&&!text.includes('\\_'))void prepare(text)
  }
  function update(slot:string,v:Fix){
   setFixes(old=>({...old,[slot]:v}));setStale(true);setErr('');intent.current=requestId()
  }
  useEffect(()=>{
-  if(!stale||!result)return
+  if(!stale||!result||oldPreview)return
   const turn=++seq.current
   const timer=setTimeout(async()=>{
    try{
     const out=await api<Preview>(base+'calculate','POST',{token:result.token,fixes})
     if(seq.current===turn){setResult(out);setStale(false)}
-   }catch(e){if(seq.current===turn)setErr(msg(e))}
+    }catch(e){
+    if(seq.current!==turn)return
+    if(e instanceof ApiError&&e.status===409){
+     expire(true)
+     void run(async()=>{throw e})
+    }else setErr(msg(e))
+   }
   },220)
   return()=>{clearTimeout(timer);seq.current++}
- },[fixes,stale,result,retry])
- async function retryCalculation(){
-  if(!result || busy || pending)return
-  if(!err.includes('预览过期')){setErr('');recheck(x=>x+1);return}
+ },[fixes,stale,result,retry,oldPreview])
+ async function rePreview(){
+  if(!result||busy||pending)return
+  if(previewTarget.cycle!==target.cycle&&!confirm('周期已由「'+previewTarget.name+'」切换为「'+target.name+'」，按新周期重新预览？不会直接保存。'))return
   const turn=++seq.current
-  setBusy(true)
+  setBusy(true);setErr('')
   try{
    const items=modifying?Object.values(result.cells).map(cell=>cell.raw):undefined
-   const next=await api<Preview>(base+'preview','POST',{items,version:summary.version,cycle:data.cycleId,online:modifying&&online})
-   if(turn!==seq.current)return
-   if(Object.keys(fixes).some(slot=>JSON.stringify(next.cells[slot]?.raw)!==JSON.stringify(result.cells[slot]?.raw))){
-    setErr('预览过期，装备已变化，请核对输入后重新打开')
-    return
+   let next:Preview|undefined
+   const ok=await run(async()=>{
+    next=await api<Preview>(base+'preview','POST',{items,version:summary.version,cycle:data.cycleId,online:modifying&&online})
+   },'',undefined,false)
+   if(!ok||!next||turn!==seq.current)return
+   const kept:Record<string,Fix>={}
+   const removed:string[]=[]
+   for(const [slot,fix] of Object.entries(fixes)){
+    if(JSON.stringify(next.cells[slot]?.raw)===JSON.stringify(result.cells[slot]?.raw))kept[slot]=fix
+    else removed.push(data.workspace.slots.find(x=>x.key===slot)?.name??slot)
    }
+   if(removed.length&&!confirm(removed.join('、')+'装备已变化，无法沿用手填。放弃这些部位的输入并继续？'))return
+   reviewNote('已重新预览，保留 '+Object.keys(kept).length+' 件原装备的手填，请核对后再确认。')
    intent.current=requestId()
-   setResult(next);setErr('');recheck(x=>x+1)
-  }catch(e){if(turn===seq.current)setErr('预览过期 · '+msg(e))}
-  finally{if(turn===seq.current)setBusy(false)}
+   pin(target);setFixes(kept);setResult(next);expire(false);setStale(Object.keys(kept).length>0)
+  }finally{if(turn===seq.current)setBusy(false)}
+ }
+ async function submit(body:object){
+  try{return await api(base+'apply','POST',body)}
+  catch(e){if(e instanceof ApiError&&e.status===409&&!e.message.includes('回执'))expire(true);throw e}
  }
  const changed=result?.changed??[]
  const needs=(c:Cells[string])=>!!c.raw&&(c.subtotal==null||!c.equipment?.actual_grade||c.conflicts.length>0)
  const incomplete=result?Object.values(result.cells).filter(needs).length:0
+ const filteredSlots=data.workspace.slots.filter(({key})=>changed.includes(key)||needs(cells[key])||focus===key||!!fixes[key])
+ const overlap=changed.filter(k=>needs(cells[k])).length
  const cacheOnly=!!result&&!changed.length&&result.saveable>0
  const risks=result&&summary.imported?changed.filter(k=>{
   const was=(data.matrix!.cells[id] as unknown as Cells)[k],next=cells[k]
-  return (was.equipment?.actual_grade??0)>(next.equipment?.actual_grade??0)||was.subtotal!=null&&next.subtotal==null
+  return (was.equipment?.actual_grade??0)>(next.equipment?.actual_grade??0)||was.subtotal!=null&&(next.subtotal==null||next.subtotal<was.subtotal)
  }):[]
  const reset=()=>{dirty(false);close()}
  const titles=data.workspace.slots
@@ -179,22 +205,34 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
    if(!detail)return
    detail.open=true
    detail.scrollIntoView({block:'nearest'});
-   (detail.querySelector<HTMLElement>('input:enabled')??detail.querySelector('summary'))?.focus()
+   const inputs=detail.querySelectorAll<HTMLInputElement>('.out-fields input')
+   const v=cells[slot].values
+   const field=v.基础==null?inputs[0]:v.精炼==null?inputs[1]:v.附魔==null?inputs[2]:
+     v.体质孔==null?detail.querySelector<HTMLButtonElement>('.socket-options button'):null
+   ;(field??detail.querySelector('summary'))?.focus()
   })
  }
  function apply(){
-  if(!result||stale||busy||(!changed.length&&!cacheOnly))return
+  if(!result||oldPreview||stale||busy||(!changed.length&&!cacheOnly))return
   if(cacheOnly){
-   void run(()=>api(base+'apply','POST',{token:result.token,request_id:intent.current,fixes,cache_only:true}),'已补存本地资料，穿戴未变',reset)
+   void run(()=>submit({token:result.token,request_id:intent.current,fixes,cache_only:true}),'已补存本地资料，穿戴未变',reset)
    return
   }
   const drops=summary.imported&&(['naked','regular'] as const).some(k=>summary[k]!=null&&(result[k]==null||result[k]!<summary[k]!))
-  const warnings=[risks.length?'降品或资料变为未知 · '+titles.filter(x=>risks.includes(x.key)).map(x=>x.name).join('、'):'',drops?'体质下降或无法计算':''].filter(Boolean)
-  if(warnings.length&&!confirm(data.matrix!.account.name+' / '+character.name+' · '+warnings.join('。')+'。仍然更新？'))return
-  void run(()=>api(base+'apply','POST',{token:result.token,request_id:intent.current,fixes}),result.replaced?'整套已更新'+(result.missing.length?'，有待补资料':'')+'，可在角色详情撤销':'已更新体质资料',reset)
+  const warnings=risks.map(k=>{
+   const was=(data.matrix!.cells[id] as unknown as Cells)[k],now=cells[k]
+   const missing=Object.entries(now.values).filter(([,v])=>v==null).map(([k])=>k)
+   if(now.equipment?.actual_grade==null)missing.unshift('品级')
+   return titles.find(x=>x.key===k)?.name+' 品级 '+show(was.equipment?.actual_grade)+' → '+show(now.equipment?.actual_grade)+'，体质 '+show(was.subtotal)+' → '+show(now.subtotal)+(missing.length?'（'+missing.join('、')+'待核实）':'')
+  })
+  if(drops||risks.length)for(const k of ['naked','regular'] as const){
+   warnings.push((k==='naked'?'裸':'常规')+'体质 '+show(summary[k])+' → '+show(result[k])+'，层数 '+show(level(summary[k],summary.rules))+' → '+show(level(result[k],result.rules)))
+  }
+  if(warnings.length&&!confirm(data.matrix!.account.name+' / '+character.name+' · '+warnings.join('\n')+'。仍然更新？'))return
+  void run(()=>submit({token:result.token,request_id:intent.current,fixes}),result.replaced?'整套已更新'+(result.missing.length?'，有待补资料':'')+'，可在角色详情撤销':'已更新体质资料',reset)
  }
  return <section className="outfit">
- <div className="out-tools outfit-target"><b>{data.matrix!.account.name} / {character.name} · {data.workspace.cycles.find(c=>c.id===data.cycleId)?.name}</b>
+ <div className="out-tools outfit-target"><b>{previewTarget.account} / {previewTarget.role} · {previewTarget.name}</b>
  <label className="check"><input type="checkbox" disabled={!enabled||busy||pending||!!result} checked={online} onChange={e=>{
    const flag=e.target.checked;setOnline(flag);try{localStorage.setItem('jx3-online26',flag?'on':'off')}catch{setErr('偏好无法保存，仅本次生效')}
  }}/> {enabled?'魔盒 · 仅发送装备及附加编号（可见出口 IP）':'离线 · 本地资料'}</label>
@@ -204,18 +242,21 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  {code.includes('\\_')&&<button onClick={()=>paste(code.replaceAll('\\_','_'))}>移除下划线前的聊天转义并重试</button>}
  {code&&!busy&&!result&&!code.includes('\\_')&&<button onClick={()=>void prepare(code)}>重新解析</button>}</>:
  <div className="out-tools"><span>{summary.updated?'更新于 '+new Date(summary.updated).toLocaleString():'尚未导入'}</span>
- {summary.imported&&<button disabled={busy||pending||stale} onClick={()=>{if(!Object.keys(fixes).length||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,focus==='detail'?'all':focus)}}>重新识别{focus==='detail'?'整套':'该件'}</button>}
+ {summary.imported&&<button disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!Object.keys(fixes).length||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,scope)}}>重新识别{scopeLabel}</button>}
  {summary.canUndo&&<details><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={()=>{if(confirm('撤销 '+character.name+' 最近一次整套导入及之后的补值？首次导入将恢复为未导入。仓库与进度不变。'))
  void run(()=>api(base+'undo','POST',{version:summary.version,request_id:requestId()}),'已撤销整套导入',reset)}}>撤销最近导入</button></details>}</div>}
  {busy&&<p role="status">正在匹配装备与附加资料…</p>}
  {err&&<p role="alert" className="error message">{err}</p>}
  {result&&<>
  {result.warnings.length>0&&<div className="error">{result.warnings.join(' · ')}</div>}
- {stale?err?<button disabled={busy||pending} onClick={()=>void retryCalculation()}>{err.includes('预览过期')?'重新预览并核对补值':'重试核对补值'}</button>:<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
- {!modifying&&!stale&&<Simulation s={result}/>}
- <div className="out-tools"><span><b>{changed.length?changed.length+' 个部位变化':'整套无变化'} · 待补 {incomplete} 格{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<small> · {result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small>}</span>
+ {oldPreview?<div className="replacement-note" role="alert">原预览已失效{previewTarget.version!==target.version&&' · 穿戴快照已更新'}{previewTarget.cycle!==target.cycle&&' · 当前周期 '+cycleName}，手填已保留。
+ <button disabled={busy||pending} onClick={()=>void rePreview()}>重新预览</button></div>:
+ stale?err?<button disabled={busy||pending} onClick={()=>{setErr('');recheck(x=>x+1)}}>重试核对补值</button>:<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
+ {review&&<small role="status">{review}</small>}
+ {!modifying&&!oldPreview&&!stale&&<Simulation s={result}/>}
+ <div className="out-tools"><span><b>{changed.length?changed.length+' 个部位变化':'整套无变化'} · {overlap&&overlap===incomplete?'其中':''}待补 {incomplete} 格{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<details className="match-info"><summary>识别详情</summary><small>{result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small></details>}</span>
  {incomplete>0&&<button onClick={firstMissing}>定位首个待补</button>}
- <button onClick={()=>{setFocus('detail');setAll(!all)}}>{all?'只看变化与待补':'展开全部 12 格'}</button></div>
+ {filteredSlots.length<titles.length&&<button onClick={()=>setAll(!all)}>{all?'只看变化与待补':'展开全部 12 格'}</button>}</div>
  {result.cooling>0&&<small role="status">{result.cooling} 个编号刚查过，暂未收录或资料不完整。10 分钟内跳过自动补查，可在角色详情主动重新识别。</small>}
  <div className="out-grid">
  {titles.map(({key:k,name})=>{
@@ -226,7 +267,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
    <summary><b>{name}</b><span>{summary.imported&&changed.includes(k)?data.matrix!.cells[id][k].label+' → ':''}{c.label} {c.equipment?.name||'编号 '+raw.dwTabIndex}</span>
     <small>精炼 {raw.nStrengthLevel}/{raw.nMaxStrengthLevel}</small>
     <span>{stale&&fixes[k]?(err?'核对失败':'核对中'):c.subtotal==null?known(c.values):c.subtotal+' 体质'}</span><small>{c.conflicts.length?'补值有差异':'详情 / 补值'}</small></summary>
-   <div className="out-detail">
+   <div className="out-detail" inert={oldPreview||busy||pending}>
     <div>{stale&&fixes[k]?(err?'核对失败，输入已保留':'正在核对…'):Object.entries(c.values).filter(([x])=>x!=='五彩石'||k==='weapon').map(([x,v])=>{
      const manual=({基础:f.base,精炼:f.refine,附魔:f.enchant,体质孔:f.hole} as Record<string,unknown>)[x]!=null
      return <span key={x}>{x} <b>{show(v)}</b> <small>{manual?'手填':v==null?'':'自动'}</small>　</span>
@@ -240,7 +281,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  })}
  </div>
  <div className="out-tools out-bottom"><small>{cacheOnly?'仅保存静态资料，不改变穿戴和撤销记录':result.replaced?'整套生效 · 不改变仓库及掉落':'资料变更不影响仓库和掉落'}</small>
- <b>{character.name}</b>{modifying&&(changed.length||cacheOnly||stale?<button onClick={cancel}>取消导入</button>:<button className="primary" onClick={reset}>完成</button>)}{(changed.length>0||cacheOnly)&&<button disabled={pending||busy||stale} className="primary" onClick={apply}>{cacheOnly?'仅补存资料（'+result.saveable+' 条）':result.replaced?(summary.imported?'更新'+character.name+'的装备':'导入到'+character.name):'保存资料'}</button>}</div>
+ <b>{character.name}</b>{modifying&&(changed.length||cacheOnly||stale?<button onClick={cancel}>取消导入</button>:<button className="primary" onClick={reset}>完成</button>)}{(changed.length>0||cacheOnly)&&<button disabled={pending||busy||stale||oldPreview} className="primary" onClick={apply}>{cacheOnly?'仅补存资料（'+result.saveable+' 条）':result.replaced?(summary.imported?'更新'+character.name+'的装备':'导入到'+character.name):'保存资料'}</button>}</div>
  </>}
  </section>
 }
@@ -310,18 +351,18 @@ export function Library(){
  const [limit,more]=useState(80),[notice,notify]=useState('')
  const [data,set]=useState<{enabled:boolean;online:boolean;data:Fact[]}>(),[q,search]=useState(''),[error,fail]=useState(''),[busy,wait]=useState(false)
  async function load(action?:string,method?:string){
-  wait(true);fail('');notify('')
+  wait(true);fail('');if(action)notify('')
   try{if(action){
     await api('/library/'+action,method)
     notify(method==='POST'?'已刷新该条资料，角色穿戴未变':action==='all'?'已清空资料库':'已删除本地资料')
    }
-   set(await api('/library'))}catch(e){fail(msg(e))}finally{wait(false)}
+   try{set(await api('/library'))}catch(e){fail('列表读取失败，现有内容可能过期。'+msg(e))}}catch(e){fail(msg(e))}finally{wait(false)}
  }
  useEffect(()=>{void load()},[])
  const kind=(key:string)=>({'6':'武器与暗器','7':'防具','8':'饰品','9':'附加'}[key.split(':')[1]]??'')
  const filtered=data?.data.filter(r=>(r.detail.name+r.detail.id+kind(r.key)).includes(q.trim()))??[]
- return <section className="outfit"><b>个人装备资料库 · {data?.enabled?data.data.length+' 条，'+Math.ceil(data.data.reduce((n,x)=>n+x.size,0)/1024)+' KB':data?'未启用':'读取中…'}</b>
- {error&&<p role="alert">{error}</p>}
+ return <section className="outfit"><b>个人装备资料库 · {data?.enabled?data.data.length+' 条，'+Math.ceil(data.data.reduce((n,x)=>n+x.size,0)/1024)+' KB':data?'未启用':busy?'读取中…':'读取失败'}</b>
+ {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>重试读取列表</button></p>}
  {notice&&<small role="status">{notice}</small>}
  {data&&(data.enabled?<><small>保存在服务器 data，离线仅复用已缓存资料。SQLite 备份包含资料，JSON 不含。删除不改变角色穿戴。</small>
  <div className="out-tools"><input placeholder="名称、编号或类别" value={q} onChange={e=>search(e.target.value)}/>

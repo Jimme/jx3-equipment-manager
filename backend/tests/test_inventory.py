@@ -100,6 +100,7 @@ def test_drop_transfer_partial_full_and_replay(client, setup):
     assert daily(client, setup)['warehouse'][0]['quantity'] == 1
     body = {'request_id': request_id(), 'quantity': 2, 'expected_version': note['version']}
     url = path(setup) + f"/drops/{note['id']}/transfer"
+    body['expected_stock'] = {k:stock[k] for k in ('id','version','quantity')}
     response = client.post(url, json=body)
     assert response.status_code == 200
     assert response.json()['warehouse_id'] == stock['id']
@@ -107,7 +108,7 @@ def test_drop_transfer_partial_full_and_replay(client, setup):
     state = daily(client, setup)
     assert state['warehouse'][0]['quantity'] == 3
     assert state['drops'][0]['quantity'] == 1
-    body = {'request_id': request_id(), 'quantity': 1, 'expected_version': state['drops'][0]['version']}
+    body = {'request_id': request_id(), 'quantity': 1, 'expected_version': state['drops'][0]['version'], 'expected_stock':{k:state['warehouse'][0][k] for k in ('id','version','quantity')}}
     assert client.post(url, json=body).status_code == 200
     assert client.post(url, json=body).status_code == 200
     assert daily(client, setup)['drops'] == []

@@ -8,7 +8,7 @@ import { Modal } from './Modal';
 import { Header, Outfit } from './Outfit'
 
 
-import { InventoryWorkspace, quickTransferDrop, type InventoryDialog, type InventorySelection } from './InventoryWorkspace';
+import { InventoryWorkspace, quickTransferDrop, stockChange, type InventoryDialog, type InventorySelection } from './InventoryWorkspace';
 
 import { choiceSummary } from './ChoicesFields';
 import { compareEquipment, socketSummary } from './equipmentUtils';
@@ -32,7 +32,7 @@ function completed(c:Character, key:string) {
 }
 const stockColumns = [['drops', '团本掉落', '记录掉落'], ['warehouse', '共享仓库', '添加库存']] as const;
 
-function indexStock(items: InventoryItem[] = []) {
+function indexStock(items: InventoryItem[] = [],sorted=true) {
   const byType = new Map<string, InventoryItem[]>();
   for (const item of items) {
     const type = item.equipment.equipment_type;
@@ -40,7 +40,7 @@ function indexStock(items: InventoryItem[] = []) {
     if (group) group.push(item);
     else byType.set(type, [item]);
   }
-  for (const group of byType.values()) {
+  if(sorted)for (const group of byType.values()) {
     group.sort((a, b) => compareEquipment(b.equipment, a.equipment) || a.id.localeCompare(b.id));
   }
   return byType;
@@ -147,6 +147,7 @@ function App() {
   const [targetDraft, setTargetDraft] = useState<{ accountId: string; value: string; grade: number | null; version: number } | null>(null);
   const [lastEquipment, setLastEquipment] = useState<Template | null>(null);
 
+  const origin=useRef<{button:HTMLButtonElement;left:number}|null>(null)
   const scrollRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
   const [overflow, setOverflow] = useState(false);
@@ -173,7 +174,7 @@ function App() {
     const cells = new Set<Cell>();
     const matrix = data?.matrix;
     if (matrix?.account.target_grade != null) {
-      const stock = indexStock(data?.daily?.warehouse ?? []);
+      const stock = indexStock(data?.daily?.warehouse ?? [],false);
       for (const row of Object.values(matrix.cells)) for (const cell of Object.values(row)) {
         const type = cell.equipment?.equipment_type;
         if (type && stock.get(type)?.some(item=>improves(cell,item,matrix.account))) cells.add(cell);
@@ -181,6 +182,7 @@ function App() {
     }
     return cells;
   }, [data?.daily?.warehouse, data?.matrix?.cells, data?.matrix?.account]);
+  const byConfig=useMemo(()=>new Map(data?.daily?.warehouse.map(row=>[row.config_id,row])),[data?.daily?.warehouse])
   const drops = useMemo(() => indexStock(data?.daily?.drops), [data?.daily?.drops]);
   const grades = useMemo(() => [...new Set([
     ...(data?.grades ?? []),
@@ -461,7 +463,8 @@ function App() {
       </div>
       <div className="legend">{account.target_grade==null?comparisonHelp:<details className="matrix-help"><summary>规则</summary><p>{comparisonHelp}。红色表示品级不足，黄色表示同级缺条件。↑ 表示仓库可改善，不一定达标。</p></details>}</div>
         <div className="daily-shortcuts"><button disabled={pending} aria-pressed={inventorySelection?.tab==='gaps'} onClick={()=>inventorySelection?.tab==='gaps'?setInventorySelection(null):openInventory({tab:'gaps'})}>缺口明细</button>
-          <button className="primary" disabled={pending||!roles} onClick={async()=>{if(await refreshSnapshot())setWishlistAccount(accountId)}}>需求清单</button></div>
+          <button className="primary" disabled={pending||!roles} onClick={async()=>{if(await refreshSnapshot())setWishlistAccount(accountId)}}>需求清单</button>
+          <button disabled={pending} aria-pressed={inventorySelection?.tab==='history'} onClick={()=>inventorySelection?.tab==='history'?setInventorySelection(null):openInventory({tab:'history'})}>操作记录</button></div>
         {overflow && <nav className="matrix-jumps" aria-label="矩阵定位">
           <button onClick={() => jumpTo('roles')}>角色列</button>
           <button onClick={() => jumpTo('drops')}>掉落列</button>
@@ -508,19 +511,24 @@ function App() {
         <tbody>{workspace.slots.map(slot => <tr key={slot.key}><th scope="row">{slot.name}</th>{matrix!.characters.map(c => {
           const cell = matrix!.cells[c.id][slot.key];
           const equipment = cell.equipment;
-          const status = cell.status === 'met' ? (account.comparison_mode === 'combined' ? '完全达标' : '已达标') : cell.status === 'grade_met' ? '仅品级达标' : cell.status === 'unset' ? (cell.reasons.includes('待识别')?'待识别':'目标待设置') : equipment ? (account.comparison_mode === 'combined' ? '品级不足' : '待提升') : '空缺';
+          const state=cell.status==='gap'&&equipment&&equipment.actual_grade!=null&&equipment.actual_grade===account.target_grade?'grade_met':cell.status
+          const reasons=cell.reasons.flatMap(x=>x!=='待识别'?[x]:equipment?.actual_grade==null?[]:[
+            ...(equipment.socket_applicable&&equipment.has_constitution_socket==null?['孔待核实']:[]),
+            ...(equipment.green_stats_ok==null?['绿字待核实']:[])
+          ])
+          const status = state === 'met' ? (account.comparison_mode !== 'grade' ? '完全达标' : '已达标') : state === 'grade_met' ? '仅品级达标' : state === 'unset' ? (cell.reasons.includes('待识别')?'':'目标待设置') : equipment ? (account.comparison_mode !== 'grade' ? '品级不足' : '待提升') : '空缺';
           const refine = equipment && cell.raw ? `精${cell.raw.nStrengthLevel}/${cell.raw.nMaxStrengthLevel}` : '';
-          const detail = [equipment?.name, refine, equipment && (equipment.actual_grade==null?"品级待识别":`${equipment.actual_grade} 品`), equipment && socketSummary(equipment), equipment && workspace.cycles.find(cycle=>cycle.id===equipment.cycle_origin_id)?.name, status, ...cell.reasons, equipment?.note].filter(Boolean).join('；');
+          const detail = [equipment?.name, refine, equipment && (equipment.actual_grade==null?"品级待识别":`${equipment.actual_grade} 品`), equipment && socketSummary(equipment), equipment && workspace.cycles.find(cycle=>cycle.id===equipment.cycle_origin_id)?.name, status, ...reasons.filter(x=>x!==status), equipment?.note].filter(Boolean).join('；');
           const better=improved.has(cell);
           const edit = { character: c, slot: slot.key, slotName: slot.name, cell };
-          return <td key={c.id} className={`cell-${cell.status==='gap'&&equipment?.actual_grade===account.target_grade?'grade_met':cell.status}`}><div className="cell-actions"><button className="equipment-cell" disabled={pending||!equipment} aria-label={`${c.name} ${slot.name}`} aria-description={detail} title={detail} onClick={() => equipment&&setEditing(edit)}>
+          return <td key={c.id} className={`cell-${state}`}><div className="cell-actions"><button className="equipment-cell" disabled={pending||!equipment} aria-label={`${c.name} ${slot.name}`} aria-description={detail} title={detail} onClick={() => equipment&&setEditing(edit)}>
             <strong>{equipment ? equipment.actual_grade==null?'待识别':cell.label : c.imported?'空位':'—'}</strong>
             {equipment?.name && <span className="gear-name">{equipment.name}</span>}
-            {equipment&&cell.status!=='met'&&account.target_grade!=null&&<small className="cell-reason">{cell.reasons.map(x=>x.replace('同品级缺体质孔','缺孔').replace('同品级绿字未达标','绿字未达标')).join('、')}</small>}
+            {equipment&&state!=='met'&&account.target_grade!=null&&reasons.length>0&&<small className="cell-reason">{reasons.map(x=>x.replace('同品级缺体质孔','缺孔').replace('同品级绿字未达标','绿字未达标')).join('、')}</small>}
             {refine && <span className="gear-refine">{refine}</span>}
-            {!better && cell.status === 'grade_met' && <span aria-hidden="true">△</span>}
-            {!better && cell.status === 'gap' && <span aria-hidden="true">!</span>}
-          </button>{better && <button className="upgrade" disabled={pending} title="查看可改善的库存 · 仅备忘" aria-label={`${c.name} ${slot.name} 查看可改善库存`} onClick={() => openInventory({tab:'gaps',person:c.id,slot:slot.key})}>
+            {!better && state === 'grade_met' && <span aria-hidden="true">△</span>}
+            {!better && state === 'gap' && <span aria-hidden="true">!</span>}
+          </button>{better && <button className="upgrade" disabled={pending} title="查看可改善的库存 · 仅备忘" aria-label={`${c.name} ${slot.name} 查看可改善库存`} onClick={e=>{origin.current={button:e.currentTarget,left:scrollRef.current?.scrollLeft??0};openInventory({tab:'gaps',person:c.id,slot:slot.key})}}>
             <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M7 14V2M2 7l5-5 5 5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>}</div></td>;
         })}{stockColumns.flatMap(([key, label, addLabel]) => {
@@ -541,7 +549,7 @@ function App() {
               <span className="stock-main">{item.label}{(key==='warehouse'||item.quantity>1)&&' ×'+item.quantity}</span>
               {item.equipment.name&&<small className="stock-name">{item.equipment.name}</small>}
               {slot.key === 'ring1' && number === 1 && <small>两格通用</small>}
-            </button>{key==='drops'&&item.quantity>1&&<button className="stock-quick" disabled={pending} aria-label={`入库1件${slot.name}掉落配置${number}`} onClick={()=>quickTransferDrop(item,run,undefined,1)}>入库 1 件</button>}{key === 'drops' && <button className="stock-quick" disabled={pending} aria-label={`一键入库${slot.name}掉落配置${number}`} onClick={() => quickTransferDrop(item, run)}>{item.quantity===1?'入库':'全部入库'}</button>}</div> :
+            </button>{key === 'drops' && <button className="stock-quick" title={stockChange(byConfig.get(item.config_id)?.quantity??0,item)} disabled={pending} aria-label={`一键入库${slot.name}掉落配置${number}`} onClick={() => quickTransferDrop(item, run,data.daily!.warehouse)}> {item.quantity===1?'入库':'全部入库'}{byConfig.has(item.config_id)&&<small className="merge-target">{stockChange(byConfig.get(item.config_id)?.quantity??0,item)}</small>}</button>}</div> :
             add ? <button className={`stock-entry${grade !== null ? ' stock-empty-grade' : ''}`} aria-label={`${slot.name}：${addLabel}${grade !== null ? ` ${grade} 品` : ''}`} disabled={pending || !cycleId} onClick={() => { setError(''); setInventoryDialog({ kind: 'add', target: key, equipmentType, grade: grade ?? undefined, requestId: newRequestId() }); }}><span aria-hidden="true">＋</span></button> : null}
           </td>;
           });
@@ -551,7 +559,15 @@ function App() {
     {account && wishlistAccount===accountId&&<Modal title="装备需求清单" wide busy={pending} close={()=>setWishlistAccount('')}>
        <Wishlist data={data} refresh={refreshSnapshot} pending={pending} error={snapshotError}/>
     </Modal>}
-    {account && <InventoryWorkspace invalidDraft={invalidDraft} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
+    {account && <InventoryWorkspace onReturn={()=>{
+      setInventorySelection(null)
+      const saved=origin.current
+      requestAnimationFrame(()=>{
+        if(scrollRef.current&&saved)scrollRef.current.scrollLeft=saved.left
+        const target=saved?.button.isConnected?saved.button:scrollRef.current
+        target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest',inline:'nearest'})
+      })
+    }} invalidDraft={invalidDraft} key={accountId} data={data} run={run} pending={pending} error={error} selection={inventorySelection} setSelection={setInventorySelection} dialog={inventoryDialog} setDialog={setInventoryDialog}/> }
     <footer>数据保存在应用的 data 目录 · 无需游戏连接<span>v{buildVersion}</span></footer>
     {panel && <Modal title={peoplePanel ? '账号与角色' : panel === 'data' ? '数据与备份' : '设置'} close={closePanel} wide={peoplePanel || panel === 'sources'} busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}

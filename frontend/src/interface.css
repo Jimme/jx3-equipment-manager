@@ -153,3 +153,37 @@ dialog .reset-toggle input[type=checkbox]:checked {background:#10775d}
 .people-grid .entity-row:has(.select-account) { align-items:center }
 .people-grid .subform .dialog-actions .primary { order:2 }
 .people-grid .subform .dialog-actions [value=continue] { order:1 }
+
+.daily-heading:empty { display:none }
+.daily-shortcuts { flex-wrap:wrap }
+.stock-detail { width:max-content; max-width:100% }
+.stock-detail :is(td,th) { text-align:left; padding:7px 10px }
+.stock-detail .check { justify-content:center }
+.inline-transfer { padding:10px; border-radius:8px; background:#eff8f5; white-space:normal }
+.inline-transfer fieldset { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+.inline-transfer .dialog-actions { margin:0 0 0 auto; padding:0 }
+.inline-transfer input { width:76px }
+.inline-transfer .hint { flex-basis:100%; margin:0 }
+.inline-transfer .transfer-preview { padding:6px; margin:0; font-weight:600 }
+.match-info { display:inline-block; margin-left:10px }
+.match-info[open] { display:block; margin:4px 0 }
+.people-grid .select-account { flex-wrap:wrap }
+.people-grid .select-account small:last-child { color:#48685d; font-weight:400 }
+@media(min-width:960px){
+ .people-grid .subform[data-create-role=true] { display:grid; grid-template-columns:minmax(100px,1fr) auto; align-items:end; gap:8px }
+ .people-grid .subform[data-create-role=true]>:is(h3,details) { grid-column:1/-1; margin:0 }
+ .people-grid .subform[data-create-role=true]>details { grid-row:3 }
+ .people-grid .subform[data-create-role=true] .dialog-actions { margin:0; padding:0; position:static }
+}
+@media(max-width:720px){
+ .people-grid section:has(.compact-account) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px }
+ .people-grid section:has(.compact-account)>:not(.compact-account,.active-accounts) { grid-column:1/-1 }
+ .people-grid .people-heading { grid-row:1 }
+ .people-grid .compact-account { grid-row:2; font-size:0; gap:0 }
+ .compact-account select { font-size:14px; width:100% }
+ .compact-account~.active-accounts { grid-row:2; max-width:45vw }
+ .compact-account~.active-accounts .select-account { display:none }
+ .compact-account~.active-accounts:has(details[open]) { grid-row:3; grid-column:1/-1; max-width:none }
+}
+
+.stock-quick .merge-target { display:block; font-size:11px; font-variant-numeric:tabular-nums }

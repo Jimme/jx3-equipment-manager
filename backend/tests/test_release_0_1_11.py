@@ -75,9 +75,10 @@ def test_used_and_legacy_empty_roles_are_not_permanently_deleted(client, setup):
 def test_drop_batch_transfer_is_atomic_owned_and_replayable(client, setup):
     first, _ = add(client, setup, 'drops', quantity=3)
     second, _ = add(client, setup, 'drops', quantity=2, actual_grade=1200)
-    add(client, setup, quantity=4)
+    stock,_ = add(client, setup, quantity=4)
     url = path(setup) + '/drops/batch-transfer'
     body = {'request_id': identifier(), 'rows': [{'id': item['id'], 'expected_version': item['version']} for item in (first, second)]}
+    body['rows'][0]['expected_stock'] = {k:stock[k] for k in ('id','version','quantity')}
     stale = copy.deepcopy(body); stale['rows'][1]['expected_version'] += 1
     assert client.post(url, json=stale).status_code == 409
     assert sum(row['quantity'] for row in daily(client, setup)['drops']) == 5
@@ -96,9 +97,11 @@ def test_drop_batch_transfer_is_atomic_owned_and_replayable(client, setup):
 def test_drop_batch_overflow_rolls_back_earlier_rows(client, setup):
     first, _ = add(client, setup, 'drops', quantity=3)
     second, _ = add(client, setup, 'drops', quantity=1, actual_grade=1200)
-    add(client, setup, quantity=2147483647, actual_grade=1200)
+    stock, _ = add(client, setup, quantity=2147483647, actual_grade=1200)
     response = client.post(path(setup) + '/drops/batch-transfer', json={'request_id': identifier(),
-        'rows': [{'id': item['id'], 'expected_version': item['version']} for item in (first, second)]})
+        'rows': [{'id': item['id'], 'expected_version': item['version'],
+                  'expected_stock': {k:stock[k] for k in ('id','version','quantity')} if item == second else None}
+                 for item in (first, second)]})
     assert response.status_code == 422
     state = daily(client, setup)
     assert len(state['drops']) == 2 and len(state['warehouse']) == 1

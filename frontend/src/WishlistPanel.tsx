@@ -1,5 +1,5 @@
 import './wishlist.css';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { allocate, characterLabels, requirements, shareText, type Format, type Rule } from './wishlist';
 import type { Data } from './types';
 
@@ -21,7 +21,11 @@ export function Wishlist({ data, refresh, pending, error }: {
   const [saved, setSaved] = useState(() => readRules(key));
   const [failed, setFailed] = useState(false);
   const [uniform, setUniform] = useState(defaults);
-  const [ids, setIds] = useState(() => people.map(p => p.id));
+  const [ids, setIds] = useState(() => people.filter(p=>p.imported).map(p => p.id));
+  useEffect(()=>{
+    const active=new Set(data.matrix!.characters.map(p=>p.id))
+    setIds(old=>old.every(id=>active.has(id))?old:old.filter(id=>active.has(id)))
+  },[data.matrix])
   const [waive, setWaive] = useState(true);
   const [stock, setStock] = useState(true);
   const [drops, setDrops] = useState(false);
@@ -33,11 +37,12 @@ export function Wishlist({ data, refresh, pending, error }: {
   const rule = (id: string) => saved[id] ?? defaults;
   const valid = (r:Rule) => Number.isInteger(r.grade) && r.grade>0 && r.grade<=2147483647;
   const selected = people.filter(p => ids.includes(p.id));
-  const missing = selected.filter(p => !valid(rule(p.id)));
-  const blocked = pending ? '正在更新…' : error || (!selected.length ? '请先选择角色' :
+  const absent=selected.filter(p=>!p.imported).length
+  const missing = selected.filter(p => p.imported&&!valid(rule(p.id)));
+  const blocked = pending ? '正在更新…' : error || (!people.some(p=>p.imported)?'请先用茗伊码导入角色装备':!selected.length ? '请先选择角色' : absent===selected.length?'所选角色均未导入，请先导入装备':
     missing.length ? missing.map(p => p.name).join('、') + ' 请设置有效品级' : '');
   const { rules, needs, unknown } = useMemo(() => {
-    const rules = Object.fromEntries(selected.filter(p => valid(rule(p.id))).map(p => [p.id, rule(p.id)]));
+    const rules = Object.fromEntries(selected.filter(p => !p.imported||valid(rule(p.id))).map(p => [p.id, rule(p.id)]));
     const unknown:string[]=[];return { rules, needs: requirements(data, rules, waive, unknown), unknown };
   }, [data.matrix, data.workspace, data.cycleId, ids, saved, waive]);
   const active = useMemo(() => needs.filter(n => !excluded.includes(n.id)), [needs, excluded]);
@@ -92,9 +97,9 @@ export function Wishlist({ data, refresh, pending, error }: {
       {people.length > 1 && <div className="wish-row wish-all"><span>统一 {selected.length} 人</span>{fields('统一', uniform, setUniform)}
         <button title="应用到已选角色" disabled={!valid(uniform) || !selected.length}
           onClick={() => save({ ...saved, ...Object.fromEntries(selected.map(p => [p.id, uniform])) })}>应用到 {selected.length} 人</button></div>}
-      {people.map(({ id, name }) => <div key={id} className="wish-row" data-invalid={ids.includes(id) && !valid(rule(id))}>
+      {people.map(({ id, name, imported }) => <div key={id} className="wish-row" data-invalid={ids.includes(id) && !valid(rule(id))}>
         <div><label className="check"><input type="checkbox" checked={ids.includes(id)}
-          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label><small>{ids.includes(id)&&!valid(rule(id))?'请填写有效品级':saved[id]?'自定义':'跟随目标'}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}{saved[id]&&<button aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])}>恢复默认</button>}</div>
+          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/>{name}</label><small>{!imported?'未导入':ids.includes(id)&&!valid(rule(id))?'请填写有效品级':saved[id]?'自定义':'跟随目标'}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选此人</button>}{saved[id]&&<button aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])}>恢复默认</button>}</div>
         {fields(name, rule(id), r => save({ ...saved, [id]:r }))}
         <strong>{!blocked && rules[id] ? remaining.filter(n => n.character === id).length || (unknown.some(x=>x.startsWith(name+'·')||x===name+'未导入')?'待核实':0) : '—'}</strong>
       </div>)}
@@ -111,7 +116,7 @@ export function Wishlist({ data, refresh, pending, error }: {
         <label className="check"><input type="checkbox" checked={short} onChange={e => setShort(e.target.checked)}/>精简</label>
       </div>
       {blocked ? <p role="status">{blocked}</p> : <>
-        <small>穿戴缺 {needs.length} · 排除 {skipped} · 抵扣 {matches.size} · 仍需 {remaining.length} · 待核实 {unknown.length} 项</small><small>已选 {selected.length} 人 · {stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、'):'不抵扣'} · {waive?'高品级免孔和绿字':'高品级同样检查所选条件'}</small>
+        <small>穿戴缺 {needs.length} · 排除 {skipped} · 抵扣 {matches.size} · 仍需 {remaining.length} · 待判 {unknown.filter(x=>!x.endsWith("未导入")).length} 个部位 · 未导入 {absent} 人</small><small>已选 {selected.length} 人 · {stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、'):'不抵扣'} · {waive?'高品级免孔和绿字':'高品级同样检查所选条件'}</small>
         {unknown.length>0&&<p role="status">未计入 · {unknown.join("、")}</p>}
         <textarea readOnly ref={preview} rows={8} aria-label="待复制清单" value={text}/>
 

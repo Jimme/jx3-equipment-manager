@@ -65,7 +65,7 @@ export function People({ data, run, selectAccount, onDirty, targetDirty, addChar
   const archivedAccounts = data.workspace.accounts.filter(a => a.archived);
   const characters = data.characters.filter(c => !c.archived);
   const removed = data.characters.filter(c => c.archived);
-  const accountRow = (a: Account) => <div className="entity-row" data-current={a.id===data.accountId} key={a.id}><button className="select-account" aria-pressed={a.id===data.accountId} disabled={a.archived} onClick={()=>void switchAccount(a.id)}>{a.name}{a.id===data.accountId&&<small>当前账号</small>}</button>
+  const accountRow = (a: Account) => <div className="entity-row" data-current={a.id===data.accountId} key={a.id}><button className="select-account" aria-pressed={a.id===data.accountId} disabled={a.archived} onClick={()=>void switchAccount(a.id)}>{a.name}{a.id===data.accountId&&<small>当前账号</small>}<small aria-hidden="true">{a.role_count??0} 人{!!a.archived_count&&' · 归档 '+a.archived_count}</small></button>
     <button onClick={() => edit('account', a)}>编辑</button>
     <details><summary>更多</summary><button onClick={() => archive(a, 'account')}>{a.archived ? '恢复' : '归档'}</button>{!a.can_delete
     ?<small>已有角色或业务设置，仅支持归档和恢复</small>
@@ -79,7 +79,7 @@ export function People({ data, run, selectAccount, onDirty, targetDirty, addChar
   const characterRow = (c: Character) => <div className="entity-row" key={c.id} data-person={c.id} tabIndex={-1}><span>{display(c)}</span><button onClick={() => edit('character', c)}>编辑</button><details><summary>更多</summary><button onClick={() => archive(c, 'character')}>{c.archived ? '恢复角色' : '归档角色'}</button>{!c.history_complete||c.raid_10||c.raid_25pt||c.raid_25yx||(c.raid_extra&&c.raid_extra!=='[]')||data.matrix?.characters.some(x=>x.id===c.id&&x.imported)
     ?<small>已有记录或历史不完整，仅支持归档和恢复</small>
     :<button className="danger" onClick={()=>removeEmpty(c, 'character')}>删除空角色</button>}</details></div>;
-  const form = formOpen && <form className="subform" onSubmit={e => { e.preventDefault();
+  const form = formOpen && <form className="subform" data-create-role={kind==='character'&&!entity} onSubmit={e => { e.preventDefault();
       if(!name.trim()||owner!==data.accountId)return;
       const creatingAccount=kind==='account'&&!entity;
       if(creatingAccount && targetDirty && !confirm('目标品级尚未应用，放弃修改并创建、切换账号？'))return;
@@ -101,7 +101,7 @@ export function People({ data, run, selectAccount, onDirty, targetDirty, addChar
       if(again){setContinueFor(owner);return}
       if(id)requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-person="'+CSS.escape(id)+'"]')?.focus())
     }, !creatingAccount); }}>
-      <h3>{entity ? '编辑' : '添加'}{kind === 'account' ? '账号' : `角色 · ${data.matrix?.account.name ?? ''}`}</h3>
+      <h3>{entity ? '编辑' : '添加'}{kind === 'account' ? '账号' : '角色'}</h3>
       {entity && <button type="button" onClick={() => void run(async () => {
         const values = kind === 'account' ? (await api<{accounts: Account[]}>('/workspace')).accounts : await api<Character[]>(`/accounts/${data.accountId}/characters`);
         const found = values.find(value => value.id === entity.id);
