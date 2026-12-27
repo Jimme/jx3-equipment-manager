@@ -56,6 +56,9 @@ class Item(Strict):
 
 
 class Fix(Strict):
+    quality: Literal['orange','normal'] | None = None
+    origin: str | None = None
+    special: Literal[True] | None = None
     base: Nat | None = None
     refine: Nat | None = None
     enchant: Nat | None = None
@@ -161,6 +164,7 @@ def build(raw, old, cycle, facts):
                     fix.pop('hole',None)
             if item['dwPermanentEnchantID']!=before['raw']['dwPermanentEnchantID']:
                 fix.pop('enchant',None)
+                fix.pop('special',None)
         rows[slot]=dict(raw=item,origin=before['origin'] if same else cycle,facts=data,fix=fix)
     return rows
 
@@ -169,7 +173,7 @@ def plus(parts):
     return None if None in parts else sum(parts)
 
 
-def view(rows, rules, cycles, account):
+def view(rows, rules, cycles, account, active_cycle=None):
     levels=[]
     nominal=[]
     parts={}
@@ -247,15 +251,38 @@ def view(rows, rules, cycles, account):
             else:
                 total+=value
         grade,green=d.get('grade'),d.get('green')
-        needed=socket_required(slot,cycles.get(row['origin'],''))
+        origin=fix.get('origin',row['origin'])
+        needed=socket_required(slot,cycles.get(origin,''))
         comparison=compare(grade,socket,green,account.target_grade,account.comparison_mode,needed)
         if grade is None and account.target_grade is not None:
             comparison=dict(status='unset',reasons=['待识别'])
         equip=dict(id=str(item['dwTabIndex']),name=d.get('name',''),actual_grade=grade,green_stats_ok=green,
-                   equipment_type=equipment_type(slot),cycle_origin_id=row['origin'],has_constitution_socket=socket,
+                   equipment_type=equipment_type(slot),cycle_origin_id=origin,has_constitution_socket=socket,
                    socket_applicable=needed,short_label=str(grade or '?'),note='',base_constitution_override=None,
                    catalog_constitution=base)
         text=label(str(grade),socket,green,needed) if grade else '?'
+        if slot=='pendant':
+            quality=fix.get('quality',d.get('quality'))
+            current=False if quality=='normal' or (fix.get('origin') and origin!=active_cycle) else (
+                True if quality=='orange' and fix.get('origin') and origin==active_cycle else None)
+            target=account.target_grade
+            if current is not False and target:
+                waived=compare(target,socket,green,target,account.comparison_mode,needed)
+                if current:
+                    comparison=waived
+                    comparison['reasons']=[x.replace('同品级','本期橙坠') for x in comparison['reasons']]
+                elif comparison['status']!=waived['status']:
+                    if comparison['status'] in ('grade_met','gap') and waived['status'] in ('grade_met','gap'):
+                        comparison=waived
+                    else:
+                        comparison=dict(status='unset',reasons=['待识别','核实腰坠品质与所属周期'])
+            text=('本期橙 ' if current else '橙 ' if quality=='orange' else '')+text
+            equip['worn']=dict(quality=quality,current=current,origin=fix.get('origin'),special=bool(fix.get('special')),
+                level=n,base=base,gain=refine,enchant=enchant,stone=stone,holes=max(1,len(indices)) if socket else 0,
+                effects=[STONES[gems[i]] if i<len(gems) and gems[i] and item['aDiamondEnchant'][i]!=6214 else None
+                         for i in indices] if socket else [])
+            if socket and not indices and stone:
+                equip['worn']['effects']=[stone]
         automatic={'基础':auto_base,'精炼':auto_refine,'附魔':auto_enchant}
         conflicts=[f'{k} · 手填 {values[k]} / 自动 {v}' for k,v in automatic.items() if v is not None and values[k]!=v]
         if h and d.get('socket') is not None and (socket!=d['socket'] or
@@ -278,15 +305,21 @@ def context(db):
     return cycle,rules,cycles
 
 
+def undo_info(rows,previous):
+    old=json.loads(previous)
+    return dict(first=not old, slots=[name for slot,name in SLOTS if rows.get(slot)!=old.get(slot)])
+
+
 def matrix(db, account, chars):
-    _,rules,cycles=context(db)
+    active_cycle,rules,cycles=context(db)
     records={r.character_id:r for r in db.scalars(select(Loadout).where(Loadout.character_id.in_([c.id for c in chars])))}
     result={}
     for c in chars:
         rec=records.get(c.id)
         rows=json.loads(rec.current) if rec else {}
-        result[c.id]=dict(**view(rows,rules,cycles,account),version=rec.version if rec else 0,
-                          imported=bool(rows),canUndo=bool(rec and rec.previous),updated=rec.updated if rec else '')
+        result[c.id]=dict(**view(rows,rules,cycles,account,active_cycle),version=rec.version if rec else 0,
+                          imported=bool(rows),canUndo=bool(rec and rec.previous),
+                          undoInfo=undo_info(rows,rec.previous) if rec and rec.previous else None,updated=rec.updated if rec else '')
     return result
 
 
@@ -370,6 +403,8 @@ def create_router(engine, DB, WRITE):
             check(not fix.hole or (not slot.startswith('ring') and
                   (not fix.hole.isdigit() or int(fix.hole)<=len(raw['aDiamondEnchant']))),'孔序无效')
             check(fix.enchant is None or raw['dwPermanentEnchantID'],'无永久附魔')
+            check(slot=='pendant' or not (fix.quality or fix.origin or fix.special),'仅腰坠可填比较资料')
+            check(fix.origin is None or fix.origin in draft['rules']['exempt'],'无效的所属周期')
             rows[slot]['fix']=fix.model_dump(exclude_none=True)
         return draft,account,rec,rows
 
@@ -378,8 +413,8 @@ def create_router(engine, DB, WRITE):
         old=json.loads(draft['current'])
         changed=[k for k,r in rows.items() if r!=old.get(k)]
         replaced=any(k not in old or old[k]['raw']!=row['raw'] for k,row in rows.items())
-        _,rules,cycles=context(db)
-        return dict(**view(rows,rules,cycles,account),token=token,changed=changed,
+        active_cycle,rules,cycles=context(db)
+        return dict(**view(rows,rules,cycles,account,active_cycle),token=token,changed=changed,
                     replaced=replaced,warnings=draft['warnings'],**draft['stats'])
 
     @router.post(path+'/preview')
@@ -404,6 +439,10 @@ def create_router(engine, DB, WRITE):
             if facts_lib.compatible(code,value,needed[code]):
                 cached[code]=value
         hits={k for k,v in cached.items() if not facts_lib.missing(v)}
+        if body.refresh and 'pendant' in raw and body.refresh in ('all','pendant'):
+            idx = raw['pendant']['dwTabIndex']
+            if not cached.get(key(8,idx),{}).get('quality'):
+                hits.discard(key(8,idx))
         queried,errors={},[]
         stats=dict(lookups=0,requests=0,cooling=0,shared=0)
         if needed and body.online and catalog.enabled():
@@ -495,7 +534,7 @@ def create_router(engine, DB, WRITE):
 
     @router.get('/library')
     def library(db=DB):
-        data=[dict(key=r.key,updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact),size=len(r.value.encode()))
+        data=[dict(key=r.key,updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact)+(['腰坠品质'] if fact.get('subtype')==7 and not fact.get('quality') else []),size=len(r.value.encode()))
               for r in db.scalars(select(LocalFact).order_by(LocalFact.updated.desc()))] if load_allowed() else []
         return dict(enabled=load_allowed(),online=catalog.enabled(),data=data)
 
@@ -552,6 +591,8 @@ def validate_snapshots(tables):
             for slot,r in rows.items():
                 check(set(r)=={'raw','facts','fix','origin'} and r['origin'] in cycles and r['raw']==expected[slot])
                 fix=Fix.model_validate(r['fix'])
+                check(slot=='pendant' or not (fix.quality or fix.origin or fix.special))
+                check(fix.origin is None or fix.origin in cycles)
                 check(fix.model_dump(exclude_none=True)==r['fix'])
                 check(not fix.hole or (not slot.startswith('ring') and
                       (not fix.hole.isdigit() or int(fix.hole)<=len(r['raw']['aDiamondEnchant']))))
@@ -567,6 +608,7 @@ def validate_snapshots(tables):
                         for a,t,c,p in v['effects']:
                             check(type(a) is int and a>=0 and all(x is None or type(x) is int for x in (t,c,p)))
                     else:
+                        check(v.get('quality') in (None,'orange','normal'))
                         check(v['subtype']==SUB.index(equipment_type(slot)) and type(v['grade']) is int and v['grade']>0)
                         check(all(v.get(f) is None or type(v[f]) is bool for f in ('green','socket')))
                         check(v.get('holes') is None or isinstance(v['holes'],list) and len(v['holes'])<=3)

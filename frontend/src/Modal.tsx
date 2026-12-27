@@ -4,8 +4,8 @@ import { RecoveryNotice } from './RecoveryNotice';
 // Only command menus share a group. Inspection disclosures can stay open together.
 export function useActionMenus(){
   useEffect(()=>{
-    const active=(scope:Element)=>Array.from(scope.querySelectorAll<HTMLDetailsElement>('details[open]'))
-      .filter(d=>d.querySelector(':scope > summary')?.textContent?.match(/^(更多|更多操作|管理缓存)$/)&&d.getClientRects().length)
+    const active=(scope:Element)=>Array.from(scope.querySelectorAll<HTMLDetailsElement>('details[data-actions][open]'))
+      .filter(d=>d.getClientRects().length)
     function toggle(e:Event){
       const node=e.target
       if(!(node instanceof HTMLDetailsElement)||!node.open)return
@@ -14,6 +14,7 @@ export function useActionMenus(){
     }
     function escape(e:KeyboardEvent){
       if(e.key!=='Escape'||e.isComposing||e.repeat)return
+      if(document.querySelector('.confirm-risk[open]'))return
       const scope=document.querySelector('dialog[open]')??document.body
       const menu=active(scope).at(-1)
       if(!menu)return
@@ -54,4 +55,31 @@ export function Modal({ title, close, children, wide = false, compact = false, b
     <RecoveryNotice/>
     {children}
   </dialog>;
+}
+
+
+export function confirmRisk(message:string){
+  return new Promise<boolean>(resolve=>{
+    const dialog=document.createElement('dialog')
+    dialog.className='confirm-risk'
+    dialog.setAttribute('aria-label','确认操作')
+    const note=document.createElement('p')
+    note.textContent=message
+    dialog.append(note)
+    function button(label:string,ok:boolean){
+      const el=document.createElement('button')
+      el.type='button'
+      el.textContent=label
+      el.autofocus=!ok
+      if(ok)el.className='danger'
+      el.onclick=()=>dialog.close(ok?'yes':'no')
+      dialog.append(el)
+    }
+    button('取消',false)
+    button('确认操作',true)
+    dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='yes')}
+    dialog.onkeydown=e=>{if(e.isComposing||e.repeat)e.preventDefault()}
+    document.body.append(dialog)
+    dialog.showModal()
+  })
 }

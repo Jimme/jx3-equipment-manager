@@ -128,6 +128,48 @@ def finish_operation(session, account_id, operation, entity_id, payload, fingerp
     return result
 
 
+def pendant_upgrade(worn, item):
+    """Default comparison. Only definite gains belong in matrix recommendations."""
+    candidate = item['equipment']
+    facts = json.loads(candidate.get('pendant') or '{}')
+    old = worn.get('worn') or {}
+    if old.get('quality') == facts.get('quality') == 'normal':
+        return None
+    if not old.get('quality') or not facts.get('quality'):
+        return False
+    base = candidate['base_constitution_override']
+    if base is None:
+        base = candidate['catalog_constitution']
+    if base is None or old['base'] is None or old['gain'] is None or old['level']>8:
+        return False
+    level = old['level']
+    if level and 'limit' not in facts and facts.get('level') != level:
+        return False
+    n = min(level, facts.get('limit', level))
+    gain = facts['gain'] if facts.get('level') == n else (base*n*(7+3*n)+1000)//2000
+    effects = old['effects']
+    count = facts.get('holes', 1) if candidate['has_constitution_socket'] else 0
+    if candidate['has_constitution_socket'] is None or old['stone'] is None:
+        return False
+    if count and (not effects or None in effects or (len(effects)<count and len(set(effects))!=1)):
+        return False
+    stone = sum(effects[:count]) + max(0,count-len(effects))*(effects[0] if count else 0)
+    delta = base+gain+stone-old['base']-old['gain']-old['stone']
+    if old.get('special') or facts.get('special'):
+        ench = item['choices']['enchant']
+        value = 0 if ench['state']=='none' else ench['constitution']
+        if value is None or old['enchant'] is None:
+            return False
+        delta += value-old['enchant']
+    def flags(e):
+        return [e['green_stats_ok'], e['has_constitution_socket'] if e['socket_applicable'] else True]
+    pairs = list(zip(flags(worn),flags(candidate)))
+    if any(a is None or b is None for a,b in pairs):
+        return False
+    return delta>=0 and all(a is False or b is True for a,b in pairs) and (
+        delta>0 or any(a is False and b is True for a,b in pairs))
+
+
 def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=True, gaps_only=False):
     account = active_account(session, account_id)
     warehouse = [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
@@ -164,6 +206,7 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
         if item['quantity'] > 0:
             candidates_by_type[equipment['equipment_type']].append((item['id'], equipment))
 
+    by_id = {item['id']:item for item in warehouse}
     names = set()
     for character in characters:
         display = character.name
@@ -185,6 +228,16 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
                         continue
                     if any(old is False and new is True for old, new in zip(conditions(e), conditions(candidate))):
                         tradeoffs.append(key)
+            if slot=='pendant':
+                for key,candidate in candidates_by_type['pendant']:
+                    decision = pendant_upgrade(e, by_id[key])
+                    if decision is None:
+                        continue
+                    if key in candidates:
+                        candidates.remove(key)
+                    if key in tradeoffs:
+                        tradeoffs.remove(key)
+                    (candidates if decision else tradeoffs).append(key)
             gaps.append(dict(character_id=character.id,character_name=display,slot=slot,slot_name=slot_name,
                              current_label=cell['label'],actual_grade=e['actual_grade'],expected_version=0,
                              target_grade=account.target_grade,status=cell['status'],reasons=cell['reasons'],candidate_ids=candidates, tradeoff_ids=tradeoffs))

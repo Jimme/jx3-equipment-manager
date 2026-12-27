@@ -5,7 +5,8 @@ import type { Run } from './types';
 export const RunContext = createContext<Run | null>(null);
 
 function operationName(path: string, method: string) {
-  if (path.endsWith('/undo')) return '撤销并恢复';
+  if (path.endsWith('/outfit/undo')) return '撤销角色整套导入及后续补值';
+  if (path.endsWith('/undo')) return '撤销库存或掉落操作';
   if (path.endsWith('/outfit/apply')) return '整套导入或资料保存'
   if (path.endsWith('/apply')) return '确认替换'
   if (path.endsWith('/drops/clear')) return '清空掉落';

@@ -1,3 +1,4 @@
+import {confirmRisk} from './Modal'
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { api, optionalInteger } from './api';
 import type { Account, Character, Data, Run } from './types';
@@ -56,8 +57,8 @@ export function People({ data, run, selectAccount, onDirty, targetDirty, addChar
     const path = target === 'account' ? `/accounts/${value.id}` : `/accounts/${data.accountId}/characters/${value.id}`;
     void run(async () => { await api(path, 'PATCH', { request_id: requestId(), expected_version: value.version, archived: !value.archived }); setFormOpen(false); }, value.archived ? '已恢复' : target === 'account' ? '已归档账号' : '已归档角色，记录已保留');
   }
-  function removeEmpty(value: Account | Character, target: 'account' | 'character') {
-    if (!discard(value.id===data.accountId,`永久删除误建空${target === 'account' ? '账号' : '角色'}「${display(value)}」？有业务或不完整历史的记录会被拒绝，可改用归档。`)) return;
+  async function removeEmpty(value: Account | Character, target: 'account' | 'character') {
+    if (!await confirmRisk(`永久删除误建空${target === 'account' ? '账号' : '角色'}「${display(value)}」？有业务或不完整历史的记录会被拒绝，可改用归档。删除后不可撤销。${dirty?"未保存的名称或排序会丢弃。":""}${targetDirty&&value.id===data.accountId?"未应用目标会丢弃。":""}`)) return;
     const path = target === 'account' ? `/accounts/${value.id}` : `/accounts/${data.accountId}/characters/${value.id}`;
     void run(async () => {await api(`${path}?expected_version=${value.version}`, 'DELETE', { request_id: requestId() });setFormOpen(false);setOperationId(requestId())}, '空记录已删除');
   }
@@ -67,17 +68,18 @@ export function People({ data, run, selectAccount, onDirty, targetDirty, addChar
   const removed = data.characters.filter(c => c.archived);
   const accountRow = (a: Account) => <div className="entity-row" data-current={a.id===data.accountId} key={a.id}><button className="select-account" aria-pressed={a.id===data.accountId} disabled={a.archived} onClick={()=>void switchAccount(a.id)}>{a.name}{a.id===data.accountId&&<small>当前账号</small>}<small aria-hidden="true">{a.role_count??0} 人{!!a.archived_count&&' · 归档 '+a.archived_count}</small></button>
     <button onClick={() => edit('account', a)}>编辑</button>
-    <details><summary aria-label={a.name+" 更多"}>更多</summary><button onClick={() => archive(a, 'account')}>{a.archived ? '恢复' : '归档'}</button>{!a.can_delete
+    <details data-actions><summary aria-label={a.name+" 更多"}>更多</summary><button onClick={() => archive(a, 'account')}>{a.archived ? '恢复' : '归档'}</button>{!a.can_delete
     ?<small>已有角色或业务设置，仅支持归档和恢复</small>
     :<button className="danger" onClick={()=>removeEmpty(a, 'account')}>删除空账号</button>}</details></div>;
   function display(value: Account | Character) {
+    if('target_grade' in value)return value.name
     const active=data.matrix?.characters.find(c=>c.id===value.id);
     if(active)return active.name;
     const same=data.characters.filter(c=>c.name===value.name);
-    return same.length>1?value.name+'（归档 '+(same.findIndex(c=>c.id===value.id)+1)+'）':value.name;
+    return same.length>1&&same.some(c=>c.id===value.id)?value.name+'（归档 '+(same.findIndex(c=>c.id===value.id)+1)+'）':value.name;
   }
-  const characterRow = (c: Character) => <div className="entity-row" key={c.id} data-person={c.id} tabIndex={-1}><span>{display(c)}</span><button onClick={() => edit('character', c)}>编辑</button><details><summary aria-label={display(c)+" 更多"}>更多</summary><button onClick={() => archive(c, 'character')}>{c.archived ? '恢复角色' : '归档角色'}</button>{!c.history_complete||c.raid_10||c.raid_25pt||c.raid_25yx||(c.raid_extra&&c.raid_extra!=='[]')||data.matrix?.characters.some(x=>x.id===c.id&&x.imported)
-    ?<small>已有记录或历史不完整，仅支持归档和恢复</small>
+  const characterRow = (c: Character) => <div className="entity-row" key={c.id} data-person={c.id} tabIndex={-1}><span>{display(c)}</span><button onClick={() => edit('character', c)}>编辑</button><details data-actions><summary aria-label={display(c)+" 更多"}>更多</summary><button onClick={() => archive(c, 'character')}>{c.archived ? '恢复角色' : '归档角色'}</button>{!c.history_complete||c.raid_10||c.raid_25pt||c.raid_25yx||(c.raid_extra&&c.raid_extra!=='[]')||data.matrix?.characters.some(x=>x.id===c.id&&x.imported)
+    ?<small>{!c.history_complete?'历史不完整':data.matrix?.characters.some(x=>x.id===c.id&&x.imported)?'已有装备':'已有副本进度'}，仅支持归档和恢复</small>
     :<button className="danger" onClick={()=>removeEmpty(c, 'character')}>删除空角色</button>}</details></div>;
   const form = formOpen && <form className="subform" data-create-role={kind==='character'&&!entity} onSubmit={e => { e.preventDefault();
       if(!name.trim()||owner!==data.accountId)return;

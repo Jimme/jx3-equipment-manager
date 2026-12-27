@@ -46,7 +46,7 @@ def comparable(payload):
 def test_empty_and_seeded_export_round_trip_preserves_null_and_zero(client,setup,tmp_path):
     seed_worn(client,setup)
     payload=export(client)
-    assert payload['schema_revision']=='0015'
+    assert payload['schema_revision']=='0016'
     assert 'cycle_change_previews' not in payload['tables'] and 'mutation_receipts' in payload['tables']
     assert json.loads(payload['tables']['loadouts'][0]['current'])['hat']['fix']['base']==0
     with TestClient(create_app(tmp_path/'destination')) as destination:
@@ -326,3 +326,54 @@ def test_preview_status_only_reads_result(client):
     assert export(client)['tables'] == before['tables']
     assert apply(client, preview).is_success
     assert client.get(url).json() == {'applied': True}
+
+
+def test_reconcile_rejects_late_restore(client,setup):
+    payload=export(client)
+    payload['tables']['game_accounts'][0]['name']='延迟'
+    plan=review(client,payload)
+    url='/api/data/changes/'+plan['preview_id']+'/resolve'
+    assert client.post(url).json()=={'state':'cancelled'}
+    assert apply(client,plan).status_code==404
+    assert client.post(url).json()=={'state':'expired'}
+    plan=review(client,payload)
+    assert apply(client,plan).status_code==200
+    assert client.post('/api/data/changes/'+plan['preview_id']+'/resolve').json()=={'state':'applied'}
+
+
+def test_legacy_json_and_pendant_restore(client,setup):
+    url='/api/accounts/'+setup['account']['id']+'/warehouse'
+    body=dict(request_id='pendant-add-1',equipment=equipment_payload(setup,equipment_type='pendant'),quantity=1)
+    assert client.post(url,json=body).is_success
+    old=export(client)
+    old['schema_revision']='0015'
+    for e in old['tables']['equipment_templates']:
+        e.pop('pendant')
+    assert review(client,old)['unchanged']
+    body['request_id']='pendant-add-2'
+    body['equipment']['pendant']=json.dumps(dict(quality='orange',confirmed=True,limit=6))
+    assert client.post(url,json=body).is_success
+    data=export(client)
+    assert len(data['tables']['warehouse_stacks'])==2
+    assert review(client,data)['unchanged']
+    body['request_id']='pendant-add-3'
+    body['equipment']['pendant']='{"level":8,"gain":10,"limit":6}'
+    assert client.post(url,json=body).status_code==422
+
+
+def test_upgrade_0015_database_and_restore_old_file(tmp_path):
+    folder=tmp_path/'upgrade'
+    with TestClient(create_app(folder)) as c:
+        aid=c.post('/api/accounts',json={'name':'保留记录'}).json()['id']
+    path=folder/'app.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.execute('ALTER TABLE equipment_templates DROP COLUMN pendant')
+        db.execute("UPDATE alembic_version SET version_num='0015'")
+    db.close()
+    old=path.read_bytes()
+    with TestClient(create_app(folder)) as c:
+        assert c.get('/api/workspace').json()['accounts'][0]['id']==aid
+        assert export(c)['schema_revision']=='0016'
+        r=c.post('/api/data/restore-preview',content=old)
+        assert r.is_success,r.text
+        assert r.json()['unchanged']

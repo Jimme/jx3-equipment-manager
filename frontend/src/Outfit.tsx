@@ -1,3 +1,5 @@
+import {confirmRisk} from './Modal'
+import {PendantCompare,type Quality} from './Pendant'
 import React,{useLayoutEffect, useEffect,useRef,useState} from 'react'
 import {api,ApiError} from './api'
 import {requestId} from './requestId'
@@ -7,12 +9,12 @@ import './outfit.css'
 
 type N=number|null
 type Rules={initial:N;step:N;cap:N;sleeve:N;purple:N[];gold:N[];use:boolean[]}
-type Fix={base?:N;refine?:N;enchant?:N;hole?:string}
+type Fix={quality?:Quality;origin?:string;special?:true;base?:N;refine?:N;enchant?:N;hole?:string}
 type Cells=Record<string,{
-  label:string;equipment:{name:string;actual_grade:N}|null;values:Record<string,N>;subtotal:N;gems:N[];
+  label:string;equipment:(Omit<import('./types').Template,'actual_grade'>&{actual_grade:N})|null;values:Record<string,N>;subtotal:N;gems:N[];
   holes:string[]|null;conflicts:string[];fix:Fix;raw:import('./mingyi').Item;enchant?:string;rainbow?:string
 }>
-type Summary={equipment_total:N;regular:N;naked:N;missing:string[];known_subtotal:number;rules:Rules;version:number;updated:string;imported:boolean;canUndo:boolean}
+type Summary={equipment_total:N;regular:N;naked:N;missing:string[];known_subtotal:number;rules:Rules;version:number;updated:string;imported:boolean;canUndo:boolean;undoInfo?:{first:boolean;slots:string[]}}
 type Preview=Summary & {cells:Cells;token:string;warnings:string[];hits:number;enabled:boolean;matching:boolean;requests:number;lookups:number;unresolved:number;shared:number;cooling:number;saveable:number;changed:string[];replaced:boolean}
 type Props={data:Data;character:Character;run:Run;pending:boolean;close:()=>void;cancel?:()=>void;dirty:(v:boolean)=>void;mode:string}
 
@@ -126,7 +128,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
    if(turn!==seq.current)return
    const out=await api<Preview>(base+'preview','POST',{items,refresh,version:summary.version,cycle:data.cycleId,online:net})
    if(turn===seq.current){setResult(out);setFixes({});setAll(!modifying&&mode==='detail')}
-  }catch(e){if(turn===seq.current)setErr(msg(e))}
+  }catch(e){if(turn===seq.current)setErr(msg(e)+(Object.keys(fixes).length?'。原预览与未保存输入仍保留。':''))}
   finally{if(turn===seq.current)setBusy(false)}
  }
  useEffect(()=>{if(!modifying&&summary.imported)void prepare(undefined,undefined,false)},[])
@@ -243,7 +245,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  {code&&!busy&&!result&&!code.includes('\\_')&&<button onClick={()=>void prepare(code)}>重新解析</button>}</>:
  <div className="out-tools"><span>{summary.updated?'更新于 '+new Date(summary.updated).toLocaleString():'尚未导入'}</span>
  {summary.imported&&<button disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!Object.keys(fixes).length||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,scope)}}>重新识别{scopeLabel}</button>}
- {summary.canUndo&&<details><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={()=>{if(confirm(data.matrix!.account.name+' · '+cycleName+' · 撤销 '+character.name+' 最近一次整套导入及之后的补值？首次导入将恢复为未导入。仓库与进度不变。'))
+ {summary.canUndo&&<details data-actions><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={async()=>{if(await confirmRisk(data.matrix!.account.name+' · '+cycleName+' · 撤销 '+character.name+' 最近一次整套导入及之后的补值？'+(summary.undoInfo?.first?'首次导入将恢复为未导入。':'回到上一套，涉及 '+(summary.undoInfo?.slots.join('、')||'原穿戴')+'。')+'仓库与进度不变。'))
  void run(()=>api(base+'undo','POST',{version:summary.version,request_id:requestId()}),'已撤销整套导入',reset)}}>撤销最近导入</button></details>}</div>}
  {busy&&<p role="status">正在匹配装备与附加资料…</p>}
  {err&&<p role="alert" className="error message">{err}</p>}
@@ -254,7 +256,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  stale?err?<button disabled={busy||pending} onClick={()=>{setErr('');recheck(x=>x+1)}}>重试核对补值</button>:<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
  {review&&<small role="status">{review}</small>}
  {!modifying&&!oldPreview&&!stale&&<Simulation s={result}/>}
- <div className="out-tools"><span><b>{changed.length?changed.length+' 个部位变化':'整套无变化'} · {overlap&&overlap===incomplete?'其中':''}待补 {incomplete} 格{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<details className="match-info"><summary>识别详情</summary><small>{result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small></details>}</span>
+ <div className="out-tools"><span><b>{changed.length?changed.length+' 个部位变化':'整套无变化'} · 待补 {incomplete} 格{!!overlap&&' · 重合 '+overlap+' 格'}{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<details className="match-info"><summary>识别详情</summary><small>{result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small></details>}</span>
  {incomplete>0&&<button onClick={firstMissing}>定位首个待补</button>}
  {filteredSlots.length<titles.length&&<button onClick={()=>setAll(!all)}>{all?'只看变化与待补':'展开全部 12 格'}</button>}</div>
  {result.cooling>0&&<small role="status">{result.cooling} 个编号刚查过，暂未收录或资料不完整。10 分钟内跳过自动补查，可在角色详情主动重新识别。</small>}
@@ -274,6 +276,15 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
     })}</div>
     <small>#{raw.dwTabIndex}　{c.gems.map((l,i)=>'孔'+(i+1)+(c.holes?.[i]==='atVitalityBase'?' 体质':'')+' '+(l==null?'待识别':l?(raw.aDiamondEnchant[i]===6216?'七级·实测按六级':raw.aDiamondEnchant[i]===6214?'五级·效果待核实':l+'级'):'空')).join('　')}　{c.enchant|| (raw.dwPermanentEnchantID?'附魔 #'+raw.dwPermanentEnchantID:'无永久附魔')}　{c.rainbow}</small>
     {c.conflicts.length>0&&<strong>{c.conflicts.join('；')}。保留手填，清空对应项可恢复自动值。</strong>}
+    {k==='pendant'&&<div className="pendant-grid">
+     <label>腰坠品质<select value={f.quality??''} onChange={e=>update(k,{...f,quality:(e.target.value||undefined) as Quality|undefined})}>
+      <option value="">自动{!f.quality&&c.equipment?.worn?.quality?(c.equipment.worn.quality==='orange'?' · 橙色':' · 普通'):''}</option><option value="orange">橙色</option><option value="normal">普通</option>
+     </select></label>
+     <label>核实所属周期<select value={f.origin??''} onChange={e=>update(k,{...f,origin:e.target.value||undefined})}><option value="">尚未核实</option>
+      {data.workspace.cycles.map(x=><option key={x.id} value={x.id}>{x.name}{x.id===data.cycleId?'（本期）':''}</option>)}</select></label>
+     <label className="check"><input type="checkbox" checked={!!f.special} onChange={e=>update(k,{...f,special:e.target.checked||undefined})}/>特殊附魔不可沿用</label>
+    </div>}
+    {k==='pendant'&&c.equipment&&!modifying&&<PendantCompare data={data} now={c.equipment as import('./types').Template}/>}
     <Fields cell={c} v={f} set={v=>update(k,v)}/>
     <small>仅在自动识别不完整时补值。精炼填括号内的体质增量，留空恢复自动。手填项优先，仅对本件生效。</small>
    </div>
@@ -348,16 +359,22 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
 
 type Fact={key:string;missing:string[];updated:string;size:number;detail:{name:string;grade?:number;id:number}}
 export function Library({run}:{run:Run}){
+ const [problem,mark]=useState<{key:string;message:string}>()
  const [category,filter]=useState(''),[missing,only]=useState(false)
  const [limit,more]=useState(80),[notice,notify]=useState('')
  const [data,set]=useState<{enabled:boolean;online:boolean;data:Fact[]}>(),[q,search]=useState(''),[error,fail]=useState(''),[busy,wait]=useState(false)
  async function load(action?:string,method?:string){
   wait(true);fail('');notify('')
   try{if(action){
-    await api('/library/'+action,method)
+    await api('/library/'+action,method);mark(undefined)
     notify(method==='POST'?'已刷新该条资料，角色穿戴未变':action==='all'?'已清空资料库':'已删除本地资料')
    }
-   try{set(await api('/library'))}catch(e){fail('列表读取失败，现有内容可能过期。'+msg(e))}}catch(e){fail(msg(e))}finally{wait(false)}
+   try{set(await api('/library'))}catch(e){fail('列表读取失败，现有内容可能过期。'+msg(e))}}catch(e){
+     if(method==='POST'&&action){
+       mark({key:action.split('/')[0],message:msg(e)})
+       try{set(await api('/library'))}catch{fail('结果未确认，请重读列表')}
+     }else fail(msg(e))
+   }finally{wait(false)}
  }
  useEffect(()=>{void load()},[])
  const kind=(key:string)=>({'6':'武器与暗器','7':'防具','8':'饰品','9':'附加'}[key.split(':')[1]]??'')
@@ -370,7 +387,7 @@ export function Library({run}:{run:Run}){
  {!data?busy?<p>读取中…</p>:null:!data.enabled?<p>本地缓存未开启。部署设置 JX3_PERSONAL_LIBRARY=1 并重建容器后生效。</p>:<>
  <div className="share-title"><b>共 {data.data.length} 条 · 约 {Math.ceil(data.data.reduce((n,x)=>n+x.size,0)/1024)} KB</b>
  <span>{data.online?'允许外查':'仅本地'}</span>
- <details><summary>管理缓存</summary><button disabled={busy||!data.data.length||!!error} className="danger" onClick={()=>confirm('清除全库 '+data.data.length+' 条资料？包含筛选外的资料，不删除角色与补值。')&&mutate('all','DELETE')}>清空资料</button></details></div>
+ <details data-actions><summary>管理缓存</summary><button disabled={busy||!data.data.length||!!error} className="danger" onClick={async()=>await confirmRisk('清除全库 '+data.data.length+' 条资料？包含筛选外的资料，不删除角色与补值。')&&mutate('all','DELETE')}>清空资料</button></details></div>
  <div className="catalog-filters">
  <input type="search" aria-label="搜索装备名或编号" placeholder="搜索装备名或编号" value={q} onChange={e=>{search(e.target.value);more(80)}}/>
  <select aria-label="资料类别" value={category} onChange={e=>{filter(e.target.value);more(80)}}>
@@ -378,13 +395,13 @@ export function Library({run}:{run:Run}){
  <button aria-pressed={!missing} onClick={()=>{only(false);more(80)}}>全部 {rows.length}</button>
  <button aria-pressed={missing} onClick={()=>{only(true);more(80)}}>待补 {rows.filter(x=>x.missing.length).length}</button></div>
  {!filtered.length?<small>{data.data.length?'没有匹配资料':'还没有缓存资料'}</small>:
- <div className="catalog-row list-head">{['名称与编号','类别','品级','资料状态','更新时间','操作'].map(x=><span key={x}>{x}</span>)}</div>}
+ <div className="catalog-row list-head">{['名称与编号','类别','品级','资料状态','更新（上海）','操作'].map(x=><span key={x}>{x}</span>)}</div>}
  {filtered.slice(0,limit).map(x=><div className="catalog-row" key={x.key}>
  <b>{x.detail.name} #{x.detail.id}</b><span>{kind(x.key)}</span><span>{kind(x.key)==='附加'?'不适用':x.detail.grade??'未知'}</span>
- <span className={x.missing.length?'warn':'gain'}>{x.missing.length?'待补 '+x.missing.join('、'):'完整'}</span>
- <time>{new Date(x.updated).toLocaleString('zh-CN')}</time>
+ <span className={x.missing.length?'warn':'gain'}>{x.missing.length?'△ 待补 '+x.missing.join('、'):'✓ 完整'}{problem?.key===x.key&&<small role="alert">{problem.message} · 可单独刷新重试</small>}</span>
+ <time>{new Date(x.updated).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}</time>
  <div className="button-row"><button disabled={busy||!data.online||!!error} onClick={()=>mutate(x.key+'/refresh','POST')}>刷新</button>
- <details><summary aria-label={x.detail.name+' 更多'}>更多</summary><button className="danger" disabled={busy||!!error} onClick={()=>confirm('移除本地资料「'+x.detail.name+' #'+x.detail.id+'」？不影响已保存穿戴。')&&mutate(x.key,'DELETE')}>删除</button></details></div></div>)}
+ <details data-actions><summary aria-label={x.detail.name+' 更多'}>更多</summary><button className="danger" disabled={busy||!!error} onClick={async()=>await confirmRisk('移除本地资料「'+x.detail.name+' #'+x.detail.id+'」？不影响已保存穿戴。')&&mutate(x.key,'DELETE')}>删除</button></details></div></div>)}
  {filtered.length>limit&&<button onClick={()=>more(limit+80)}>显示更多</button>}
  <small>保存在服务器 data 目录。刷新只更新本地资料，不改动角色装备。</small></>}
  </section>

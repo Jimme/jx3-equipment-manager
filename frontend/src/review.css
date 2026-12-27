@@ -140,3 +140,52 @@ dialog .people-grid .entity-row details[open],.row-more[open],.backup-row detail
 .attachment-choice>label {display:flex;flex-direction:row;align-items:center;justify-content:space-between}
 .attachment-choice select {max-width:70%}
 .attachment-choice .form-grid {margin-top:6px}
+
+/* 0.1.34: keep the risk summary in normal flow above both tables. */
+.restore-impact,.confirm-risk,.pendant-compare,.retry-file,.restore-receipt {overflow-wrap:anywhere}
+.restore-impact {display:flex;gap:6px 18px;flex-wrap:wrap;padding:9px 12px;border-radius:6px;background:#edf5f1}
+.restore-impact strong {flex-basis:100%}
+dialog .restore-actions {position:static;padding:10px 0 0}
+.restore-scroll {max-height:calc(90dvh - 176px);overflow:auto;scrollbar-gutter:stable;min-height:130px;padding-right:4px}
+.restore-scroll h3 {margin-top:8px}
+dialog section[aria-label="工作空间替换预览"] {overflow-wrap:anywhere;padding-bottom:10px}
+dialog section[aria-label="工作空间替换预览"] .daily-table :is(td,th):not(:first-child){text-align:right}
+dialog.confirm-risk {width:min(440px,94vw);text-align:right;padding:18px}
+.confirm-risk p {white-space:pre-wrap;text-align:left;line-height:1.65;margin:0 0 16px}
+.confirm-risk button {margin-left:10px;min-height:40px}
+.confirm-risk button:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.pendant-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(142px,100%),1fr));gap:8px;padding:8px 0}
+.pendant-grid :is(select,input:not([type=checkbox])) {min-width:0;width:100%}
+.pendant-grid .check {align-self:center}
+.pendant-compare {background:#edf5f1;padding:8px;border-radius:6px}
+.pendant-compare p {line-height:1.6;margin:6px 0}
+.catalog-row [role=alert] {display:block;color:#9d3526}
+.wish .wish-row .wish-hit {display:flex;align-items:center;justify-content:center;width:100%;min-width:40px;height:40px;cursor:pointer;margin:0}
+.wish .wish-name .check {min-width:0}
+.wish-person {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.wish .wish-row:not(.wish-head) {padding-block:1px}
+@media(max-width:760px) {
+ .wish .wish-row {grid-template-columns:minmax(0,1fr) 55px 40px 40px 36px;gap:1px}
+ .wish .wish-row .wish-name .check {flex:1 0 100%;justify-content:flex-start}
+ .wish .wish-name {gap:0}
+ .wish .wish-name button {padding:0 2px}
+ .restore-scroll {max-height:calc(90dvh - 213px)}
+ .restore-actions .dialog-actions {width:100%;justify-content:flex-end}
+}
+
+.wish .wish-row .wish-hit input {width:17px;height:17px;margin:0}
+.wish .wish-row .wish-hit {min-width:0}
+.wish .wish-bar label {overflow-wrap:anywhere}
+.wish .wish-row[data-invalid] {min-height:42px}
+.wish .wish-row .wish-name button {min-width:36px}
+.wish .wish-name .wish-person {display:block}
+.wish .wish-row .wish-name {flex-wrap:wrap}
+@media(max-width:760px){
+ .wish .wish-row .wish-name button {font-size:13px;min-width:30px}
+ .wish .wish-row .wish-name:has([aria-expanded]) .check {flex-basis:60%}
+ .wish .wish-row .wish-name button[aria-expanded] {min-width:20px}
+}
+@media(pointer:coarse){
+ .wish .wish-row .wish-name button {min-width:40px}
+ .wish .wish-row .wish-hit {min-height:40px}
+}

@@ -88,6 +88,7 @@ class Source(Base):
 
 
 class Template(Base):
+    pendant: Mapped[str | None] = mapped_column(Text)
     __tablename__ = "equipment_templates"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     cycle_origin_id: Mapped[str] = mapped_column(ForeignKey("equipment_cycles.id"), index=True)

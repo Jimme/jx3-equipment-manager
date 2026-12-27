@@ -1,3 +1,5 @@
+import {confirmRisk} from './Modal'
+import {comparePendant,parseFacts} from './Pendant'
 import { requestId as newRequestId } from './requestId';
 import { Fragment, useRef, useLayoutEffect, useEffect, useMemo, useState } from 'react';
 import { api, isMutationUncertain, optionalInteger } from './api';
@@ -44,7 +46,8 @@ export function stockChange(count:number,item:InventoryItem,n=item.quantity){
 }
 function attributes({equipment:e}:InventoryItem){
   const hole=e.equipment_type==='ring'?'不适用':e.has_constitution_socket==null?'未知':e.has_constitution_socket?'有':'无'
-  return '体质孔：'+hole+(!e.socket_applicable&&e.equipment_type!=='ring'?'（免孔）':'')+'，绿字：'+(e.green_stats_ok==null?'未知':e.green_stats_ok?'达标':'未达标')
+  const f=parseFacts(e)
+  return (f.quality==='orange'?'橙坠 · ':f.quality==='normal'?'普通 · ':'')+'体质孔：'+hole+(!e.socket_applicable&&e.equipment_type!=='ring'?'（免孔）':'')+'，绿字：'+(e.green_stats_ok==null?'未知':e.green_stats_ok?'达标':'未达标')
 }
 
 export function quickTransferDrop(item: InventoryItem, run: Run, warehouse:InventoryItem[], close?: () => void, quantity = item.quantity) {
@@ -191,17 +194,17 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   function transferAll(item: InventoryItem) {
     quickTransferDrop(item, run, daily.warehouse, dialog ? dismiss : undefined);
   }
-  function clearWarehouse() {
+  async function clearWarehouse() {
     const warehouse = daily.warehouse;
     const total = warehouse.reduce((count, item) => count + item.quantity, 0);
-    if (!warehouse.length || !window.confirm(`清空「${data.matrix!.account.name}」共享仓库的全部 ${warehouse.length} 种配置、${total} 件装备？包含所有品级和筛选隐藏的库存。确认后先自动备份，再清空库存。`)) return;
+    if (!warehouse.length || !await confirmRisk(`清空「${data.matrix!.account.name}」共享仓库的全部 ${warehouse.length} 种配置、${total} 件装备？包含所有品级和筛选隐藏的库存。确认后先自动备份，再清空库存。可从近期操作记录尝试恢复。`)) return;
     void guardQuantities(run,'warehouse',warehouse)(() => api(`${path}/warehouse/clear`, 'POST', {
       request_id: newRequestId(), versions: Object.fromEntries(warehouse.map(item => [item.id, item.version])),
     }), '已备份并清空共享仓库');
   }
   const currentGaps = gapResult?.snapshot === daily ? gapResult : null;
   const gapData = currentGaps?.data;
-  const warehouseById = useMemo(() => new Map(gapData?.warehouse.map(item => [item.id, item])), [gapData]);
+  const warehouseById = useMemo(() => new Map([...(data.daily?.warehouse??[]),...(gapData?.warehouse??[])].map(item => [item.id, item])), [gapData,data.daily]);
   useLayoutEffect(()=>{
     if (selection?.tab==='gaps') {
       setCharacterFilter(selection.person??'');
@@ -223,8 +226,8 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
       {stockTab && <h3>{stockTitle}{equipmentType && ` · ${equipmentName(data, equipmentType)}`}</h3>}
       {stockTab && <div className="button-row">{equipmentType && <button className="primary" disabled={pending || !data.cycleId} onClick={() => setDialog({ kind: 'add', target: stockTab, equipmentType, requestId: newRequestId() })}>{stockTab === 'warehouse' ? '添加此部位库存' : '记录此部位掉落'}</button>}
             {equipmentType && <button disabled={pending} onClick={() => setSelection({ tab: stockTab })}>查看全部部位</button>}
-            {stockTab === 'warehouse' && !equipmentType && daily.warehouse.length>0 && <details><summary>更多操作</summary><button className="danger" disabled={pending} onClick={clearWarehouse}>清空共享仓库</button></details>}
-            {stockTab === 'drops' && !equipmentType && daily.drops.length > 0 && <details><summary>更多操作</summary><button className="danger" disabled={pending} onClick={() => { if (window.confirm(`清空「${data.matrix!.account.name}」全部 ${daily.drops.reduce((a,x)=>a+x.quantity,0)} 件掉落？仓库和角色装备不会改变。`)) void guardQuantities(run,'drops',daily.drops)(() => api(`${path}/drops/clear`, 'POST', { request_id: newRequestId(), expected_version: daily.drop_version }), '已清空掉落备忘，仓库未改变'); }}>清空本次掉落</button></details>}
+            {stockTab === 'warehouse' && !equipmentType && daily.warehouse.length>0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={clearWarehouse}>清空共享仓库</button></details>}
+            {stockTab === 'drops' && !equipmentType && daily.drops.length > 0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={async () => { if (await confirmRisk(`清空「${data.matrix!.account.name}」全部 ${daily.drops.reduce((a,x)=>a+x.quantity,0)} 件掉落？仓库和角色装备不会改变。可从近期操作记录尝试恢复。`)) void guardQuantities(run,'drops',daily.drops)(() => api(`${path}/drops/clear`, 'POST', { request_id: newRequestId(), expected_version: daily.drop_version }), '已清空掉落备忘，仓库未改变'); }}>清空本次掉落</button></details>}
       </div>}
       {stockTab && <button className="quiet-button" disabled={pending} onClick={() => setSelection(null)}>收起明细</button>}
     </div>
@@ -246,7 +249,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
           <button className="primary" disabled={pending || !chosenDrops.length || dropsNeedReview} onClick={() => {
             const chosen = chosenDrops;
             const quantity = chosen.reduce((sum, item) => sum + item.quantity, 0);
-            if (!window.confirm(`确认已获得并入库所选 ${chosen.length} 种配置，共 ${quantity} 件？\n${chosen.map(item => `${equipmentName(data,item.equipment.equipment_type)} · ${item.label} ×${item.quantity}，${stockChange(stocks.get(item.config_id)??0,item)}，${choiceSummary(item.choices, item.equipment.equipment_type === 'weapon')}`).join('\n')}\n其他及隐藏掉落不变；任一冲突整批不保存。`)) return;
+            if (!window.confirm(`确认已获得并入库所选 ${chosen.length} 种配置，共 ${quantity} 件？\n${chosen.map(item => `${equipmentName(data,item.equipment.equipment_type)} · ${item.label} ${item.equipment.name} · ${data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name} · ${attributes(item)} · ${item.equipment.note} ×${item.quantity}，${stockChange(stocks.get(item.config_id)??0,item)}，${choiceSummary(item.choices, item.equipment.equipment_type === 'weapon')}`).join('\n')}\n其他及隐藏掉落不变；任一冲突整批不保存。`)) return;
             void guardQuantities(run,'drops',chosen)(() => transfer(`${path}/drops/batch-transfer`, { request_id: newRequestId(), rows: chosen.map(i=>({id:i.id,expected_version:i.version,expected_stock:stockFor(daily.warehouse,i)})) },chosen,quantity), '所选掉落已整批入库', () => setSelectedDrops({}));
           }}>所选一键入库 · {Object.keys(selectedDrops).length} 项</button></>}
           {dropsNeedReview && <><span role="status" className="error">{changedDrops.length > 0 && `${changedDrops.length} 项已变化。 `}{missingDrops > 0 && `${missingDrops} 项已移除。 `}请核对当前件数。</span>
@@ -256,7 +259,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         {items.length === 0 ? <p className="small-empty">{tab === 'warehouse' ? '共享仓库还没有库存。' : '本次还没有记录掉落。'}</p> : <div className="daily-table-scroll"><table className="daily-table stock-detail"><thead><tr>{tab==='drops'&&<th>选择</th>}<th>部位</th><th>品级</th><th>配置</th><th>数量</th><th>操作</th></tr></thead><tbody>{items.map(item => <Fragment key={item.id}><tr>
           {tab==='drops'&&<td><label className="check"><input type="checkbox" aria-label={`选择掉落${item.label} ${item.equipment.actual_grade}品`} checked={item.id in selectedDrops} onChange={e => setSelectedDrops(old => { const next = { ...old }; if (e.target.checked) next[item.id] = item.version; else delete next[item.id]; return next; })}/></label></td>}
           <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}</strong></td>
-          <td>{item.equipment.name} {attributes(item)}
+          <td>{item.equipment.name} {attributes(item)} {item.equipment.cycle_origin_id!==data.cycleId&&<small>{data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name}</small>}
             {tab === 'drops' && item.id in selectedDrops && item.version !== selectedDrops[item.id] && <span className="error"> · 已变化</span>}
              {(item.equipment.note||choiceSummary(item.choices,item.equipment.equipment_type==='weapon'))&&<details className="item-details"><summary>详情</summary><p>{choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note}</p></details>}
           </td>
@@ -268,7 +271,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
               <button disabled={pending} onClick={() => transferAll(item)}>{item.quantity>1?'全部入库':'一键入库'} · {item.quantity} 件</button><small>{stockChange(stocks.get(item.config_id)??0,item)}</small>
               {item.quantity>1&&<button disabled={pending} onClick={() => setDialog({ kind: 'transfer', inline:matchMedia('(min-width: 721px)').matches, item, requestId: newRequestId() })}>部分入库</button>}
             </>}
-            <details className="row-more"><summary aria-label={equipmentName(data,item.equipment.equipment_type)+item.label+" 更多"}>更多</summary>
+            <details data-actions className="row-more"><summary aria-label={equipmentName(data,item.equipment.equipment_type)+item.label+" 更多"}>更多</summary>
             <button disabled={pending} onClick={() => setDialog({ kind: 'edit', target: stockTab!, item, requestId: newRequestId() })}>编辑</button>
               {removeActions(item,tab)}
             </details>
@@ -296,9 +299,12 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
             <td>{gap.reasons.join('；')}</td><td>{gap.candidate_ids.length === 0 ? <span className="hint">暂无确定改善</span> : <div className="candidate-list">{gap.candidate_ids.map(id => {
               const item = warehouseById.get(id);
               if (!item) return null;
+              const worn=data.matrix!.cells[gap.character_id]?.[gap.slot]?.equipment
+              const r=worn&&comparePendant(worn,item)
+              if(r)return <span key={id}>{item.equipment.name} {item.label} · {r.result} · {r.text}</span>
               return <span key={id}>{item.label} · {attributes(item)} · {candidateStatus(item,targetGrade!,data.matrix!.account.comparison_mode,gap.actual_grade)} × {item.quantity}　</span>;
             })}</div>}
-            {!!gap.tradeoff_ids?.length&&<details><summary>有取舍或待核实 · {gap.tradeoff_ids.length}</summary>{gap.tradeoff_ids.map(id=><small key={id}>{warehouseById.get(id)?.label} · 条件有取舍或待核实</small>)}</details>}</td>
+            {!!gap.tradeoff_ids?.length&&<details><summary>有取舍或待核实 · {gap.tradeoff_ids.length}</summary>{gap.tradeoff_ids.map(id=><small key={id}>{warehouseById.get(id)?.label} · {(()=>{const w=data.matrix!.cells[gap.character_id]?.[gap.slot]?.equipment,i=warehouseById.get(id);const r=w&&i&&comparePendant(w,i);return r?r.result+' · '+r.text:'条件有取舍或待核实'})()}</small>)}</details>}</td>
           </tr>)}</tbody></table></div>}
         </>}
       </>}
@@ -341,17 +347,20 @@ function EditInventory({ data, target, item, requestId, run, pending, close, sav
   const [quantity, setQuantity] = useState(String(item.quantity));
   const [baseline, setBaseline] = useState(item);
   const [latest, setLatest] = useState<InventoryItem | null>(null);
+  const [verified,setVerified]=useState(false)
   return <EquipmentForm data={data} type={item.equipment.equipment_type} current={item.equipment} initialChoices={item.choices}
-    allowCopy={false} run={guardQuantities(run,target,[baseline])} pending={pending} close={close} savedClose={savedClose} onDirty={onDirty}
+    allowCopy={false} lockSave={!!latest} run={guardQuantities(run,target,[baseline])} pending={pending} close={close} savedClose={savedClose} onDirty={onDirty}
     extraDirty={quantity !== String(item.quantity)} submitLabel="保存更正" success="装备配置已更正"
     leadingFields={<>
       <div className="equipment-copy"><span>此配置共 {baseline.quantity} 件</span><button type="button" disabled={pending} onClick={() => void run(async () => {
         const fresh = await api<{ warehouse: InventoryItem[]; drops: InventoryItem[] }>(`/accounts/${data.accountId}/daily?include_gaps=false`);
         const found = fresh[target].find(row => row.id === baseline.id);
         if (!found || !found.quantity) throw new Error('此记录已移除，请保留输入并返回核对最新列表');
-        setLatest(found);
+        if(found.version===baseline.version){setLatest(null);setVerified(true);return}
+        setVerified(false);setLatest(found);
       }, '', undefined, false)}>读取最新记录核对</button></div>
-      {latest && <div className="replacement-note">最新记录为 {latest.label} · {latest.quantity} 件，{choiceSummary(latest.choices, latest.equipment.equipment_type === 'weapon')}。本次输入保留。
+      {verified&&<small role="status">记录未变，可直接保存</small>}
+      {latest && <div className="replacement-note">最新记录为 {latest.label} · {attributes(latest)} · {latest.equipment.name} {latest.equipment.note} · {latest.quantity} 件，{choiceSummary(latest.choices, latest.equipment.equipment_type === 'weapon')}。本次输入保留。
         <button type="button" disabled={pending} onClick={() => { setBaseline(latest); if(latest.quantity===1)setQuantity('1'); setLatest(null); }}>以此版本继续更正</button>
       </div>}
       {baseline.quantity>1&&<label>本次更正件数<input aria-label="本次更正件数" required type="number" min="1" max={baseline.quantity} value={quantity} onChange={e => setQuantity(e.target.value)}/></label>}
@@ -376,7 +385,7 @@ function InlineTransfer({children,close}:{children:React.ReactNode;close:()=>voi
     root.querySelector('input')?.focus()
     return ()=>{locked.forEach(el=>el.inert=false);if(previous instanceof HTMLElement)previous.focus({preventScroll:true})}
   },[])
-  return <div className="inline-transfer" role="dialog" aria-label="部分入库" ref={box} onKeyDown={e=>{if(e.key==='Escape')close()}}>{children}</div>
+  return <div className="inline-transfer" role="dialog" aria-label="部分入库" ref={box} onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing&&!e.repeat&&!e.defaultPrevented){e.preventDefault();close()}}}>{children}</div>
 }
 
 function DropTransfer({ data, item, requestId, run, pending, close, savedClose, onDirty }: ActionProps & { item: InventoryItem }) {

@@ -1,3 +1,4 @@
+import {confirmRisk} from './Modal'
 import { useState, useLayoutEffect } from 'react';
 import { api } from './api';
 import type { RaidCD, RaidEntry, Run } from './types';
@@ -49,7 +50,7 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
             void run(()=>api('/raid-cd','PUT',{enabled,expected_version:value.version}),'已更新总开关').finally(()=>setSwitching(false));
           }
       }}/>副本 CD 自动重置 <b>{value.enabled?'已开启':'已暂停'}</b></label>
-      <small>全部账号 · 跨周期 · 上海时间</small></div><div className="out-tools"><b>首页显示 {entries.filter(e=>e.visible).length} / {entries.length}</b><small>所有账号共用 · 上海时间 · 隐藏不影响重置计划</small>
+      <small>全部账号 · 跨周期 · 上海时间</small></div><div className="out-tools"><b>首页显示 {entries.filter(e=>e.visible).length} / {entries.length}</b><small>所有账号共用 · 上海时间 · 显隐与顺序立即生效，隐藏保留进度</small>
       <button className="primary" disabled={locked||entries.length>=64} title={entries.length>=64?'最多 64 个副本':undefined} onClick={()=>edit({key:'',name:'',visible:true,auto:true,days:[0],time:'06:00'})}>添加副本</button>
     </div>
     {value.clock_warning&&<p role="alert">服务器时间异常，请先校准时钟。</p>}
@@ -61,7 +62,7 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
       save(rows,'副本已保存');
     }}>
       <div className="out-tools">
-        <label>副本名称<input required autoFocus maxLength={20} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
+        <small>编辑后点保存生效 · 上海时间</small><label>副本名称<input required autoFocus maxLength={20} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
         <label className="check"><input type="checkbox" checked={draft.auto} onChange={e=>setDraft({...draft,auto:e.target.checked,days:draft.days.length?draft.days:[0],time:draft.time||'06:00'})}/>按计划重置</label>
         {draft.auto&&<label>重置时间<input type="time" required value={draft.time} onChange={e=>setDraft({...draft,time:e.target.value})}/></label>}
       </div>
@@ -70,9 +71,9 @@ export function RaidCDSettings({value,run,onDirty,blocked}: {
         setDraft({...draft,days});
       }}/>周{day}</label>)}</div>}
       <div className="form-foot">
-        {draft.key&&<button type="button" className="danger" disabled={revision!==value.version||value.clock_warning} onClick={()=>{
+        {draft.key&&<button type="button" className="danger" disabled={revision!==value.version||value.clock_warning} onClick={async()=>{
           const saved=entries.find(e=>e.key===draft.key)
-          if(saved&&confirm('删除「'+saved.name+'」并清除所有账号和角色（含归档）的这项进度？未保存的修改会丢弃，不能撤销。只想暂时不看，请取消并去掉显示勾选。'))
+          if(saved&&await confirmRisk('删除「'+saved.name+'」并清除所有账号和角色（含归档）的这项进度？未保存的修改会丢弃，不能撤销。只想暂时不看，请取消并去掉显示勾选。'))
             void save(entries.filter(x=>x.key!==draft.key),'已删除副本',draft.key)
         }}>删除副本</button>}
         <button className="primary" disabled={!changed||!!duplicate||!draft.name.trim()||revision!==value.version||value.clock_warning||draft.auto&&!draft.days.length}>保存副本</button>

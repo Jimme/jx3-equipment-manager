@@ -1,18 +1,25 @@
+import {comparePendant,exemption} from './Pendant'
 import type { Data, InventoryItem, Template } from './types';
 
 export type Rule = { grade: number; socket: boolean; green: boolean };
 export type Need = Rule & {
   id: string; character: string; name: string; slot: string; label: string; type: string;
-  showSocket: boolean;
+  showSocket: boolean; current?:Template; cycle?:string;
 };
 export type Supply = { item: InventoryItem; from: string };
 export type Format = '角色' | '部位' | '合并';
 
-export function matches(rule: Rule, e: Template | null, waive: boolean) {
-  if (!e || e.actual_grade < rule.grade) return false;
-  if (waive && e.actual_grade > rule.grade) return true;
-  return (!rule.green || e.green_stats_ok===true) &&
-    (!rule.socket || e.equipment_type === 'ring' || e.socket_applicable === false || e.has_constitution_socket===true);
+function verdict(rule:Rule,e:Template|null,waive:boolean,cycle?:string):boolean|null{
+ if(!e)return false
+ const exempt=exemption(e,cycle)
+ const values=[...(rule.green?[e.green_stats_ok]:[]),...(rule.socket&&e.equipment_type!=='ring'&&e.socket_applicable!==false?[e.has_constitution_socket]:[])]
+ const attrs=values.includes(false)?false:values.some(v=>v==null)?null:true
+ const normal=e.actual_grade==null?null:e.actual_grade<rule.grade?false:waive&&e.actual_grade>rule.grade?true:attrs
+ return exempt===true?attrs:exempt===null&&normal!==attrs?null:normal
+}
+
+export function matches(rule:Rule,e:Template|null,waive:boolean){
+ return verdict(rule,e,waive,(rule as Need).cycle)===true
 }
 
 export function characterLabels(data: Data) {
@@ -37,17 +44,15 @@ export function requirements(data: Data, rules: Record<string, Rule>, waive: boo
     }
     for (const slot of data.workspace.slots) {
       const e = data.matrix!.cells[id][slot.key].equipment;
-      const hole = rule.socket && e?.socket_applicable && e.equipment_type!=='ring';
-      const fails = hole && e?.has_constitution_socket===false || rule.green && e?.green_stats_ok===false;
-      if(e && (e.actual_grade==null || !fails && e.actual_grade>=rule.grade && !(waive&&e.actual_grade>rule.grade) &&
-        ((rule.green&&e.green_stats_ok==null)||(hole&&e.has_constitution_socket==null)))) {
+      const ok=verdict(rule,e,waive,data.cycleId)
+      if(ok==null){
         pending?.add(id)
         unknown?.push(name+'·'+slot.name)
         continue
       }
-      if (matches(rule, e, waive)) continue;
+      if (ok) continue;
       const type = slot.key.startsWith('ring') ? 'ring' : slot.key;
-      needs.push({ ...rule, id: id + '/' + slot.key, character: id, name, type, slot: slot.name,
+      needs.push({ ...rule, ...(type==="pendant"?{current:e??undefined,cycle:data.cycleId}:{}), id: id + '/' + slot.key, character: id, name, type, slot: slot.name,
         label: type === 'ring' ? '戒指' : slot.name,
         showSocket: rule.socket && type !== 'ring' && !cycle?.socket_exempt_types.split(',').includes(type) });
     }
@@ -57,14 +62,15 @@ export function requirements(data: Data, rules: Record<string, Rule>, waive: boo
 
 // Capacitated matching. Reassign an earlier match only if it gets a replacement.
 // Never expand a stack into individual units, even for very large quantities.
-export function allocate(needs: Need[], supplies: Supply[], waive: boolean) {
+export function allocate(needs: Need[], supplies: Supply[], waive: boolean, stones:Record<string,string>={}) {
   const byType = new Map<string, Supply[]>();
   for (const supply of supplies) {
     const type = supply.item.equipment.equipment_type;
     if (!byType.has(type)) byType.set(type, []);
     byType.get(type)!.push(supply);
   }
-  const choices = new Map(needs.map(n => [n, (byType.get(n.type) ?? []).filter(s => matches(n, s.item.equipment, waive))]));
+  const choices = new Map(needs.map(n => [n, (byType.get(n.type) ?? []).filter(s => matches(n, s.item.equipment, waive) &&
+    (!n.current || (comparePendant(n.current,s.item,n.socket,n.green,Number(stones[n.character])||undefined)?.better??true)))]));
   const occupants = new Map<Supply, Need[]>(supplies.map(s => [s, []]));
   function place(n: Need, seen: Set<Supply>): boolean {
     const options = choices.get(n)!;
@@ -101,7 +107,9 @@ export function shareText(needs: Need[], format: Format, short: boolean, waive: 
     const conditions = [(n.showSocket || sharedSocket.has(n.character)) && '体质孔', n.green && '双防加速'].filter(Boolean).join('+');
     const rule = '≥' + n.grade + (conditions ? (waive ? ' 同品需' : ' 需') + conditions : '');
     const prefix = format === '角色' ? n.name : format === '部位' ? n.label : '';
-    const key = [prefix, (!short || format === '合并') && rule].filter(Boolean).join(' ');
+    const pendant=n.type==='pendant'
+    const extra=pendant?'（或本期橙坠'+(conditions?'，橙坠需'+conditions:'')+(n.current?.worn?.quality==='orange'?'，核对同养成体质':'')+'）':''
+    const key = [prefix, (!short || format === '合并'||pendant) && rule+extra].filter(Boolean).join(' ');
     if (!groups.has(key)) groups.set(key, new Map());
     const counts = groups.get(key)!;
     const item = format === '部位' ? n.name : n.label + (!n.showSocket && sharedSocket.has(n.character) ? '（免孔）' : '');

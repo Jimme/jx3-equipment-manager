@@ -1,3 +1,4 @@
+import {comparePendant} from './Pendant'
 import { version as buildVersion } from '../package.json';
 import { requestId as newRequestId } from './requestId';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -68,6 +69,8 @@ function rememberedAccount(): string {
 function improves(cell: Cell, item: InventoryItem, account: Matrix['account']) {
   const now = cell.equipment, next = item.equipment;
   if (!now || cell.status === 'met' || cell.status === 'unset' || item.quantity <= 0) return false;
+  const pendant=comparePendant(now,item)
+  if(pendant)return pendant.better
   if (next.actual_grade !== now.actual_grade) return next.actual_grade > now.actual_grade;
   if (account.comparison_mode === 'grade' || now.actual_grade !== account.target_grade) return false;
   const before = [now.socket_applicable ? now.has_constitution_socket : true, now.green_stats_ok];
@@ -415,7 +418,7 @@ function App() {
   const stockWidth = Math.max(minStock, room - column * roles);
   const dropTotal=data.daily?.drops.reduce((n,item)=>n+item.quantity,0)??0;
   const possible=matrix?.characters.filter(c=>Object.values(matrix.cells[c.id]).some(cell=>improved.has(cell))).length;
-  const comparisonHelp = account?.target_grade == null ? '未设目标，暂不比较' : account.comparison_mode === 'grade' ? '仅比较真实品级' : '高于目标即达标；同品级需绿字达标，适用时还需体质孔';
+  const comparisonHelp = account?.target_grade == null ? '未设目标，暂不比较' : account.comparison_mode === 'grade' ? '仅比较真实品级（本期橙坠免品级）' : '本期橙坠按同档检查；其他高于目标即达标；同品级需绿字达标，适用时还需体质孔';
   function openInventory(selection: InventorySelection) {
     setInventorySelection(selection);
     requestAnimationFrame(()=>document.getElementById('inventory')?.scrollIntoView({ block: 'nearest' }));
@@ -559,13 +562,14 @@ function App() {
       </table></div>
     </section>}
     {account && wishlistAccount===accountId&&<Modal title="装备需求清单" wide busy={pending} close={()=>setWishlistAccount('')}>
-       <Wishlist data={data} refresh={refreshSnapshot} pending={pending} error={snapshotError}/>
+       <Wishlist targetDirty={target!==(account.target_grade?.toString()??'')} data={data} refresh={refreshSnapshot} pending={pending} error={snapshotError}/>
     </Modal>}
     {account && <InventoryWorkspace onReturn={()=>{
       setInventorySelection(null)
       const saved=origin.current
       requestAnimationFrame(()=>{
         if(scrollRef.current&&saved)scrollRef.current.scrollLeft=saved.left
+        if(saved&&!saved.button.isConnected)setNotice('原装备格已变化，已返回矩阵')
         const target=saved?.button.isConnected?saved.button:scrollRef.current
         target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest',inline:'nearest'})
       })

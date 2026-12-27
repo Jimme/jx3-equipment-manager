@@ -27,12 +27,14 @@ test('账号创建响应丢失后核对不重复，误建空角色及空账号�
   await dialog.getByRole('button', { name: '保存角色', exact: true }).click();
   const row = dialog.locator('.entity-row').filter({ hasText: '0111误建空角色' });
   await expect(row).toBeVisible();
-  page.once('dialog', prompt => prompt.accept());
+
   await row.getByText('更多').click(); await row.getByRole('button', { name: '删除空角色', exact: true }).click();
+  await page.locator('.confirm-risk').getByRole('button',{name:'确认操作'}).click()
   await expect(row).toHaveCount(0);
   const accountRow = dialog.locator('.entity-row').filter({ hasText: '0111创建丢失示意账号' });
-  page.once('dialog', prompt => prompt.accept());
+
   await accountRow.getByText('更多').click(); await accountRow.getByRole('button', { name: '删除空账号', exact: true }).click();
+  await page.locator('.confirm-risk').getByRole('button',{name:'确认操作'}).click()
   await expect(accountRow).toHaveCount(0);
   accounts = (await (await request.get('/api/workspace')).json()).accounts;
   expect(accounts.some((item: {id: string}) => item.id === account.id)).toBe(false);

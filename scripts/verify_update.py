@@ -3,6 +3,7 @@
 Run with the project virtualenv. State contains private exports: keep it in .tools.
 """
 import argparse
+import copy
 import json
 import sqlite3
 import sys
@@ -16,8 +17,11 @@ from backend.data_management import REVISION, TABLE_MAP, fingerprint
 
 def verify_tables(before, after):
     assert after['schema_revision'] == REVISION
-    tables = before['tables']
-    if before['schema_revision'] == '0014' and REVISION == '0015':
+    tables = copy.deepcopy(before['tables'])
+    if before['schema_revision'] == '0015' and REVISION == '0016':
+        for row in tables['equipment_templates']:
+            row['pendant'] = None
+    elif before['schema_revision'] == '0014' and REVISION == '0015':
         for row in tables['characters']:
             row['raid_extra'] = '[]'
         for row in tables['raid_cd_settings']:
@@ -47,7 +51,7 @@ def main():
     parser.add_argument('phase', choices=['before', 'after'])
     parser.add_argument('--url', required=True, help='Application URL without /api')
     parser.add_argument('--state', type=Path, default=Path('.tools/update-verification.json'))
-    parser.add_argument('--version', default='0.1.33')
+    parser.add_argument('--version', default='0.1.34')
     args = parser.parse_args()
     if '.tools' not in args.state.resolve().parts:
         parser.error('Private update state must be stored under .tools')

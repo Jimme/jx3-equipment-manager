@@ -92,7 +92,7 @@ def socket_scope(session, cycle_id, types):
     result = {'worn': 0}
     for record in session.scalars(select(Loadout)):
         for slot, row in json.loads(record.current).items():
-            if row['origin']==cycle_id and equipment_type(slot) in types:
+            if row['fix'].get('origin',row['origin'])==cycle_id and equipment_type(slot) in types:
                 refs.append(('worn', (record.character_id, slot, record.version)))
                 result['worn'] += 1
     for name, model in [('warehouse', WarehouseStack), ('drops', RaidDrop)]:

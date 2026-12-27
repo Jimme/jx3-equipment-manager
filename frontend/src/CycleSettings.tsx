@@ -1,3 +1,4 @@
+import {confirmRisk} from './Modal'
 import {useState,useLayoutEffect} from 'react'
 import {api} from './api'
 import {requestId} from './requestId'
@@ -45,7 +46,7 @@ export function CycleSettings({data,run,pending,onDirty,clearNotice}:{clearNotic
  {mode==='manage'&&c&&<div className="out-tools inset">
  <button disabled={c.archived} onClick={()=>{setMode('rename');edit(c.name);setRevision(c.version)}}>改名</button>
  <button disabled={id===data.cycleId} onClick={()=>void run(()=>api('/cycles/'+id+'/archive','PUT',{expected_version:c.version,archived:!c.archived}),'已更新',()=>reset(id))}>{c.archived?'恢复周期':'归档周期'}</button>
- <button className="danger" onClick={()=>{if(confirm('永久删除未使用的空周期「'+c.name+'」？无法撤销。'))void run(async()=>{const res=await api<{active_cycle_id:string}>('/cycles/'+id+'?expected_version='+c.version,'DELETE');reset(res.active_cycle_id||'')},'已删除')}}>删除空周期</button></div>}
+ <button className="danger" onClick={async()=>{if(await confirmRisk('永久删除未使用的空周期「'+c.name+'」？无法撤销。'))void run(async()=>{const res=await api<{active_cycle_id:string}>('/cycles/'+id+'?expected_version='+c.version,'DELETE');reset(res.active_cycle_id||'')},'已删除')}}>删除空周期</button></div>}
  {rename||mode==='new'?<form className="cycle-create inset" onSubmit={e=>{e.preventDefault()
  if(!draft.trim())return
  if(rename){void run(()=>api('/cycles/'+id,'PUT',{name:draft.trim(),expected_version:revision}),'已改名',()=>reset(id));return}

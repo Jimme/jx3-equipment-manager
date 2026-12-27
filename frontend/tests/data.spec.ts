@@ -91,11 +91,13 @@ test('数据维护：下载、无效文件、预览取消、冲突保护、JSON 
   await stored.getByRole('button',{name:'预览恢复',exact:true}).click();
   await expect(dialog.getByRole('heading',{name:'数据库恢复预览',exact:true})).toBeVisible();
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
-  page.once('dialog', prompt => prompt.dismiss());
+
   if(!await stored.locator('details[open]').count())await stored.getByText('更多').click(); await stored.getByRole('button',{name:'删除备份',exact:true}).click();
+  await page.locator('.confirm-risk').getByRole('button',{name:'取消'}).click()
   await expect(stored).toBeVisible();
-  page.once('dialog', prompt => prompt.accept());
+
   if(!await stored.locator('details[open]').count())await stored.getByText('更多').click(); await stored.getByRole('button',{name:'删除备份',exact:true}).click();
+  await page.locator('.confirm-risk').getByRole('button',{name:'确认操作'}).click()
   await expect(stored).toHaveCount(0);
   expect((await request.get(`/api/data/backups/${dbFile.suggestedFilename()}`)).status()).toBe(404);
   expect(await (await request.get('/api/data/backups')).json()).toEqual(

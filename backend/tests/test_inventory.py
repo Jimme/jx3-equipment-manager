@@ -199,3 +199,23 @@ def test_drop_merge_summary_and_transfer_receipt(client, setup):
     assert client.post(url, json=data).json() == receipt
     assert client.get(root + '/history').json()[0]['id'] == receipt['event_id']
     assert client.get(root + '/history/' + receipt['event_id'] + '/undo').is_success
+
+
+def test_pendant_gain_uses_same_refinement_and_special_enchant():
+    from backend.inventory import pendant_upgrade
+    import json
+    worn=dict(worn=dict(quality='orange',level=4,gain=4,base=100,effects=[17],stone=17,enchant=72),
+              socket_applicable=True,green_stats_ok=True,has_constitution_socket=True)
+    item=dict(equipment=dict(socket_applicable=True,green_stats_ok=True,has_constitution_socket=True,
+              pendant=json.dumps(dict(quality='normal',limit=6)),base_constitution_override=110,
+              catalog_constitution=None),choices={'enchant':dict(state='unknown',constitution=None)})
+    assert pendant_upgrade(worn,item)
+    item['equipment']['green_stats_ok']=False
+    assert not pendant_upgrade(worn,item)
+    item['equipment']['green_stats_ok']=True
+    worn['worn']['special']=True
+    assert not pendant_upgrade(worn,item)
+    item['choices']['enchant'].update(state='configured',constitution=72)
+    assert pendant_upgrade(worn,item)
+    item['equipment']['base_constitution_override']=90
+    assert not pendant_upgrade(worn,item)

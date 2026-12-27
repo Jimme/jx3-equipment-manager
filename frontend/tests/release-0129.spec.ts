@@ -69,11 +69,13 @@ test('副本独立配置、显隐、删除和小屏操作',async({page,request})
   await close();
   await expect(role.getByLabel('挑战二')).toBeChecked();
   await open();
-  page.once('dialog',d=>d.dismiss());
+
   if(!await dlg.locator('.raid-edit').count())await row('挑战二').getByText('编辑').click(); await button('删除副本').click();
+  await page.locator('.confirm-risk').getByRole('button',{name:'取消'}).click()
   await expect(flag('挑战二')).toBeVisible();
-  page.once('dialog',d=>d.accept());
+
   if(!await dlg.locator('.raid-edit').count())await row('挑战二').getByText('编辑').click(); await button('删除副本').click();
+  await page.locator('.confirm-risk').getByRole('button',{name:'确认操作'}).click()
   await expect(flag('挑战二')).toHaveCount(0);
   await button('添加副本').click();
   await dlg.getByLabel('副本名称').fill('暂不提交');

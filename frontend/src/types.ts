@@ -3,6 +3,8 @@ export type RaidDifficulty = '10' | '25pt' | '25yx';
 export type Character = { imported?: boolean; raid_extra?: string; id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
 export type Cycle = { id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };
 export type Template = {
+  pendant?:string|null;
+  worn?:import('./Pendant').Worn;
   id: string; cycle_origin_id: string; catalog_constitution: number | null;
   short_label: string; equipment_type: string; actual_grade: number;
   has_constitution_socket: boolean|null; green_stats_ok: boolean|null;
@@ -12,7 +14,7 @@ export type Template = {
 };
 export type AttachmentChoice = { state: 'unknown' | 'none' | 'configured'; name: string; constitution: number | null };
 export type EquipmentChoices = { enchant: AttachmentChoice; rainbow: AttachmentChoice };
-export type EquipmentInput = Pick<Template, 'cycle_origin_id' | 'actual_grade' | 'catalog_constitution' | 'equipment_type' | 'has_constitution_socket' | 'green_stats_ok' | 'base_constitution_override' | 'name' | 'note'>;
+export type EquipmentInput = Pick<Template, 'pendant' | 'cycle_origin_id' | 'actual_grade' | 'catalog_constitution' | 'equipment_type' | 'has_constitution_socket' | 'green_stats_ok' | 'base_constitution_override' | 'name' | 'note'>;
 export type Cell = { raw?: Pick<import('./mingyi').Item,'nStrengthLevel'|'nMaxStrengthLevel'>; equipment: Template | null; choices: EquipmentChoices | null; version: number; status: 'unset' | 'missing' | 'met' | 'gap' | 'grade_met'; reasons: string[]; label: string };
 export type Matrix = { account: Account; characters: Character[]; cells: Record<string, Record<string, Cell>>; growth: Record<string, GrowthSummary>; constitution: { status: string; message: string; total: null; stacks: null } };
 export type RaidEntry = { key:string; name:string; visible:boolean; auto:boolean; days:number[]; time:string; period:string; next:string|null };

@@ -117,7 +117,37 @@ class SourceInput(Input):
     request_id: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
 
 
+class PendantFacts(Input):
+    quality: Literal['orange','normal'] | None = None
+    confirmed: Literal[True] | None = None
+    item: Grade | None = None
+    limit: Nonnegative | None = Field(default=None, le=8)
+    level: Nonnegative | None = Field(default=None, le=8)
+    gain: Nonnegative | None = None
+    holes: Grade | None = Field(default=None, le=3)
+    special: Literal[True] | None = None
+
+
 class TemplateInput(Input):
+    pendant: Annotated[str, StringConstraints(max_length=512)] | None = None
+
+    @model_validator(mode='after')
+    def valid_pendant(self):
+        if self.pendant is not None:
+            if self.equipment_type != 'pendant':
+                raise ValueError('仅腰坠可保存比较资料')
+            facts = PendantFacts.model_validate_json(self.pendant)
+            if (facts.level is None) != (facts.gain is None):
+                raise ValueError('精炼等级和对应增量须成对填写')
+            if facts.level == 0 and facts.gain != 0:
+                raise ValueError('未精炼不能有精炼增量')
+            if facts.level is not None and facts.limit is not None and facts.level > facts.limit:
+                raise ValueError('精炼等级超过上限')
+            if facts.holes and not self.has_constitution_socket:
+                raise ValueError('请先确认有体质孔')
+            self.pendant = facts.model_dump_json(exclude_none=True) if facts.model_dump(exclude_none=True) else None
+        return self
+
     cycle_origin_id: Annotated[str, StringConstraints(min_length=1)]
     actual_grade: Grade
     catalog_constitution: Nonnegative | None = None

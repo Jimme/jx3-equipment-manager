@@ -202,3 +202,19 @@ def test_restore_invalidates_even_first_import(client,setup):
     assert apply(client,review(client,doc)).is_success
     body={'token':v['token'],'request_id':str(uuid4())}
     assert client.post(outfit(setup)+'/apply',json=body).status_code==409
+
+
+def test_pendant_exemption_cycle_and_undo_info(client,setup):
+    aid=setup['account']['id']
+    cid=setup['character']['id']
+    url='/api/accounts/'+aid
+    assert client.put(url+'/preferences',json=dict(target_grade=100,comparison_mode='grade')).is_success
+    v=preview(setup,whole(setup))
+    save(setup,v,pendant=dict(quality='orange',origin=setup['cycle']['id'],base=100))
+    m=client.get(url+'/matrix').json()
+    assert m['growth'][cid]['undoInfo']['first']
+    assert m['cells'][cid]['pendant']['status']=='met'
+    client.post('/api/cycles',json={'name':'下一期'})
+    new=client.get(url+'/matrix').json()['cells'][cid]['pendant']
+    assert new['status']=='unset' and new['equipment']['worn']['current'] is False
+    assert new['values']==m['cells'][cid]['pendant']['values']

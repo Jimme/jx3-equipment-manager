@@ -15,15 +15,14 @@ test('清空仓库确认、清空前备份与独立掉落保留', async ({ page,
   await page.getByRole('button', { name: '共享仓库', exact: true }).click();
   await page.getByText('更多操作',{exact:true}).click();
   const clear = page.getByRole('button', { name: '清空共享仓库', exact: true });
-  const confirm = page.waitForEvent('dialog');
-  const canceled = clear.click();
-  const prompt = await confirm;
-  expect(prompt.message()).toContain('「清仓示意账号」共享仓库的全部 2 种配置、5 件装备');
-  await prompt.dismiss();
-  await canceled;
-  await expect(page.locator('.stock-grade-headings th')).toHaveText(['1100', '1000', '新增']);
-  page.once('dialog', dialog => dialog.accept());
-  await clear.click();
+  await clear.click()
+  const prompt=page.locator('.confirm-risk')
+  await expect(prompt).toContainText('「清仓示意账号」共享仓库的全部 2 种配置、5 件装备')
+  await expect(prompt.getByText('取消')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.stock-grade-headings th')).toHaveText(['1100', '1000', '新增'])
+  await clear.click()
+  await prompt.getByText('确认操作').click()
   await expect(clear).toBeDisabled();
   await expect(page.getByText('共享仓库还没有库存。')).toBeVisible();
   await expect(page.locator('.stock-grade-headings th')).toHaveText(['暂无库存']);

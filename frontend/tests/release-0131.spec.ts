@@ -27,8 +27,9 @@ test('删除空账号不转移草稿，切换保护目标，保存并继续固�
   await name.fill('不得转移');
   const row=dlg.locator('.entity-row').filter({hasText:'乙31'});
   await row.getByText('更多').click();
-  page.once('dialog',d=>d.accept());
+
   await row.getByText('删除空账号').click();
+  await page.locator('.confirm-risk').getByRole('button',{name:'确认操作'}).click()
   await expect(row).toHaveCount(0);
   await expect(name).toHaveCount(0);
   await dlg.locator('.select-account').filter({hasText:'甲31'}).click();

@@ -99,6 +99,8 @@ def project(row, details=False):
             for k,v in data.items():
                 if isinstance(v,dict) and 'atVitalityBase' in str(v):
                     info['bonus'][k] = v.get('attr')
+    if subtype == 7 and type(row.get('Quality')) is int and row['Quality'] in (4, 5):
+        info['quality'] = 'orange' if row['Quality'] == 5 else 'normal'
     return dict(**info, **({'amounts': amounts} if amounts else {}), id=row['ID'], name=name, grade=grade, subtype=subtype,
                 hint=hint[:40] if isinstance(hint, str) else '',
                 socket=None if extra or None in holes else 'atVitalityBase' in holes,

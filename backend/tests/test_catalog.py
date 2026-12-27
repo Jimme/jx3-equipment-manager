@@ -90,3 +90,13 @@ def test_fixed_constitution_is_separate_from_holes_and_ambiguous_values():
     row['Magic5Type'] = False
     del row['_Magic5Type']
     assert 'amounts' not in catalog.project(row)
+
+
+def test_pendant_quality_is_not_grade():
+    row=sample()
+    row.update(SubType=7,Quality=5)
+    assert catalog.project(row)['quality']=='orange'
+    row['Quality']=4
+    assert catalog.project(row)['quality']=='normal'
+    row['Quality']=99
+    assert 'quality' not in catalog.project(row)
