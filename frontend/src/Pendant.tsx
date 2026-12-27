@@ -60,7 +60,7 @@ export function comparePendant(now:Template,item:InventoryItem,socket=true,green
  ].filter(Boolean)
  if(missing.length||base==null||w.base==null||w.gain==null||gain==null||applied==null){
    const part=(values:(N|undefined)[])=>values.some(x=>x!=null)?values.reduce<number>((v,x)=>x==null?v:v+x,0):'未知'
-   return {result:'待核实',text:'请核实'+[...missing,green&&(now.green_stats_ok==null||e.green_stats_ok==null)&&'绿字'].filter(Boolean).join('、')+' · 白字与精炼已知小计 '+part([w.base,w.gain])+'→'+part([base,gain]),better:false}
+   return {result:'待核实',needsStone:ambiguous||applied==null,text:'请核实'+[...missing,green&&(now.green_stats_ok==null||e.green_stats_ok==null)&&'绿字'].filter(Boolean).join('、')+' · 白字与精炼已知小计 '+part([w.base,w.gain])+'→'+part([base,gain]),better:false}
  }
  let gems=0
  for(let i=0;i<count;i++)gems+=stone??effects[i]??effects[0]!
@@ -75,7 +75,7 @@ export function comparePendant(now:Template,item:InventoryItem,socket=true,green
  const result=up&&down?'有取舍':uncertain?'待核实':up?'推荐更换':down?'不推荐':'持平'
  const text=['体质 '+(delta>0?'+':'')+delta,'基础 '+w.base+'→'+base,'精炼 '+w.gain+'→'+gain+(n<w.level?'（上限 '+n+'）':''),'孔 '+applied+'→'+gems,
   extra==null?'相同附魔未计':'附魔 '+w.enchant+'→'+extra,...wins.map(x=>x[0]+'改善'),...losses.map(x=>x[0]+'退步'),...(uncertain?['属性待核实']:[])].join(' · ')
- return {result,text,delta,better:result==='推荐更换'}
+ return {result,text,breakdown:text.split(' · ').slice(1).filter(x=>x!=='属性待核实').join(' · '),delta,better:result==='推荐更换'}
 }
 
 export function StoneReference({stone,set}:{stone:string;set:(value:string)=>void}){
@@ -103,8 +103,9 @@ export function PendantCompare({data,now,edit,returning}:{returning?:string;data
     return [e.green_stats_ok==null&&label+'绿字',e.has_constitution_socket==null&&label+'体质孔',!(i?p.quality:now.worn?.quality)&&label+'品质'].filter(Boolean)
   })
   return <details key={x.id} ref={returning===x.id?choice:undefined} open={returning===x.id||undefined} className="pendant-choice"><summary>{source} · {x.equipment.name} {x.equipment.actual_grade} 品 {p.item?'#'+p.item:''} {delta!=null?' · 体质 '+(delta>0?'+':'')+delta:''} · {r?.result}</summary>
-   <small>达标依据 · {data.workspace.cycles.find(c=>c.id===x.equipment.cycle_origin_id)?.name} {p.quality==='orange'&&!p.confirmed?'（候选归属待核实）':''} {now.worn?.quality==='orange'&&!now.worn.origin?'（当前归属待核实）':''} {issues.length?'待核实 '+issues.join('、'):''}</small>
-   <small>换装依据 · {r?.text} {x.equipment.note}</small>
+   <small>原周期 · {data.workspace.cycles.find(c=>c.id===x.equipment.cycle_origin_id)?.name}</small>
+   <small>达标依据 · {issues.length?'': '孔与绿字已核实'} {p.quality==='orange'&&!p.confirmed?'（候选归属待核实）':''} {now.worn?.quality==='orange'&&!now.worn.origin?'（当前归属待核实）':''} {issues.length?'待核实 '+issues.join('、'):''}</small>
+   <small>换装依据 · {r&&'breakdown' in r?r.breakdown:r?.text} {x.equipment.note}</small>
    {edit?<button type="button" onClick={()=>edit(x)}>核对{source}这件腰坠</button>:<small>请先保存或放弃当前修改，再核对候选。</small>}
   </details>
  })}

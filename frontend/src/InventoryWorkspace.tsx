@@ -44,16 +44,19 @@ function stockFor(rows:InventoryItem[],item:InventoryItem){
 export function stockChange(count:number,item:InventoryItem,n=item.quantity){
   return '仓库 '+count+' + '+n+' → '+(count+n)
 }
-function attributes({equipment:e}:InventoryItem){
+function attributes({equipment:e}:InventoryItem, detailed=true){
   const hole=e.equipment_type==='ring'?'不适用':e.has_constitution_socket==null?'未知':e.has_constitution_socket?'有':'无'
   const f=parseFacts(e)
-  return (f.quality==='orange'?'橙坠 · ':f.quality==='normal'?'普通 · ':'')+'体质孔：'+hole+(!e.socket_applicable&&e.equipment_type!=='ring'?'（免孔）':'')+'，绿字：'+(e.green_stats_ok==null?'未知':e.green_stats_ok?'达标':'未达标')
+  const detail=[f.item&&'#'+f.item,f.quality==='orange'&&(f.confirmed?'已核实归属':'归属待核实'),
+    f.limit!=null&&'上限'+f.limit,f.level!=null&&'精炼'+f.level+'增量'+f.gain,
+    e.base_constitution_override!=null&&'白字'+e.base_constitution_override,f.holes&&f.holes+'孔',f.special&&'特殊附魔'].filter(Boolean).join(' · ')
+  return (detailed&&detail?detail+' · ':'')+(f.quality==='orange'?'橙坠 · ':f.quality==='normal'?'普通 · ':'')+'体质孔：'+hole+(!e.socket_applicable&&e.equipment_type!=='ring'?'（免孔）':'')+'，绿字：'+(e.green_stats_ok==null?'未知':e.green_stats_ok?'达标':'未达标')
 }
 
 export function quickTransferDrop(item: InventoryItem, run: Run, warehouse:InventoryItem[], close?: () => void, quantity = item.quantity) {
   let explained = false;
   try { explained = localStorage.getItem('jx3-drop-transfer-explained') === 'yes'; } catch { /* Optional storage. */ }
-  if (!explained && !window.confirm(`一键入库表示确认已获得且仍可共享。本次转入「${item.label}」共 ${quantity} 件，剩余 ${item.quantity-quantity} 件。${stockChange(stockFor(warehouse,item)?.quantity??0,item,quantity)}。确认入库？`)) return;
+  if (!explained && !window.confirm(`一键入库表示确认已获得且仍可共享。本次转入「${item.label}」${item.equipment.pendant?attributes(item):''}共 ${quantity} 件，剩余 ${item.quantity-quantity} 件。${stockChange(stockFor(warehouse,item)?.quantity??0,item,quantity)}。确认入库？`)) return;
   try { localStorage.setItem('jx3-drop-transfer-explained', 'yes'); } catch { /* Explain again without storage. */ }
   void guardQuantities(run,'drops',[item])(() => transfer(`/accounts/${item.account_id}/drops/${item.id}/transfer`, {
     request_id: newRequestId(), expected_version: item.version, expected_stock:stockFor(warehouse,item), quantity,
@@ -139,6 +142,14 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   const stock = stockTab ? daily[stockTab] : [];
   const visibleItems = equipmentType ? stock.filter(item => item.equipment.equipment_type === equipmentType) : stock;
   const items=dialog?.kind==='transfer'&&dialog.inline&&!visibleItems.some(i=>i.id===dialog.item.id)?[...visibleItems,dialog.item]:visibleItems
+  const visibleKey=(row:InventoryItem)=>JSON.stringify([row.equipment.equipment_type,row.equipment.actual_grade,row.equipment.name,row.equipment.cycle_origin_id,attributes(row,false)])
+  const ambiguous=new Set<string>(),seen=new Set<string>()
+  for(const row of items){
+    if(row.equipment.equipment_type!=='pendant')continue
+    const key=visibleKey(row)
+    if(seen.has(key))ambiguous.add(key)
+    seen.add(key)
+  }
   const chosenDrops = tab === 'drops' ? items.filter(item => item.id in selectedDrops) : [];
   const changedDrops = chosenDrops.filter(item => item.version !== selectedDrops[item.id]);
   const missingDrops = Object.keys(selectedDrops).length - chosenDrops.length;
@@ -259,9 +270,9 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         {items.length === 0 ? <p className="small-empty">{tab === 'warehouse' ? '共享仓库还没有库存。' : '本次还没有记录掉落。'}</p> : <div className="daily-table-scroll"><table className="daily-table stock-detail"><thead><tr>{tab==='drops'&&<th>选择</th>}<th>部位</th><th>品级</th><th>配置</th><th>数量</th><th>操作</th></tr></thead><tbody>{items.map(item => <Fragment key={item.id}><tr>
           {tab==='drops'&&<td><label className="check"><input type="checkbox" aria-label={`选择掉落${item.label} ${item.equipment.actual_grade}品`} checked={item.id in selectedDrops} onChange={e => setSelectedDrops(old => { const next = { ...old }; if (e.target.checked) next[item.id] = item.version; else delete next[item.id]; return next; })}/></label></td>}
           <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}</strong></td>
-          <td>{item.equipment.name} {attributes(item)} {item.equipment.cycle_origin_id!==data.cycleId&&<small>{data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name}</small>}
+          <td>{item.equipment.name} {attributes(item,ambiguous.has(visibleKey(item)))} {item.equipment.cycle_origin_id!==data.cycleId&&<small>{data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name}</small>}
             {tab === 'drops' && item.id in selectedDrops && item.version !== selectedDrops[item.id] && <span className="error"> · 已变化</span>}
-             {(item.equipment.note||choiceSummary(item.choices,item.equipment.equipment_type==='weapon'))&&<details className="item-details"><summary>详情</summary><p>{choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note}</p></details>}
+             {(item.equipment.pendant||item.equipment.note||choiceSummary(item.choices,item.equipment.equipment_type==='weapon'))&&<details className="item-details"><summary>详情</summary><p>{item.equipment.pendant&&attributes(item)} {choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note}</p></details>}
           </td>
           <td><InventoryQuantity accountId={data.accountId} target={tab} item={item} run={run} pending={pending}/></td>
           <td><div className="button-row">

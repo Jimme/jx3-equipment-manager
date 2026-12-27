@@ -135,7 +135,7 @@ def test_library_is_private_and_offline(client,setup,monkeypatch):
     save(setup,v)
     assert 'personal_catalog' not in export(client)['tables']
     assert preview(setup,whole(setup,1))['hits']==1 and len(calls)==3
-    assert client.delete('/api/library/all').is_success
+    assert client.delete('/api/library/all',params={'expected':client.get('/api/library').json()['revision']}).is_success
     assert preview(setup,whole(setup,1))['hits']==0
     assert preview(setup,whole(setup,1))['cells']['hat']['equipment']['name']=='样本'
 
@@ -188,7 +188,7 @@ def test_actual_hole_order():
 def test_deleted_cache_invalidates_pending_draft(client,setup,monkeypatch):
     monkeypatch.setenv('JX3_PERSONAL_LIBRARY','1')
     v=preview(setup,whole(setup))
-    assert client.delete('/api/library/all').is_success
+    assert client.delete('/api/library/all',params={'expected':client.get('/api/library').json()['revision']}).is_success
     body={'token':v['token'],'request_id':str(uuid4())}
     assert client.post(outfit(setup)+'/apply',json=body).status_code==409
     assert not export(client)['tables']['loadouts']
@@ -240,3 +240,75 @@ def test_unconfirmed_pendant_and_single_refresh(client,setup,monkeypatch,mode):
     request=dict(cycle=setup['cycle']['id'],version=1,online=True,refresh='pendant',force_item=True)
     assert not preview(setup,request)['changed']
     assert calls==[8]
+
+
+@pytest.mark.parametrize('count',[0,1,2])
+def test_hole_roundtrip(client,setup,count,tmp_path):
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from .test_data_management import review,apply
+    data=whole(setup)
+    hat=data['items'][3]
+    hat['aDiamondEnchant']=[0,0]
+    save(setup,preview(setup,data),hat=dict(hole='2',base=123))
+    data['version']=1
+    hat['aDiamondEnchant']=[0]*count
+    v=preview(setup,data)
+    assert v['cells']['hat']['fix']==({'base':123,'hole':'2'} if count==2 else {'base':123})
+    if count!=2:save(setup,v)
+    doc=export(client)
+    snapshot=client.post('/api/data/backups').json()
+    assert not review(client,doc)['repairs']
+    raw=client.get('/api/data/backups/'+snapshot['name'],params={'expected':snapshot['revision']}).content
+    for kind in ('json','sqlite'):
+        with TestClient(create_app(tmp_path/('empty-'+kind))) as destination:
+            pre=review(destination,doc) if kind=='json' else destination.post('/api/data/restore-preview',content=raw).json()
+            assert apply(destination,pre).is_success
+            saved=export(destination)['tables']['loadouts'][0]
+            for k in ('current','previous'):
+                assert saved[k]==doc['tables']['loadouts'][0][k]
+            assert not review(destination,export(destination))['repairs']
+    for kind in ('import','restore'):
+        client.post('/api/accounts',json={'name':'临时'+kind})
+        if kind=='import':
+            pre=review(client,doc)
+        else:
+            pre=client.post('/api/data/backups/'+snapshot['name']+'/restore-preview',params={'expected':snapshot['revision']}).json()
+        assert not pre['repairs']
+        assert apply(client,pre).is_success
+        got=export(client)['tables']['loadouts'][0]
+        for k in ('current','previous'):
+            assert got[k]==doc['tables']['loadouts'][0][k]
+    if count<2:
+        rec=doc['tables']['loadouts'][0]
+        row=json.loads(rec['current'])
+        row['hat']['fix']['hole']='2'
+        rec['current']=L.pack(row)
+        assert review(client,doc)['repairs']
+
+
+def test_zero_refine_and_ring_ambiguity(client,setup):
+    data=whole(setup)
+    data['items'][3]['nStrengthLevel']=0
+    data['items'][6]['dwTabIndex']=106
+    v=preview(setup,data)
+    for action in ['calculate','apply']:
+        body=dict(token=v['token'],request_id=str(uuid4()),fixes={'hat':{'refine':99}})
+        assert client.post(outfit(setup)+'/'+action,json=body).status_code==409
+    save(setup,v,ring1=dict(base=100),ring2=dict(base=200))
+    data['version']=1
+    assert not preview(setup,data)['changed']
+    data['items'][6]['dwTabIndex']=999
+    v=preview(setup,data)
+    assert not v['cells']['ring1']['fix'] and v['warnings']
+    from .test_data_management import review
+    doc=export(client)
+    rec=doc['tables']['loadouts'][0]
+    rows=json.loads(rec['current'])
+    rows['ring1']['raw']['nStrengthLevel']=0
+    rows['ring1']['fix']['refine']=99
+    rec['previous']=L.pack(rows)
+    pre=review(client,doc)
+    assert '上一套' in pre['repairs'][0]
+    assert '零精炼' in pre['repairs'][0]
+    assert export(client)['tables']['loadouts'][0]['previous']!=rec['previous']

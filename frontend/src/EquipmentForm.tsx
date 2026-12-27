@@ -80,8 +80,9 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
 
   const socketApplicable = type !== 'ring';
   const invalidFact=[facts.level,facts.gain,facts.holes,facts.item,facts.limit].some(x=>x!=null&&(!Number.isInteger(x)||x<0||x>2147483647))
-  const issue=gradeReview||itemReview?'请确认腰坠更改方式':
-    facts.item!=null&&(!Number.isInteger(facts.item)||facts.item<1||facts.item>2147483647)?'装备编号须为 1～2147483647 的整数':
+  const invalidId=facts.item!=null&&(!Number.isInteger(facts.item)||facts.item<1||facts.item>2147483647)
+  const issue=
+    invalidId?'装备编号须为 1～2147483647 的整数':gradeReview||itemReview?'请确认腰坠更改方式':
     facts.holes!=null&&(!Number.isInteger(facts.holes)||facts.holes<1||facts.holes>3)?'体质孔数须为 1～3 的整数':
     invalidFact||(facts.level??0)>8||(facts.limit??0)>8?'精炼等级与上限须为 0～8 的整数，增量须为非负整数':
     facts.level===0&&!!facts.gain?'未精炼时增量只能为 0':invalidDetail(fields,choices,type==='weapon') ||
@@ -128,7 +129,7 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
         {type&& (socketApplicable ? <BinaryChoice title="是否有体质孔" value={fields.has_constitution_socket} yes="有" no="无" onChange={value => {if(value!=='true')setFacts({...facts,holes:undefined});setFields({ ...fields, has_constitution_socket: value })}}/> : <p className="fixed-field"><span>体质孔</span><strong>戒指无体质孔</strong></p>)}
         {type&&<BinaryChoice title="绿字是否达标" value={fields.green_stats_ok} yes="达标" no="未达标" hint="内防＋外防＋加速" onChange={value => setFields({ ...fields, green_stats_ok: value })}/> }
       </div>
-       {(gradeReview||itemReview)&&<div className="buff-sum">腰坠 {gradeReview&&priorGrade+' → '+fields.grade+' 品 '}{itemReview&&'编号 '+priorItem+' → '+(facts.item??'未填')}
+       {!invalidId&&(gradeReview||itemReview)&&<div className="buff-sum">腰坠 {gradeReview&&priorGrade+' → '+fields.grade+' 品 '}{itemReview&&'编号 '+priorItem+' → '+(facts.item??'未填')}
 
         <button type="button" onClick={()=>{rememberGrade('');rememberItem(undefined)}}>仅纠错，已核实原资料</button>
         <button type="button" onClick={()=>{rememberGrade('');rememberItem(undefined);setFacts({item:itemReview?facts.item:undefined});setChoices(draftChoices());setFields({...fieldsFor(null),grade:fields.grade,cycle_origin_id:cycleId})}}>换件，清空原配置及确认</button>
@@ -145,7 +146,7 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
         <ChoicesFields value={choices} onChange={setChoices} weapon={type==='weapon'}/>
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
       </details>}
-       {issue&&<p role="alert" className="error">{issue}{!gradeReview&&!itemReview&&<button type="button" onClick={()=>{
+       {issue&&<p role="alert" className="error">{issue}{(invalidId||!gradeReview&&!itemReview)&&<button type="button" onClick={()=>{
         const panel=morePanel.current
         if(!panel)return
         panel.open=true

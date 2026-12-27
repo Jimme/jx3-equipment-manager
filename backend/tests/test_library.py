@@ -58,7 +58,7 @@ def test_cache_only_no_business_write_or_backup(client,setup,online,monkeypatch)
     changed=whole(setup,1)
     changed['items'][0]['nStrengthLevel']=3
     assert not preview(setup,dict(changed,online=True))['requests']
-    assert client.delete('/api/library/all').is_success
+    assert client.delete('/api/library/all',params={'expected':client.get('/api/library').json()['revision']}).is_success
     assert client.post(outfit(setup)+'/apply',json=body).json()==dict(changed=False,saved=12)
     assert not client.get('/api/library').json()['data']
 
@@ -155,7 +155,7 @@ def test_clear_while_lookup_in_flight(client,setup,online,monkeypatch):
     with ThreadPoolExecutor(1) as workers:
         job=workers.submit(client.post,outfit(setup)+'/preview',json=dict(whole(setup),online=True))
         assert entered.wait(5)
-        assert client.delete('/api/library/all').is_success
+        assert client.delete('/api/library/all',params={'expected':client.get('/api/library').json()['revision']}).is_success
         release.set()
         assert job.result().status_code==409
     assert not client.get('/api/library').json()['data']
@@ -189,3 +189,27 @@ def test_refresh_feedback_and_changed_identity(client,setup,online,monkeypatch):
     monkeypatch.setattr(catalog,'lookup',lambda q,r:[])
     assert '沿用原资料' in preview(setup,body)['refresh_note']
     assert client.post(outfit(setup)+'/preview',json=dict(body,expected_item=999)).status_code==409
+
+
+def test_stale_clear(client,setup,online):
+    first=client.get('/api/library').json()['revision']
+    save(setup,preview(setup,dict(whole(setup),online=True)))
+    assert client.delete('/api/library/all',params={'expected':first}).status_code==409
+    row=client.get('/api/library').json()['data'][0]
+    path='/api/library/'+row['key']
+    assert client.delete(path).status_code==409
+    assert client.delete(path,params={'expected':row['revision']}).is_success
+    assert client.delete(path,params={'expected':row['revision']}).status_code==409
+
+
+def test_repreview_reuses_only_same_scope(client,setup,online):
+    save(setup,preview(setup,dict(whole(setup),online=True)))
+    body=dict(version=1,cycle=setup['cycle']['id'],online=True,refresh='hat',force_item=True,expected_item=104)
+    before=preview(setup,body)
+    sent=len(online)
+    body['reuse_token']=before['token']
+    after=preview(setup,body)
+    assert after['requests']==0 and '未再次联网' in after['refresh_note']
+    body.update(refresh='chest',expected_item=103)
+    assert client.post(outfit(setup)+'/preview',json=body).status_code==410
+    assert len(online)==sent

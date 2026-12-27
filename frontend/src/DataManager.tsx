@@ -104,6 +104,8 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
     <div className="restore-scroll" tabIndex={0}><h3>{preview.kind==='import'?'JSON 导入预览':'数据库恢复预览'}</h3><p className="hint">文件：{filename} {source&&backups.filter(b=>b.revision===version).map(b=><span key={b.name}>{backupLabel(b)}（上海）</span>)}</p>
     <p className="replacement-note">替换整个工作空间，不合并。账号、角色、装备、库存、掉落和周期配置均以文件为准。确认前会自动备份当前数据；校验或保存失败不会部分替换。</p>
     <div className="restore-impact">
+      {!!preview.repairs?.length&&<details open className="replacement-note"><summary>副本修正 {preview.repairs.length} 项 · 原备份保留</summary>
+      仅在确认整体替换后应用，已撤回无效手填，请重新核对。{preview.repairs.map((v,i)=><p key={i}>{v}</p>)}</details>}
       <b>记录变化</b>{(['added','changed','deleted'] as const).map((k,i)=><span key={k} className={i===2?'loss':''}>{['新增','修改','删除'][i]} {preview.changes.reduce((a,c)=>a+c[k],0)}</span>)}
       {preview.changes.some(c=>c.deleted>0)&&<strong className="loss">删除涉及 {preview.changes.filter(c=>c.deleted).map(c=>c.label+' ×'+c.deleted).join('、')}</strong>}
     </div><p>在线替换保留当前个人装备资料库。以下数量按人或件统计，增删改按记录统计。</p>

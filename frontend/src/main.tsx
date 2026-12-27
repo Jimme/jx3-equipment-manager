@@ -143,7 +143,7 @@ function App() {
   const [panel, setPanel] = useState<Panel>(null);
   const [peopleDirty, setPeopleDirty] = useState(false);
   const [cycleDirty, setCycleDirty] = useState(false);
-  const [growthCharacter, setGrowthCharacter] = useState<Character | null>(null);
+  const [growthCharacter, setGrowthCharacter] = useState<(Character & {returning?:string}) | null>(null);
   const [growthDirty, setGrowthDirty] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [equipmentDirty, setEquipmentDirty] = useState(false);
@@ -201,7 +201,7 @@ function App() {
   const pendingRef = useRef(false);
   const selectedAccount = useRef('');
 
-  const candidateOrigin=useRef<{account:string;character:string;item:string}|null>(null)
+  const candidateOrigin=useRef<{account:string;character:string;item:string;whole:boolean}|null>(null)
   useEffect(()=>{
     const origin=candidateOrigin.current
     if(!origin||inventoryDialog||pending)return
@@ -213,6 +213,9 @@ function App() {
     }
     if(![...(data.daily?.warehouse??[]),...(data.daily?.drops??[])].some(x=>x.id===origin.item)){
       setNotice('原候选已移除或合并，请按最新库存核对')
+    }
+    if(origin.whole){
+      setGrowthCharacter({...c,returning:origin.item})
       return
     }
     setEditing({character:c,slot:'pendant',slotName:'腰坠',cell,returning:origin.item})
@@ -438,7 +441,7 @@ function App() {
   function editCandidate(item:InventoryItem){
     const person=editing?.character??growthCharacter
     if(!person||!data?.daily||pending)return
-    candidateOrigin.current={account:data.accountId,character:person.id,item:item.id}
+    candidateOrigin.current={account:data.accountId,character:person.id,item:item.id,whole:!!growthCharacter}
     setGrowthCharacter(null);setGrowthDirty(false);setEditing(null);setEquipmentDirty(false)
     setError('')
     setInventoryDialog({kind:'edit',target:data.daily!.warehouse.includes(item)?'warehouse':'drops',item,requestId:newRequestId()})
@@ -612,7 +615,7 @@ function App() {
     {growthCharacter && <Modal title={`${growthCharacter.name} · 装备与体质`} close={closeGrowth} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       {draftWarning}
-      <Outfit editCandidate={editCandidate} data={data} character={growthCharacter} run={run} pending={pending||invalidDraft} mode="detail" close={()=>{setGrowthCharacter(null);setGrowthDirty(false)}} dirty={setGrowthDirty}/>
+      <Outfit editCandidate={editCandidate} data={data} character={growthCharacter} returning={growthCharacter.returning} run={run} pending={pending||invalidDraft} mode="detail" close={()=>{setGrowthCharacter(null);setGrowthDirty(false)}} dirty={setGrowthDirty}/>
     </Modal>}
     {editing && <Modal title={`${editing.character.name} · ${editing.slotName}`} close={closeEquipment} busy={pending} wide>
       {error && <p role="alert" className="message error">{error}</p>}

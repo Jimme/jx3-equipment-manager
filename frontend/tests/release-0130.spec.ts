@@ -126,7 +126,7 @@ test('待补摘要、模拟、需求清单与资料库窄屏入口',async({page,
   await open()
   await page.setViewportSize({width:390,height:800})
   await button('查看复核甲 装备与体质').click()
-  await expect(dlg.locator('.out-totals')).toContainText('尚无可汇总数据')
+  await expect(dlg.locator('.out-totals')).toContainText('装备已知小计 0')
   await expect(dlg.locator('.out-totals')).not.toContainText('层 ·')
   await dlg.getByText('模拟消耗品',{exact:false}).click()
   await button('恢复常规').click()
@@ -155,11 +155,13 @@ test('H14 读取失败重试，冲突不覆盖，保留草稿后主动保存',as
   await button('重读本周期').click()
   await field('袖气').fill('0')
   const original=await (await request.get(path)).json()
-  original.rules.sleeve=11
+  original.rules.sleeve=11;original.rules.step=96
   expect((await request.put(path,{data:{rules:original.rules,version:original.version}})).ok()).toBeTruthy()
   await button('保存体质与增益').click()
   await expect(page.getByText('袖气 11 → 0')).toBeVisible()
+  page.once('dialog',d=>d.accept())
   await button('保留草稿，核对后再保存').click()
+  await expect(field('每层体质')).toHaveValue('96')
   expect((await (await request.get(path)).json()).rules.sleeve).toBe(11)
   const saved=page.waitForResponse(r=>r.url().endsWith(path)&&r.request().method()==='PUT')
   await button('保存体质与增益').click()

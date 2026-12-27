@@ -22,7 +22,8 @@ function describe(path: string, input: Record<string, unknown>) {
   const count = affected.reduce((n, i) => n + i.quantity, 0);
   const part = data?.workspace.slots.find(s => s.key === (input.slot ?? slot))?.name;
   return [account, person?.name, part, item && item.label + ' · ' + item.equipment.actual_grade + '品',
-    input.name, slot && person ? '1 件，原穿戴不回库' : path.includes('/transfer') ? input.quantity + ' 件，扣减掉落并入库'
+    input.name, path.endsWith('/outfit/apply') ? (input.cache_only?'仅补存本地资料，穿戴不变':typeof input.token==='string'? '按角色预览保存，仓库不变':'') :
+    path.endsWith('/outfit/undo')?'撤销整套及后续补值':slot && person ? '1 件，原穿戴不回库' : path.includes('/transfer') ? input.quantity + ' 件，扣减掉落并入库'
       : id === 'clear' || selected.length ? count + (selected.length ? ' 件，扣减掉落并入库' : ' 件') : path.endsWith('/equip') ? '1 件，替换原穿戴并扣库存'
       : input.quantity === 0 ? '移除全部 ' + item?.quantity + ' 件' : input.quantity != null ? input.quantity + ' 件' : '']
     .filter(Boolean).join(' · ');
@@ -108,7 +109,7 @@ async function sendMutation<T>(mutation: Mutation): Promise<T> {
   }
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, operation?:string): Promise<T> {
   const object = body && typeof body === 'object' ? body as Record<string, unknown> : null;
   if (!object || typeof object.request_id !== 'string' || method === 'GET') return request<T>(path, method, body);
   const key = object.request_id;
@@ -124,7 +125,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     throw new ApiError('前一次操作已核对为保存成功。本次新输入尚未提交，请核对最新状态后再保存。', 409, true);
   }
   if (previous?.input === input) return sendMutation<T>(previous);
-  const mutation: Mutation = { detail: describe(path, object), path, method, input, sent: JSON.parse(JSON.stringify({ ...object, request_id: previous ? requestId() : key })), state: 'sending' };
+  const mutation: Mutation = { detail: [describe(path, object),object.cache_only?null:operation].filter(Boolean).join(' · '), path, method, input, sent: JSON.parse(JSON.stringify({ ...object, request_id: previous ? requestId() : key })), state: 'sending' };
   mutations.set(key, mutation);
   changed();
   if (mutations.size > 100) {

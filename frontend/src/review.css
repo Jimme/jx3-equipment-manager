@@ -205,3 +205,24 @@ dialog.confirm-risk {width:min(440px,94vw);text-align:right;padding:18px}
 .wish .wish-bar details {min-width:0;max-width:100%;overflow-wrap:anywhere}
 .wish .wish-bar summary {cursor:pointer}
 .backup-row time {overflow-wrap:anywhere}
+
+/* 0.1.37 */
+.compact-caption {display:none}
+.wish .share-title {flex-wrap:wrap;gap:4px}
+.wish .share-title .quiet-button {margin-left:auto}
+.pendant-choice small {overflow-wrap:anywhere}
+@media (max-width:600px){
+ .wish .wide-caption {display:none}
+ .wish .compact-caption,.catalog-row .compact-caption {display:inline}
+ .wish .share-preview textarea:not(.full-share) {min-height:62px;height:66px;padding:4px 7px}
+ .wish .share-preview textarea.full-share {height:36dvh}
+ .wish .share-preview button.compact-caption {min-height:30px;margin-left:auto}
+ .wish .wish-all {padding:4px;gap:4px}
+ .wish .wish-all input[type=number] {width:70px;padding-inline:3px}
+ .wish .wish-row input[type=number] {padding-inline:3px}
+ .wish .wish-all input[type=number]::-webkit-inner-spin-button {appearance:none}
+ .wish .wish-all button {padding:3px 5px}
+ .wish .wish-all>span:first-child {font-size:0}
+ .wish .wish-all>span:first-child::before {content:'统一';font-size:13px}
+ .wish .wish-bar {gap:3px}
+}

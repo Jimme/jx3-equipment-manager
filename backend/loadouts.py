@@ -1,5 +1,6 @@
 """Whole-character imports. No stock references, no per-slot writes."""
 import copy
+import hashlib
 import json
 import os
 import threading
@@ -85,6 +86,7 @@ class Import(Strict):
     online: bool = False
     refresh: str | None = None
     force_item: bool = False
+    reuse_token: str | None = Field(default=None,max_length=100)
     expected_item: int | None = None
     version: Nat
     cycle: str
@@ -143,8 +145,29 @@ def references(raw):
         raw['aDiamondEnchant']+[raw['dwPermanentEnchantID'],raw['dwItemFEAEnchantID']] if i]
 
 
-def build(raw, old, cycle, facts):
+def sanitize_fix(raw, fix):
+    removed=[]
+    hole=fix.get('hole','')
+    if hole.isdigit() and int(hole)>len(raw['aDiamondEnchant']):
+        removed.append('孔序越界')
+        del fix['hole']
+    if not raw['nStrengthLevel'] and fix.get('refine'):
+        removed.append('零精炼增量异常')
+        del fix['refine']
+    return removed
+
+
+def build(raw, old, cycle, facts, warnings=None):
     pair_rings(raw,old)
+    ambiguous=False
+    if old:
+        a,b='ring1','ring2'
+        def score(x,y):
+            prior=old[y]['raw']
+            return 4 if same_item(raw[x],prior) else int(identity(raw[x])==identity(prior))
+        ambiguous=(identity(old[a]['raw'])==identity(old[b]['raw']) and
+                   any(raw[k]!=old[k]['raw'] for k in (a,b)) and
+                   score(a,b)+score(b,a)==score(a,a)+score(b,b))
     rows={}
     for slot,item in raw.items():
         before=old.get(slot)
@@ -159,6 +182,15 @@ def build(raw, old, cycle, facts):
                 data[k]=value
         fix=dict(before['fix']) if same else {}
         if same:
+            if ambiguous and slot.startswith('ring'):
+                other=old['ring2' if slot=='ring1' else 'ring1']['fix']
+                if fix!=other:
+                    fix={k:v for k,v in fix.items() if other.get(k)==v}
+                    if warnings is not None and '双戒手填不同，请重新核对差异项' not in warnings:
+                        warnings.append('双戒手填不同，请重新核对差异项')
+            removed=sanitize_fix(item,fix)
+            if removed and warnings is not None:
+                warnings.append(dict(SLOTS)[slot]+' · '+ '、'.join(removed)+'，已撤回该项，请核实')
             if item['nStrengthLevel']!=before['raw']['nStrengthLevel']:
                 fix.pop('refine',None)
             if fix.get('hole')=='yes' and item['aDiamondEnchant']!=before['raw']['aDiamondEnchant']:
@@ -208,7 +240,7 @@ def view(rows, rules, cycles, account, active_cycle=None):
         auto_refine=None
         if base is not None and n<=8 and d.get('limit',item['nMaxStrengthLevel'])==item['nMaxStrengthLevel']:
             auto_refine=(base*n*(7+3*n)+1000)//2000
-        refine=fix.get('refine',auto_refine)
+        refine=0 if n==0 else fix.get('refine',auto_refine)
         socket=d.get('socket')
         holes=d.get('holes')
         indices=[i for i,h in enumerate(holes or []) if h==VITAL]
@@ -402,6 +434,7 @@ def create_router(engine, DB, WRITE):
         for slot,fix in fixes.items():
             check(slot in rows,'部位无效')
             raw=rows[slot]['raw']
+            check(raw['nStrengthLevel'] or not fix.refine,'未精炼时增量只能为 0')
             check(not fix.hole or (not slot.startswith('ring') and
                   (not fix.hole.isdigit() or int(fix.hole)<=len(raw['aDiamondEnchant']))),'孔序无效')
             check(fix.enchant is None or raw['dwPermanentEnchantID'],'无永久附魔')
@@ -456,8 +489,21 @@ def create_router(engine, DB, WRITE):
             cached={k:v for k,v in cached.items() if k==code}
         queried,errors={},[]
         stats=dict(lookups=0,requests=0,cooling=0,shared=0)
+        query_keys=needed.keys()-hits
+        reused=False
         if needed and body.online and catalog.enabled():
-            queried,errors,stats=queries.fetch(needed.keys()-hits,start,force=bool(body.refresh))
+            if body.reuse_token and query_keys:
+                with lock:
+                    prior=drafts.get(body.reuse_token)
+                if not (prior and prior['epoch']==start and prior['target']==(aid,cid)
+                        and prior['until']>=stamp() and prior['original']==original
+                        and prior['scope']==(body.refresh,body.force_item)
+                        and prior['current']==current and query_keys<=prior['queried'].keys()):
+                    raise HTTPException(410,'需要重新联网核对')
+                queried={k:prior['queried'][k] for k in query_keys}
+                reused=True
+            else:
+                queried,errors,stats=queries.fetch(query_keys,start,force=bool(body.refresh))
         refreshed=set()
         resolved=dict(cached)
         changes={}
@@ -469,7 +515,7 @@ def create_router(engine, DB, WRITE):
             resolved[code]=facts_lib.combine(cached.get(code),value)
             if load_allowed() and original.get(code)!=pack(resolved[code]):
                 changes[code]=resolved[code]
-        rows=build(raw,old,body.cycle,resolved)
+        rows=build(raw,old,body.cycle,resolved,errors)
         if body.force_item:
             code=next(iter(needed))
             previous=old[body.refresh]['facts'].get(code)
@@ -481,6 +527,8 @@ def create_router(engine, DB, WRITE):
                 stats['refresh_note']='仅取得部分资料，保留已有依据，请核对差异'
             else:
                 stats['refresh_note']='联网核实未变化' if previous==refreshed_item else '联网获得新值，请核对后保存'
+        if reused:
+            stats['refresh_note']='沿用本次预览的有效查询结果，未再次联网'
         stats.update(enabled=load_allowed(),hits=len(hits),matching=matching,saveable=len(changes),
                      unresolved=sum(k not in resolved or bool(facts_lib.missing(resolved[k])) for k in needed))
         token=new_id()
@@ -488,7 +536,8 @@ def create_router(engine, DB, WRITE):
             for k in list(drafts):
                 if drafts[k]['until']<stamp() or len(drafts)>=64:
                     drafts.pop(k)
-            drafts[token]=dict(target=(aid,cid),prefs=prefs,until=stamp()+1800,epoch=start,current=current,
+            drafts[token]=dict(target=(aid,cid),prefs=prefs,until=prior['until'] if reused else stamp()+1800,
+                               queried={k:queried[k] for k in refreshed},scope=(body.refresh,body.force_item),epoch=start,current=current,
                                version=body.version,rules=state,rows=rows,warnings=errors,stats=stats,facts=changes,original=original)
         return preview(db,aid,cid,token,{})
 
@@ -505,13 +554,18 @@ def create_router(engine, DB, WRITE):
         draft,account,rec,rows=draft_for(db,aid,cid,body.token,body.fixes)
         old=json.loads(draft['current'])
         changed=rows!=old
+        replaced=any(k not in old or old[k]['raw']!=v['raw'] for k,v in rows.items())
+        if changed:
+            _,_,cycles=context(db)
+            previous=draft['current'] if replaced else (rec.previous if rec else '')
+            validate_snapshots(dict(equipment_cycles=[dict(id=k,socket_exempt_types=v) for k,v in cycles.items()],
+                                    buff_rules=[],loadouts=[dict(current=pack(rows),previous=previous)]))
         if body.cache_only:
             check(not changed and load_allowed() and draft['facts'],'请重新核对可补存的资料')
             saved=merge(db,draft)
             return finish_creation(db,body,fp,{'changed':False,'saved':saved})
         if not changed:
             return {'changed':False}
-        replaced=any(k not in old or old[k]['raw']!=v['raw'] for k,v in rows.items())
         backup_database(Path(engine.url.database),'before-loadout')
         if rec is None:
             rec=Loadout(character_id=cid,current='{}',previous='{}',version=0,updated='')
@@ -555,17 +609,23 @@ def create_router(engine, DB, WRITE):
         db.commit()
         return {'ok':True}
 
+    def revision(rows):
+        return hashlib.sha256(pack(sorted((r.key,r.updated,r.value) for r in rows)).encode()).hexdigest()
+
     @router.get('/library')
     def library(db=DB):
-        data=[dict(key=r.key,updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact)+(['腰坠品质'] if fact.get('subtype')==7 and not fact.get('quality') else []),size=len(r.value.encode()))
-              for r in db.scalars(select(LocalFact).order_by(LocalFact.updated.desc()))] if load_allowed() else []
-        return dict(enabled=load_allowed(),online=catalog.enabled(),data=data)
+        rows=list(db.scalars(select(LocalFact).order_by(LocalFact.updated.desc()))) if load_allowed() else []
+        data=[dict(key=r.key,revision=revision([r]),updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact)+(['腰坠品质'] if fact.get('subtype')==7 and not fact.get('quality') else []),size=len(r.value.encode()))
+              for r in rows]
+        return dict(enabled=load_allowed(),online=catalog.enabled(),data=data,revision=revision(rows))
 
     @router.delete('/library/{code}')
-    def clear(code:str,db=WRITE):
+    def clear(code:str,expected:str='',db=WRITE):
         nonlocal epoch
         check(load_allowed())
         with lock:
+            rows=list(db.scalars(select(LocalFact) if code=='all' else select(LocalFact).where(LocalFact.key==code)))
+            check((rows or code=='all') and expected==revision(rows),'资料库已变化，请重读列表并重新确认')
             epoch+=1
             db.execute(delete(LocalFact) if code=='all' else delete(LocalFact).where(LocalFact.key==code))
             db.commit()
@@ -598,8 +658,9 @@ def create_router(engine, DB, WRITE):
     return router
 
 
-def validate_snapshots(tables):
+def validate_snapshots(tables,repairs=None):
     cycles={r['id']:r['socket_exempt_types'] for r in tables['equipment_cycles']}
+    names={r['id']:r['name'] for r in tables.get('characters',[])}
     for rule in tables['buff_rules']:
         Rules.model_validate_json(rule['settings'])
     for rec in tables['loadouts']:
@@ -614,9 +675,16 @@ def validate_snapshots(tables):
             for slot,r in rows.items():
                 check(set(r)=={'raw','facts','fix','origin'} and r['origin'] in cycles and r['raw']==expected[slot])
                 fix=Fix.model_validate(r['fix'])
+                check(fix.model_dump(exclude_none=True)==r['fix'])
+                if repairs is not None and (not slot.startswith('ring') or not fix.hole):
+                    issues=sanitize_fix(r['raw'],r['fix'])
+                    if issues:
+                        repairs.append(names.get(rec.get('character_id'),'角色')+' · '+('当前套' if field=='current' else '上一套')+' · '+dict(SLOTS)[slot]+' · '+'、'.join(issues))
+                        rec[field]=pack(rows)
+                        fix=Fix.model_validate(r['fix'])
+                check(r['raw']['nStrengthLevel'] or not fix.refine,'未精炼时增量只能为 0')
                 check(slot=='pendant' or not (fix.quality or fix.origin or fix.special))
                 check(fix.origin is None or fix.origin in cycles)
-                check(fix.model_dump(exclude_none=True)==r['fix'])
                 check(not fix.hole or (not slot.startswith('ring') and
                       (not fix.hole.isdigit() or int(fix.hole)<=len(r['raw']['aDiamondEnchant']))))
                 check(fix.enchant is None or r['raw']['dwPermanentEnchantID'])

@@ -45,5 +45,5 @@ export type GrowthReport = GrowthSummary & {
   calculation: { additional_constitution: number | null; scope_confirmed: boolean; confirmation_valid: boolean; version: number };
   missing: string[]; buff_message: string;
 };
-export type DataPreview = { preview_id: string; kind: 'import'|'restore'; before: Record<string,number>; after: Record<string,number>; changes: {label:string;added:number;changed:number;deleted:number}[]; names: Record<string,{before:string[];after:string[]}>; unchanged: boolean };
+export type DataPreview = { repairs?:string[]; preview_id: string; kind: 'import'|'restore'; before: Record<string,number>; after: Record<string,number>; changes: {label:string;added:number;changed:number;deleted:number}[]; names: Record<string,{before:string[];after:string[]}>; unchanged: boolean };
 export type BackupFile = { revision:string; name: string; size: number; created_at: string };

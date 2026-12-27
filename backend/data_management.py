@@ -131,10 +131,10 @@ def validate_types(tables):
                     reject(f'{name} 第{index}行 {column.name}：文字长度无效')
 
 
-def validate_business(tables):
+def validate_business(tables, repairs=None):
     from .loadouts import validate_snapshots
     try:
-        validate_snapshots(tables)
+        validate_snapshots(tables, repairs)
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, HTTPException, RecursionError):
         reject('穿戴快照或体质设置无效，请使用完整原始备份')
     settings = tables['raid_cd_settings']
@@ -241,7 +241,7 @@ def fill_tables(session, tables):
         reject('存在无效的数据引用，当前数据未被替换')
 
 
-def validate_document(payload, directory):
+def validate_document(payload, directory, repairs=None):
     if not isinstance(payload, dict) or set(payload) != {'format', 'format_version', 'schema_revision', 'exported_at', 'tables'}:
         reject('不是完整的工作空间 JSON 文件')
     if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] not in ('0015', REVISION):
@@ -258,7 +258,7 @@ def validate_document(payload, directory):
                         reject('旧版模板字段不匹配')
                     row['pendant'] = None
     validate_types(tables)
-    validate_business(tables)
+    validate_business(tables, repairs)
     with tempfile.TemporaryDirectory(prefix='jx3-validate-') as temporary:
         engine = make_engine(Path(temporary))
         try:
@@ -287,7 +287,7 @@ def load_json(raw):
         reject('JSON 格式无效，文件需为 UTF-8，不能含重复字段或非法数值')
 
 
-def sqlite_document(raw, directory):
+def sqlite_document(raw, directory, repairs=None):
     if not raw.startswith(b'SQLite format 3\x00'):
         reject('不是有效的 SQLite 备份文件')
     with tempfile.TemporaryDirectory(prefix='jx3-restore-') as temporary:
@@ -321,7 +321,7 @@ def sqlite_document(raw, directory):
                     tables[table.name] = rows
         except sqlite3.Error:
             reject('SQLite 备份无法读取或结构不完整')
-    return validate_document({**document(tables), 'schema_revision': revisions[0][0]}, directory)
+    return validate_document({**document(tables), 'schema_revision': revisions[0][0]}, directory, repairs)
 
 
 async def read_upload(request):
@@ -435,7 +435,7 @@ def make_data_router(engine, read_database):
             raise HTTPException(503, '备份删除失败，请检查目录权限或稍后重试')
         return {'name': filename}
 
-    def make_preview(tables, kind):
+    def make_preview(tables, kind, repairs):
         with Session(engine.execution_options(sqlite_immediate=True)) as session:
             current = snapshot(session)
             prune_previews(session, DataChangePreview)
@@ -443,7 +443,7 @@ def make_data_router(engine, read_database):
                                       payload_json=json.dumps(tables, ensure_ascii=False), created_at=now().isoformat(), result_json=None)
             session.add(token)
             session.commit()
-            return {'preview_id': token.id, 'kind': kind, 'before': summary(current), 'after': summary(tables),
+            return {'repairs': repairs, 'preview_id': token.id, 'kind': kind, 'before': summary(current), 'after': summary(tables),
                     'changes': change_summary(current, tables),
                     'names': {label: {'before': sorted(r['name'] for r in current[name])[:20], 'after': sorted(r['name'] for r in tables[name])[:20]}
                               for label, name in [('账号', 'game_accounts'), ('角色', 'characters'), ('周期', 'equipment_cycles')]},
@@ -452,14 +452,16 @@ def make_data_router(engine, read_database):
     @router.post('/import-preview')
     async def import_preview(request: Request):
         raw = await read_upload(request)
-        tables = await run_in_threadpool(validate_document, load_json(raw), directory)
-        return make_preview(tables, 'import')
+        repairs=[]
+        tables = await run_in_threadpool(validate_document, load_json(raw), directory, repairs)
+        return make_preview(tables, 'import', repairs)
 
     @router.post('/restore-preview')
     async def restore_preview(request: Request):
         raw = await read_upload(request)
-        tables = await run_in_threadpool(sqlite_document, raw, directory)
-        return make_preview(tables, 'restore')
+        repairs=[]
+        tables = await run_in_threadpool(sqlite_document, raw, directory, repairs)
+        return make_preview(tables, 'restore', repairs)
 
     @router.post('/backups/{filename}/restore-preview')
     def stored_restore_preview(filename: str, expected: str | None = None):
@@ -478,7 +480,8 @@ def make_data_router(engine, read_database):
             raise HTTPException(503, '备份无法读取，请检查文件和目录权限')
         if len(raw) > MAX_BYTES:
             raise HTTPException(413, '文件最多 32 MB；更大备份请按停机恢复说明操作')
-        return make_preview(sqlite_document(raw, directory), 'restore')
+        repairs=[]
+        return make_preview(sqlite_document(raw, directory, repairs), 'restore', repairs)
 
     @router.get('/changes/{preview_id}/status')
     def preview_status(preview_id: str, session: Session = Depends(read_database)):
