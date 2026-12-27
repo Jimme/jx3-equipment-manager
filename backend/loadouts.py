@@ -84,6 +84,7 @@ class Import(Strict):
     items: list[Item] | None = Field(None,min_length=12,max_length=12)
     online: bool = False
     refresh: str | None = None
+    force_item: bool = False
     version: Nat
     cycle: str
 
@@ -271,9 +272,9 @@ def view(rows, rules, cycles, account, active_cycle=None):
                 if current:
                     comparison=waived
                     comparison['reasons']=[x.replace('同品级','本期橙坠') for x in comparison['reasons']]
-                elif comparison['status']!=waived['status']:
+                elif comparison['status']!=waived['status'] or (comparison['status']=='gap' and comparison['reasons']!=waived['reasons']):
                     if comparison['status'] in ('grade_met','gap') and waived['status'] in ('grade_met','gap'):
-                        comparison=waived
+                        comparison=dict(status='gap',reasons=['确定未达标，品级门槛待核实','核实腰坠品质与所属周期'])
                     else:
                         comparison=dict(status='unset',reasons=['待识别','核实腰坠品质与所属周期'])
             text=('本期橙 ' if current else '橙 ' if quality=='orange' else '')+text
@@ -443,6 +444,13 @@ def create_router(engine, DB, WRITE):
             idx = raw['pendant']['dwTabIndex']
             if not cached.get(key(8,idx),{}).get('quality'):
                 hits.discard(key(8,idx))
+        if body.force_item:
+            check(body.online and body.refresh in raw and catalog.enabled(),'请选择单件装备并开启联网')
+            item=raw[body.refresh]
+            code=key(item['dwTabType'],item['dwTabIndex'])
+            needed={code:needed[code]}
+            hits.clear()
+            cached={k:v for k,v in cached.items() if k==code}
         queried,errors={},[]
         stats=dict(lookups=0,requests=0,cooling=0,shared=0)
         if needed and body.online and catalog.enabled():

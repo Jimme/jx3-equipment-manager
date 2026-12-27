@@ -218,3 +218,25 @@ def test_pendant_exemption_cycle_and_undo_info(client,setup):
     new=client.get(url+'/matrix').json()['cells'][cid]['pendant']
     assert new['status']=='unset' and new['equipment']['worn']['current'] is False
     assert new['values']==m['cells'][cid]['pendant']['values']
+
+
+@pytest.mark.parametrize('mode',['strict','combined','grade'])
+def test_unconfirmed_pendant_and_single_refresh(client,setup,monkeypatch,mode):
+    monkeypatch.setenv('JX3_PERSONAL_LIBRARY','1')
+    monkeypatch.setenv('JX3_CATALOG_ENABLED','1')
+    calls=[]
+    def lookup(query,response):
+        calls.append(query.kind)
+        return [dict(id=109,subtype=7,quality='orange',grade=90,name='样本',socket=False,green=False,holes=[],limit=6,amounts={L.VITAL:100})] if query.kind==8 else []
+    monkeypatch.setattr(catalog,'lookup',lookup)
+    url='/api/accounts/'+setup['account']['id']
+    assert client.put(url+'/preferences',json=dict(target_grade=100,comparison_mode=mode)).is_success
+    v=preview(setup,dict(whole(setup),online=True))
+    p=v['cells']['pendant']
+    assert p['status']==('unset' if mode=='grade' else 'gap')
+    assert '核实腰坠品质与所属周期' in p['reasons']
+    save(setup,v)
+    calls.clear()
+    request=dict(cycle=setup['cycle']['id'],version=1,online=True,refresh='pendant',force_item=True)
+    assert not preview(setup,request)['changed']
+    assert calls==[8]

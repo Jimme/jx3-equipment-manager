@@ -25,6 +25,7 @@ test('清单按角色统计，桌面和手机按钮无溢出，撤销排除',asy
  await expect(d).toContainText('仍需 22 件')
  for(const width of [1920,1366,1093,390,360]){
    await page.setViewportSize({width,height:740})
+   await d.screenshot({path:'../.tools/screenshots/wish35-'+width+'.png'})
    expect(await d.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
    expect(await d.getByTitle('应用到已选角色').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
  }
@@ -32,6 +33,10 @@ test('清单按角色统计，桌面和手机按钮无溢出，撤销排除',asy
  await d.locator('details[open] input').first().uncheck()
  await expect(d).toContainText('仍需 21 件')
  const grade=d.locator('.wish-row[data-invalid] input[type=number]').first()
+ await grade.fill('13')
+ await grade.press('Escape')
+ await expect(grade).toHaveValue('1280')
+ await expect(d).toContainText('仍需 21 件')
  await grade.fill('')
  await expect(d.getByRole('button',{name:'复制清单'})).toBeDisabled()
  await grade.fill('1280')
@@ -62,6 +67,7 @@ test('资料库按需筛选、二级菜单 Esc、空库禁清空',async({page})=
  await expect(d.locator('.catalog-row b')).toHaveCount(1)
  for(const width of [1366,390,360]){
    await page.setViewportSize({width,height:720})
+   await d.screenshot({path:'../.tools/screenshots/library35-'+width+'.png'})
    expect(await d.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
  }
 })

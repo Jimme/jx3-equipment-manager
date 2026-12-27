@@ -1,3 +1,4 @@
+import {confirmRisk} from './Modal'
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import { mutationSnapshot, recoverOperation, retryOperation, subscribeMutations, uncertainOperations } from './api';
 import type { Run } from './types';
@@ -36,8 +37,8 @@ export function RecoveryNotice() {
       const title = [operationName(value.path, value.method), value.detail].filter(Boolean).join(' · ');
       return <span key={key}>
         <button type="button" onClick={() => void run(() => recoverOperation(key), '上一笔结果已核对，请查看最新记录')}>核对上一笔操作 · {title}</button>
-        <button type="button" className="danger" onClick={() => {
-          if (window.confirm(`重试原操作「${title}」？若上次未送达，将按原内容实际执行，清空或删除不会自动撤销。`))
+        <button type="button" className="danger" onClick={async() => {
+          if (await confirmRisk(`重试原操作「${title}」？若上次未送达，将按原内容实际执行，清空或删除不会自动撤销。`,'重试原操作'))
             void run(() => retryOperation(key), '原操作已重试，请核对最新记录');
         }}>重试原操作</button>
       </span>;

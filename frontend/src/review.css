@@ -189,3 +189,10 @@ dialog.confirm-risk {width:min(440px,94vw);text-align:right;padding:18px}
  .wish .wish-row .wish-name button {min-width:40px}
  .wish .wish-row .wish-hit {min-height:40px}
 }
+
+/* 0.1.35 */
+.confirm-risk p {max-height:55dvh;overflow:auto}
+.pendant-choice {padding:5px 0;border-top:1px solid var(--line)}
+.pendant-choice summary {cursor:pointer;overflow-wrap:anywhere}
+.wish details .wish-bar small {display:block;overflow-wrap:anywhere;max-width:100%}
+.wish .share-stats button {min-height:30px}

@@ -219,3 +219,11 @@ def test_pendant_gain_uses_same_refinement_and_special_enchant():
     assert pendant_upgrade(worn,item)
     item['equipment']['base_constitution_override']=90
     assert not pendant_upgrade(worn,item)
+
+    item['equipment']['base_constitution_override']=160
+    worn['worn'].update(stone=43,effects=[17,26])
+    assert not pendant_upgrade(worn,item)
+    worn['worn']['effects'].reverse()
+    assert not pendant_upgrade(worn,item)
+    worn['worn'].update(stone=17,effects=[17,None])
+    assert not pendant_upgrade(worn,item)

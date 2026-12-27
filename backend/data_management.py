@@ -1,5 +1,6 @@
 """Validated full-workspace export/import and transactional backup restore."""
 import hashlib
+import os
 import copy
 import json
 import re
@@ -363,6 +364,13 @@ def make_data_router(engine, read_database):
         content = json.dumps(document(snapshot(session)), ensure_ascii=False, indent=2)
         return Response(content, media_type='application/json', headers={'Content-Disposition': f'attachment; filename="jx3-workspace-{now():%Y%m%dT%H%M%SZ}.json"', 'Cache-Control': 'no-store'})
 
+    def revision(info):
+        return f'{info.st_dev}-{info.st_ino}-{info.st_mtime_ns}-{info.st_size}'
+
+    def verify_file(info, expected):
+        if not expected or revision(info) != expected:
+            raise HTTPException(409, '备份版本已改变，请刷新并重新选择')
+
     @router.get('/backups')
     def backups():
         folder = directory / 'backups'
@@ -374,7 +382,7 @@ def make_data_router(engine, read_database):
             except (OSError, HTTPException):
                 # File Station may remove/move a snapshot during this scan.
                 continue
-            result.append({'name': path.name, 'size': info.st_size, 'created_at': datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()})
+            result.append({'name': path.name, 'revision': revision(info), 'size': info.st_size, 'created_at': datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()})
         return sorted(result, key=lambda item: item['created_at'], reverse=True)
 
     @router.post('/backups', status_code=201)
@@ -387,7 +395,7 @@ def make_data_router(engine, read_database):
         return FileResponse(backup_path(filename), media_type='application/vnd.sqlite3', filename=filename, headers={'Cache-Control': 'no-store'})
 
     @router.delete('/backups/{filename}')
-    def delete_backup(filename: str):
+    def delete_backup(filename: str, expected: str = ""):
         try:
             path = backup_path(filename)
         except HTTPException:
@@ -398,7 +406,8 @@ def make_data_router(engine, read_database):
             if path.is_symlink() or path.resolve().parent != folder or not any(path.with_name(filename + suffix).is_file() for suffix in ('-wal', '-shm')):
                 raise
         try:
-            remove_snapshot(path)
+            verify_file(path.stat(), expected)
+            remove_snapshot(path, lambda info: verify_file(info, expected))
         except FileNotFoundError:
             raise HTTPException(404, '备份不存在')
         except (OSError, sqlite3.Error, ValueError, RuntimeError):
@@ -432,11 +441,16 @@ def make_data_router(engine, read_database):
         return make_preview(tables, 'restore')
 
     @router.post('/backups/{filename}/restore-preview')
-    def stored_restore_preview(filename: str):
+    def stored_restore_preview(filename: str, expected: str | None = None):
         path = backup_path(filename)
         try:
             with path.open('rb') as backup:
+                info = os.fstat(backup.fileno())
+                version = revision(info) if expected is None else expected
+                verify_file(info, version)
                 raw = backup.read(MAX_BYTES + 1)
+                verify_file(os.fstat(backup.fileno()), version)
+                verify_file(path.stat(), version)
         except FileNotFoundError:
             raise HTTPException(404, '备份不存在')
         except OSError:

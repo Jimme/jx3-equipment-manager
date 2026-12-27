@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from uuid import uuid4
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,7 +52,7 @@ def backup_database(path: Path, prefix: str = "backup") -> Path:
     return destination
 
 
-def remove_snapshot(path: Path):
+def remove_snapshot(path: Path, verify=None):
     """Only standalone application snapshots, never an active database or its journal."""
     path = path.resolve()
     if path.parent.name != 'backups' or path.suffix != '.sqlite3' or path.name == 'app.sqlite3':
@@ -83,7 +84,26 @@ def remove_snapshot(path: Path):
             lock.execute('ROLLBACK')
             lock.close()
             lock = None
-        path.unlink(missing_ok=True)
+        if verify:
+            # Check the file actually moved, not just the earlier directory entry.
+            verify(path.stat())
+            staged=path.with_name('pending-'+uuid4().hex+'.sqlite3')
+            path.rename(staged)
+            try:
+                verify(staged.lstat())
+                staged.unlink()
+            except Exception:
+                # Never overwrite a new file at the old name. On conflict keep both.
+                try:
+                    os.link(staged,path,follow_symlinks=False)
+                    staged.unlink()
+                except OSError:
+                    pass
+                raise
+            if path.exists():
+                return
+        else:
+            path.unlink(missing_ok=True)
         for suffix in ('-wal', '-shm'):
             path.with_name(path.name + suffix).unlink(missing_ok=True)
     finally:

@@ -31,9 +31,9 @@ test('切换后保留数量草稿，核对清仓不会写入，重试须独立�
   expect(writes).toBe(1);
   const daily = async () => (await (await request.get(prefix + '/daily')).json()).warehouse;
   expect(await daily()).toHaveLength(1);
-  page.once('dialog', d => d.accept());
+
   const retry = page.waitForResponse(r => r.url().endsWith('/warehouse/clear'));
-  await btn('重试原操作').click();
+  await btn('重试原操作').click(); await page.locator('.confirm-risk .danger').click()
   expect((await retry).ok()).toBe(true);
   await expect(page.getByLabel('待核对操作')).toHaveCount(0);
   expect(writes).toBe(2);

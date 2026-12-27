@@ -419,6 +419,12 @@ function App() {
   const dropTotal=data.daily?.drops.reduce((n,item)=>n+item.quantity,0)??0;
   const possible=matrix?.characters.filter(c=>Object.values(matrix.cells[c.id]).some(cell=>improved.has(cell))).length;
   const comparisonHelp = account?.target_grade == null ? '未设目标，暂不比较' : account.comparison_mode === 'grade' ? '仅比较真实品级（本期橙坠免品级）' : '本期橙坠按同档检查；其他高于目标即达标；同品级需绿字达标，适用时还需体质孔';
+  function editCandidate(item:InventoryItem){
+    if(!data?.daily||pending)return
+    setGrowthCharacter(null);setGrowthDirty(false);setEditing(null);setEquipmentDirty(false)
+    setError('')
+    setInventoryDialog({kind:'edit',target:data.daily!.warehouse.includes(item)?'warehouse':'drops',item,requestId:newRequestId()})
+  }
   function openInventory(selection: InventorySelection) {
     setInventorySelection(selection);
     requestAnimationFrame(()=>document.getElementById('inventory')?.scrollIntoView({ block: 'nearest' }));
@@ -516,12 +522,12 @@ function App() {
         <tbody>{workspace.slots.map(slot => <tr key={slot.key}><th scope="row">{slot.name}</th>{matrix!.characters.map(c => {
           const cell = matrix!.cells[c.id][slot.key];
           const equipment = cell.equipment;
-          const state=cell.status==='gap'&&equipment&&equipment.actual_grade!=null&&equipment.actual_grade===account.target_grade?'grade_met':cell.status
+          const state=cell.status==='gap'&&equipment&&(equipment.worn?.current||equipment.actual_grade!=null&&equipment.actual_grade===account.target_grade)?'grade_met':cell.status
           const reasons=cell.reasons.flatMap(x=>x!=='待识别'?[x]:equipment?.actual_grade==null?[]:[
             ...(equipment.socket_applicable&&equipment.has_constitution_socket==null?['孔待核实']:[]),
             ...(equipment.green_stats_ok==null?['绿字待核实']:[])
           ])
-          const status = state === 'met' ? (account.comparison_mode !== 'grade' ? '完全达标' : '已达标') : state === 'grade_met' ? '仅品级达标' : state === 'unset' ? (cell.reasons.includes('待识别')?'':'目标待设置') : equipment ? (account.comparison_mode !== 'grade' ? '品级不足' : '待提升') : '空缺';
+          const status = cell.reasons.includes('确定未达标，品级门槛待核实')?'未达标，品级待核实':state === 'met' ? (account.comparison_mode !== 'grade' ? '完全达标' : '已达标') : state === 'grade_met' ? '仅品级达标' : state === 'unset' ? (cell.reasons.includes('待识别')?'':'目标待设置') : equipment ? (account.comparison_mode !== 'grade' ? '品级不足' : '待提升') : '空缺';
           const refine = equipment && cell.raw ? `精${cell.raw.nStrengthLevel}/${cell.raw.nMaxStrengthLevel}` : '';
           const detail = [equipment?.name, refine, equipment && (equipment.actual_grade==null?"品级待识别":`${equipment.actual_grade} 品`), equipment && socketSummary(equipment), equipment && workspace.cycles.find(cycle=>cycle.id===equipment.cycle_origin_id)?.name, status, ...reasons.filter(x=>x!==status), equipment?.note].filter(Boolean).join('；');
           const better=improved.has(cell);
@@ -588,12 +594,12 @@ function App() {
     {growthCharacter && <Modal title={`${growthCharacter.name} · 装备与体质`} close={closeGrowth} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       {draftWarning}
-      <Outfit data={data} character={growthCharacter} run={run} pending={pending||invalidDraft} mode="detail" close={()=>{setGrowthCharacter(null);setGrowthDirty(false)}} dirty={setGrowthDirty}/>
+      <Outfit editCandidate={editCandidate} data={data} character={growthCharacter} run={run} pending={pending||invalidDraft} mode="detail" close={()=>{setGrowthCharacter(null);setGrowthDirty(false)}} dirty={setGrowthDirty}/>
     </Modal>}
     {editing && <Modal title={`${editing.character.name} · ${editing.slotName}`} close={closeEquipment} busy={pending} wide>
       {error && <p role="alert" className="message error">{error}</p>}
       {draftWarning}
-      <Outfit data={data} character={editing.character} run={run} pending={pending||invalidDraft} mode={editing.slot} close={dismissEquipment} dirty={setEquipmentDirty}/>
+      <Outfit editCandidate={editCandidate} data={data} character={editing.character} run={run} pending={pending||invalidDraft} mode={editing.slot} close={dismissEquipment} dirty={setEquipmentDirty}/>
     </Modal>}
   </main></RunContext.Provider>;
 }

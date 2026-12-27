@@ -38,28 +38,32 @@ export function comparePendant(now:Template,item:InventoryItem,socket=true,green
  if(now.equipment_type!=='pendant')return null
  const w=now.worn,e=item.equipment,f=parseFacts(e)
  if(f.quality==='normal'&&w?.quality==='normal')return null
- const unknown=(text:string)=>({result:'待核实',text,better:false})
- if(!w?.quality||!f.quality)return unknown('请核实双方品质')
+ if(!w)return {result:'待核实',text:'缺穿戴资料',better:false}
  const base=e.base_constitution_override??e.catalog_constitution
- if(base==null||w.base==null)return unknown('缺基础体质')
  const n=Math.min(w.level,f.limit??w.level)
- if(w.gain==null||w.level>8||n>8||(n>0&&f.limit==null&&f.level!==n))return unknown('缺精炼上限或对应增量')
- const gain=n===f.level?f.gain!:Math.floor((base*n*(7+3*n)+1000)/2000)
- if(now.has_constitution_socket==null||e.has_constitution_socket==null)return unknown('缺体质孔资料')
+ const gain=n===f.level?f.gain:(base==null||n>8||n>0&&f.limit==null?null:Math.floor((base*n*(7+3*n)+1000)/2000))
  const count=e.has_constitution_socket?f.holes??1:0
  const effects=w.effects
  const applied=stone==null?w.stone:w.holes*stone
- if(applied==null)return unknown('请核实体质石效果')
- let gems=0
- for(let i=0;i<count;i++){
-  const value=stone??effects[i]??(new Set(effects).size===1?effects[0]:null)
-  if(value==null)return unknown('请选择参照石效')
-  gems+=value
- }
+ const ambiguous=count>0&&stone==null&&(!effects.length||effects.includes(null)||
+   (effects.length!==count&&new Set(effects).size!==1))
  const special=w.special||f.special
  const enchant=item.choices.enchant
  const extra=special?(enchant.state==='none'?0:enchant.constitution):w.enchant
- if(special&&(extra==null||w.enchant==null))return unknown('请核实特殊附魔')
+ const missing=[
+   (!w.quality||!f.quality)&&'双方品质',
+   (base==null||w.base==null)&&'基础体质',
+   (w.gain==null||gain==null||w.level>8)&&'精炼上限或对应增量',
+   (now.has_constitution_socket==null||e.has_constitution_socket==null)&&'体质孔资料',
+   (ambiguous||applied==null)&&'参照石效',
+   special&&(extra==null||w.enchant==null)&&'特殊附魔'
+ ].filter(Boolean)
+ if(missing.length||base==null||w.base==null||w.gain==null||gain==null||applied==null){
+   const part=(values:(N|undefined)[])=>values.some(x=>x!=null)?values.reduce<number>((v,x)=>x==null?v:v+x,0):'未知'
+   return {result:'待核实',text:'请核实'+[...missing,green&&(now.green_stats_ok==null||e.green_stats_ok==null)&&'绿字'].filter(Boolean).join('、')+' · 白字与精炼已知小计 '+part([w.base,w.gain])+'→'+part([base,gain]),better:false}
+ }
+ let gems=0
+ for(let i=0;i<count;i++)gems+=stone??effects[i]??effects[0]!
  const delta=base+gain+gems-w.base-w.gain-applied+(special?extra!-w.enchant!:0)
  const checks:[string,boolean|null,boolean|null][]=[]
  if(green)checks.push(['绿字',now.green_stats_ok,e.green_stats_ok])
@@ -78,13 +82,23 @@ export function StoneReference({stone,set}:{stone:string;set:(value:string)=>voi
  return <select aria-label="参照体质石" value={stone} onChange={e=>set(e.target.value)}><option value="">沿用实际石效</option>
  {[2,5,8,11,14,17,26,38].map((v,i)=><option key={v} value={v}>有效 {i+1} 级 · +{v}</option>)}</select>
 }
-export function PendantCompare({data,now}:{data:Data;now:Template}){
+export function PendantCompare({data,now,edit}:{data:Data;now:Template;edit?:(item:InventoryItem)=>void}){
  const [stone,set]=useState('')
  const items=[...data.daily!.warehouse,...data.daily!.drops].filter(x=>x.equipment.equipment_type==='pendant'&&x.quantity)
- if(!items.length)return null
+ const relevant=items.filter(x=>now.worn?.quality!=='normal'||parseFacts(x.equipment).quality!=='normal')
+ if(!relevant.length)return null
+ const showStone=now.has_constitution_socket||relevant.some(x=>x.equipment.has_constitution_socket)
  return <details className="pendant-compare"><summary>同养成比较 · 仅本次查看</summary>
  <p>按当前精炼和可沿用的附魔比较单件，不改变穿戴或层数。</p>
- <label>双方参照体质石<StoneReference stone={stone} set={set}/></label>
- {items.map(x=>{const r=comparePendant(now,x,true,true,stone?Number(stone):undefined)
- return <p key={x.id}><b>{data.daily!.warehouse.includes(x)?'仓库':'掉落'} · {x.equipment.name} {x.label} · {r?.result??'按普通品级比较'}</b><br/>{r?.text}</p>})}</details>
+ {showStone&&<label>双方参照体质石<StoneReference stone={stone} set={set}/></label>}
+ {relevant.map(x=>{
+  const r=comparePendant(now,x,true,true,stone?Number(stone):undefined)
+  const source=data.daily!.warehouse.includes(x)?'仓库':'掉落'
+  const p=parseFacts(x.equipment)
+  return <details key={x.id} className="pendant-choice"><summary>{source} · {x.equipment.name} {x.label} {p.item?'#'+p.item:''} {x.equipment.note} · {r?.result}</summary>
+   <small>{data.workspace.cycles.find(c=>c.id===x.equipment.cycle_origin_id)?.name} · {p.confirmed?'已核实':'归属未核实'} · {r?.text}</small>
+   {edit?<button type="button" onClick={()=>edit(x)}>核对{source}这件腰坠</button>:<small>请先保存或放弃当前修改，再核对候选。</small>}
+  </details>
+ })}
+ </details>
 }

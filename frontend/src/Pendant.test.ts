@@ -1,6 +1,6 @@
 import {test,expect} from 'vitest'
 import {comparePendant,pack,type Worn} from './Pendant'
-import {matches,allocate,type Need} from './wishlist'
+import {matches,allocate,shareText,type Need} from './wishlist'
 import type {Template,InventoryItem} from './types'
 
 const worn:Worn={quality:'orange',current:true,origin:'a',special:false,level:4,base:100,gain:4,stone:17,holes:1,effects:[17],enchant:72}
@@ -28,4 +28,19 @@ test('空孔待核实、特殊附魔、当前附魔相同但未知',()=>{
  expect(comparePendant(empty,supply(110),true,true,17)?.better).toBe(true)
  expect(comparePendant({...current,worn:{...worn,special:true}},supply(110))?.result).toBe('待核实')
  expect(comparePendant({...current,worn:{...worn,enchant:null}},supply(110))?.text).toContain('相同附魔未计')
+})
+test('不按多孔顺序选石，按临时参照复算',()=>{
+ for(const effects of [[17,26],[26,17],[null,17],[17,null]]){
+  const now={...current,worn:{...worn,holes:2,effects,stone:effects.includes(null)?17:43}}
+  expect(comparePendant(now,supply(160))?.result).toBe('待核实')
+  expect(comparePendant(now,supply(160),true,true,17)?.better).toBe(true)
+ }
+})
+test('其他部位需孔不影响免孔腰坠分享',()=>{
+ for(const mode of ['角色','部位','合并'] as const)for(const short of [true,false]){
+  const text=shareText([{...rule,type:'hat',label:'帽子'},{...rule,showSocket:false}],mode,short,true)
+  const row=text.split(/[；\n]/).find(x=>x.includes('腰坠'))!
+  expect(row).toContain('本期橙坠')
+  expect(row).not.toContain('体质孔')
+ }
 })

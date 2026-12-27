@@ -176,7 +176,7 @@ def test_backup_delete_cleans_only_its_own_sidecars(client, tmp_path):
     connection = sqlite3.connect(file.as_uri() + '?mode=ro', uri=True)
     assert connection.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
     connection.close()
-    response = client.delete('/api/data/backups/' + name)
+    response = client.delete('/api/data/backups/' + name,params={'expected':next(x['revision'] for x in client.get('/api/data/backups').json() if x['name']==name)})
     assert response.status_code == 200, response.text
     assert not file.exists() and not PathWithSuffix(file, '-wal').exists() and not PathWithSuffix(file, '-shm').exists()
     assert (tmp_path / 'app.sqlite3').exists()
@@ -242,12 +242,12 @@ def test_busy_snapshot_is_not_deleted(client, tmp_path):
     try:
         connection.execute('BEGIN')
         connection.execute('SELECT * FROM workspace_settings').fetchall()
-        response = client.delete('/api/data/backups/' + name)
+        response = client.delete('/api/data/backups/' + name,params={'expected':next(x['revision'] for x in client.get('/api/data/backups').json() if x['name']==name)})
         assert response.status_code == 503
         assert path.exists()
     finally:
         connection.close()
-    assert client.delete('/api/data/backups/' + name).status_code == 200
+    assert client.delete('/api/data/backups/' + name,params={'expected':next(x['revision'] for x in client.get('/api/data/backups').json() if x['name']==name)}).status_code == 200
 
 
 def test_background_resets_without_open_page_or_progress_request(client, setup):

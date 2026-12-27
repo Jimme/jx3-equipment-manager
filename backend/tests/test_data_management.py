@@ -158,7 +158,7 @@ def test_delete_backup_only_removes_selected_snapshot(client, setup, tmp_path):
     workspace = client.get('/api/workspace').json()
     assert client.delete('/api/data/backups/%2e%2e%5capp.sqlite3').status_code == 404
     path = f'/api/data/backups/{names[0]}'
-    assert client.delete(path).json() == {'name': names[0]}
+    assert client.delete(path,params={'expected':next(x['revision'] for x in client.get('/api/data/backups').json() if x['name']==names[0])}).json() == {'name': names[0]}
     assert client.delete(path).status_code == 404
     assert client.get(path).status_code == 404
     assert client.post(path + '/restore-preview').status_code == 404
@@ -377,3 +377,17 @@ def test_upgrade_0015_database_and_restore_old_file(tmp_path):
         r=c.post('/api/data/restore-preview',content=old)
         assert r.is_success,r.text
         assert r.json()['unchanged']
+
+
+def test_replaced_snapshot_cannot_be_deleted_or_repreviewed(client,tmp_path):
+    name=client.post('/api/data/backups').json()['name']
+    version=client.get('/api/data/backups').json()[0]['revision']
+    file=tmp_path/'backups'/name
+    other=file.with_suffix('.tmp')
+    other.write_bytes(file.read_bytes())
+    other.replace(file)
+    path='/api/data/backups/'+name
+    assert client.delete(path).status_code==409
+    assert client.delete(path,params={'expected':version}).status_code==409
+    assert client.post(path+'/restore-preview',params={'expected':version}).status_code==409
+    assert file.is_file()

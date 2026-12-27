@@ -21,7 +21,7 @@ export type RaidEntry = { key:string; name:string; visible:boolean; auto:boolean
 export type RaidCD = { enabled:boolean; version:number; timezone:string; entries:RaidEntry[]; clock_warning:boolean };
 export type Workspace = { active_cycle_id: string | null; cycles: Cycle[]; accounts: Account[]; slots: { key: string; name: string }[]; raid_cd: RaidCD };
 export type InventoryItem = { id: string; account_id: string; config_id: string; quantity: number; version: number; label: string; equipment: Template; choices: EquipmentChoices };
-export type Gap = { character_id: string; character_name: string; slot: string; slot_name: string; current_label: string; actual_grade: number | null; expected_version: number; target_grade: number | null; status: Cell['status']; reasons: string[]; tradeoff_ids?: string[]; candidate_ids: string[] };
+export type Gap = { current_equipment?:Template|null; character_id: string; character_name: string; slot: string; slot_name: string; current_label: string; actual_grade: number | null; expected_version: number; target_grade: number | null; status: Cell['status']; reasons: string[]; tradeoff_ids?: string[]; candidate_ids: string[] };
 export type DailyData = { warehouse: InventoryItem[]; drops: InventoryItem[]; drop_version: number; gaps: Gap[] };
 export type HistoryItem = { undoable?: boolean; undone?: boolean; id: string; created_at: string; title: string; summary: string };
 export type Data = { workspace: Workspace; matrix: Matrix | null; characters: Character[]; grades: number[]; templates: Template[]; accountId: string; cycleId: string; daily: DailyData | null };
@@ -46,4 +46,4 @@ export type GrowthReport = GrowthSummary & {
   missing: string[]; buff_message: string;
 };
 export type DataPreview = { preview_id: string; kind: 'import'|'restore'; before: Record<string,number>; after: Record<string,number>; changes: {label:string;added:number;changed:number;deleted:number}[]; names: Record<string,{before:string[];after:string[]}>; unchanged: boolean };
-export type BackupFile = { name: string; size: number; created_at: string };
+export type BackupFile = { revision:string; name: string; size: number; created_at: string };

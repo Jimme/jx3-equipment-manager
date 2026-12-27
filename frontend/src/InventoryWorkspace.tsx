@@ -171,14 +171,14 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
       } catch(e){setUndoError(e instanceof Error?e.message:'无法预览撤销');}
     },'',undefined,false);
   }
-  function deleteItem(item: InventoryItem, target: StockTarget, one=false) {
+  async function deleteItem(item: InventoryItem, target: StockTarget, one=false) {
     const current = daily[target].find(row => row.id === item.id);
     if (!current) { void run(async () => { throw new Error('记录已移除，请核对最新列表'); }); return; }
     if(dialog && isMutationUncertain(dialog.requestId)){window.alert('请先核对上一笔操作');return;}
     if(current.version!==item.version){window.alert('记录已变化，请重新打开后核对数量');return;}
     const quantity=one?current.quantity-1:0;
     const label = target === 'warehouse' ? '库存' : '掉落';
-    if (!window.confirm(`删除${equipmentName(data,current.equipment.equipment_type)}${label}「${current.label}」${one?'1 件':'全部 '+current.quantity+' 件'}？${current.quantity} → ${quantity} 件\n${describe(current)}。角色穿戴不变。${dirty ? '本次未保存的更正草稿会放弃。' : ''}`)) return;
+    if (!await confirmRisk(`删除${equipmentName(data,current.equipment.equipment_type)}${label}「${current.label}」${one?'1 件':'全部 '+current.quantity+' 件'}？${current.quantity} → ${quantity} 件\n${describe(current)}。角色穿戴不变。${dirty ? '本次未保存的更正草稿会放弃。' : ''}`,one?'删除一件':'删除'+label+' ×'+current.quantity)) return;
     void guardQuantities(run,target,[current])(() => api(`${path}/${target}/${current.id}/quantity`, 'POST', {
       request_id: newRequestId(), expected_version: current.version, quantity,
     }), `已删除${label}，剩余 ${quantity} 件，可在操作记录恢复`, dialog ? dismiss : undefined);
@@ -299,12 +299,20 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
             <td>{gap.reasons.join('；')}</td><td>{gap.candidate_ids.length === 0 ? <span className="hint">暂无确定改善</span> : <div className="candidate-list">{gap.candidate_ids.map(id => {
               const item = warehouseById.get(id);
               if (!item) return null;
-              const worn=data.matrix!.cells[gap.character_id]?.[gap.slot]?.equipment
+              const worn=gap.current_equipment??data.matrix!.cells[gap.character_id]?.[gap.slot]?.equipment
               const r=worn&&comparePendant(worn,item)
               if(r)return <span key={id}>{item.equipment.name} {item.label} · {r.result} · {r.text}</span>
               return <span key={id}>{item.label} · {attributes(item)} · {candidateStatus(item,targetGrade!,data.matrix!.account.comparison_mode,gap.actual_grade)} × {item.quantity}　</span>;
             })}</div>}
-            {!!gap.tradeoff_ids?.length&&<details><summary>有取舍或待核实 · {gap.tradeoff_ids.length}</summary>{gap.tradeoff_ids.map(id=><small key={id}>{warehouseById.get(id)?.label} · {(()=>{const w=data.matrix!.cells[gap.character_id]?.[gap.slot]?.equipment,i=warehouseById.get(id);const r=w&&i&&comparePendant(w,i);return r?r.result+' · '+r.text:'条件有取舍或待核实'})()}</small>)}</details>}</td>
+            {['有取舍','待核实','持平','不推荐'].map(group=>{
+              const rows=(gap.tradeoff_ids??[]).flatMap(id=>{
+                const item=warehouseById.get(id)
+                if(!item)return []
+                const r=gap.current_equipment&&comparePendant(gap.current_equipment,item)
+                return (r?.result??'有取舍')===group?[<p key={id}>{item.label} {item.equipment.name} · {r?.text??attributes(item)}</p>]:[]
+              })
+              return rows.length?<details key={group}><summary>{group} · {rows.length}</summary>{rows}</details>:null
+            })}</td>
           </tr>)}</tbody></table></div>}
         </>}
       </>}

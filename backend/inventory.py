@@ -151,7 +151,7 @@ def pendant_upgrade(worn, item):
     count = facts.get('holes', 1) if candidate['has_constitution_socket'] else 0
     if candidate['has_constitution_socket'] is None or old['stone'] is None:
         return False
-    if count and (not effects or None in effects or (len(effects)<count and len(set(effects))!=1)):
+    if count and (not effects or None in effects or (len(effects)!=count and len(set(effects))!=1)):
         return False
     stone = sum(effects[:count]) + max(0,count-len(effects))*(effects[0] if count else 0)
     delta = base+gain+stone-old['base']-old['gain']-old['stone']
@@ -239,10 +239,10 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
                         tradeoffs.remove(key)
                     (candidates if decision else tradeoffs).append(key)
             gaps.append(dict(character_id=character.id,character_name=display,slot=slot,slot_name=slot_name,
-                             current_label=cell['label'],actual_grade=e['actual_grade'],expected_version=0,
+                             current_equipment=e if slot=='pendant' else None,current_label=cell['label'],actual_grade=e['actual_grade'],expected_version=0,
                              target_grade=account.target_grade,status=cell['status'],reasons=cell['reasons'],candidate_ids=candidates, tradeoff_ids=tradeoffs))
     if gaps_only:
-        ids = {key for gap in gaps for key in gap['candidate_ids']}
+        ids = {key for gap in gaps for key in gap['candidate_ids']+gap['tradeoff_ids']}
         result['warehouse'] = [item for item in warehouse if item['id'] in ids]
     return result
 

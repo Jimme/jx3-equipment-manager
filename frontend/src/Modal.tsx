@@ -58,7 +58,7 @@ export function Modal({ title, close, children, wide = false, compact = false, b
 }
 
 
-export function confirmRisk(message:string){
+export function confirmRisk(message:string,action="确认操作"){
   return new Promise<boolean>(resolve=>{
     const dialog=document.createElement('dialog')
     dialog.className='confirm-risk'
@@ -76,7 +76,7 @@ export function confirmRisk(message:string){
       dialog.append(el)
     }
     button('取消',false)
-    button('确认操作',true)
+    button(action,true)
     dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='yes')}
     dialog.onkeydown=e=>{if(e.isComposing||e.repeat)e.preventDefault()}
     document.body.append(dialog)

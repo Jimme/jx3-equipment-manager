@@ -37,7 +37,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
   const [visible,setVisible]=useState(20);
   const [filename,setFilename]=useState('');
   const [reading,read]=useState(true)
-  const [source,server]=useState('')
+  const [source,server]=useState(''),[version,setVersion]=useState(''),[lastRead,stamp]=useState('')
   const [expired,expire]=useState(false)
   const [receipt,setReceipt]=useState(lastReceipt)
   const [retry,setRetry]=useState('')
@@ -57,7 +57,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
       const list=await api<BackupFile[]>('/data/backups');
       if(seq!==readSeq.current)return
       setBackups([...list].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)));
-      setListError('');
+      stamp(new Date().toLocaleTimeString('zh-CN'));setListError('');
     } catch (e) {
       if(seq!==readSeq.current)return
       setListError(e instanceof Error ? e.message : '备份列表读取失败');
@@ -68,11 +68,16 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
   const [tab,select]=useState(0)
   const tabs=<Tabs labels={['备份与恢复','个人装备资料库']} title="数据管理" active={tab} select={select}/>
   async function checkFile(backup:BackupFile){
-    const list=await api<BackupFile[]>('/data/backups')
-    if(!list.some(x=>x.name===backup.name&&x.created_at===backup.created_at&&x.size===backup.size)){
-      await readBackups()
-      throw new Error('备份已改变或移除，列表已刷新，请重新选择')
-    }
+    try{
+      const list=await api<BackupFile[]>('/data/backups')
+      if(!backup.revision||!list.some(x=>x.name===backup.name&&x.revision===backup.revision))throw new Error('备份已改变或移除')
+    }catch(e){setListError('核对失败，请刷新后重选');throw e}
+  }
+  async function previewFile(path:string,name:string,revision:string){
+    try{
+      const next=await api<DataPreview>(path+'/restore-preview?expected='+encodeURIComponent(revision),'POST')
+      setVersion(revision);install(next,name,path)
+    }catch(e){setListError('预览失败，请刷新后重选');setPreview(null);setConfirmed(false);throw e}
   }
   if(receipt)return <section className="restore-receipt">
     <h3>整体替换结果待核对</h3><p>{receipt.name}</p>
@@ -102,7 +107,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
     </details></div>
     <div className="restore-actions">
     {expired?<p role="status">预览已失效。
-      {source?<button onClick={()=>void run(async()=>install(await api<DataPreview>(source+'/restore-preview','POST'),filename,source),'已重新预览，请核对',undefined,false)}>重新预览</button>:'请返回并重新选择文件。'}</p>:preview.unchanged?<p className="hint">文件内容与当前数据相同，无需替换。</p>:<label className="check"><input type="checkbox" aria-label="确认整体替换工作空间" checked={confirmed} disabled={pending} onChange={e=>setConfirmed(e.target.checked)}/>我确认使用这份文件整体替换当前工作空间。</label>}
+      {source?<button onClick={()=>void run(async()=>previewFile(source,filename,version),'已重新预览，请核对',undefined,false)}>重新预览</button>:'请返回并重新选择文件。'}</p>:preview.unchanged?<p className="hint">文件内容与当前数据相同，无需替换。</p>:<label className="check"><input type="checkbox" aria-label="确认整体替换工作空间" checked={confirmed} disabled={pending} onChange={e=>setConfirmed(e.target.checked)}/>我确认使用这份文件整体替换当前工作空间。</label>}
     <div className="dialog-actions"><button disabled={pending} onClick={()=>{setPreview(null);setConfirmed(false);requestAnimationFrame(()=>{if(list.current)list.current.scrollTop=offset.current});}}>返回</button><button className="primary" disabled={pending||expired||!confirmed||preview.unchanged} onClick={()=>void run(async()=>{
       if(lastReceipt()){setReceipt(lastReceipt());return}
       track({id:preview.preview_id,name:filename})
@@ -142,20 +147,20 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
     <details className="optional-fields menu-disclosure"><summary>导入与恢复说明</summary><p className="hint">JSON 用于完整迁移。32 MiB 以内的兼容数据库备份可在线恢复，其他备份可按 README 停机恢复。替换前自动备份。网页恢复保留当前个人库，停机替换整个数据库则带入文件中的个人库。</p></details>
     <section aria-label="已有数据库备份">
       <div className="backup-heading"><h3>历史备份 · {backups.length} 份</h3><button className="quiet-button" disabled={pending} onClick={()=>void run(readBackups,'',undefined,false)}>刷新备份列表</button></div>
-      {reading?<p role="status">正在读取备份…</p>:listError ? <p role="alert">列表可能已过期，请刷新备份列表。{listError}</p> : !backups.length && <p className="hint">暂无备份</p>}
+      {reading?<p role="status">正在读取备份…</p>:listError ? <p role="alert">列表可能已过期，{lastRead&&'上次读取 '+lastRead} 请刷新备份列表。{listError}</p> : !backups.length && <p className="hint">暂无备份</p>}
       {!!backups.length&&<div className="backup-row list-head"><span>创建时间（上海）</span><span>大小</span><span>文件名</span><span>操作</span></div>}
       <div ref={list} className="backup-list">{backups.slice(0,visible).map(backup=>{
         const path = `/data/backups/${encodeURIComponent(backup.name)}`;
         return <div className="backup-row" role="group" aria-label={backup.name} key={backup.name}>
-          <time>{new Date(backup.created_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</time>
+          <time>{new Date(backup.created_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})}</time>
           <span>{(backup.size/1024).toFixed(1)} KB</span><span className="filename" title={backup.name}>{backup.name}</span>
           <div className="button-row">
             <button disabled={pending} onClick={()=>void run(()=>download(`/api${path}`,backup.name),'已发起备份下载',undefined,false)}>下载</button>
-            {backup.size > onlineLimit ? <span className="hint">超过 32 MiB，请下载后停机恢复</span> : <button disabled={pending||reading||!!listError} onClick={()=>void run(async()=>{await checkFile(backup);install(await api<DataPreview>(`${path}/restore-preview`,'POST'),backup.name,path)},'',undefined,false)}>预览恢复</button>}
+            {backup.size > onlineLimit ? <span className="hint">超过 32 MiB，请下载后停机恢复</span> : <button disabled={pending||reading||!!listError} onClick={()=>void run(async()=>{await checkFile(backup);await previewFile(path,backup.name,backup.revision)},'',undefined,false)}>预览恢复</button>}
             <details data-actions><summary>更多</summary><button className="danger" disabled={pending||reading||!!listError} onClick={async()=>{
               if (!await confirmRisk(`永久删除服务器上的备份 ${new Date(backup.created_at).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})}（上海）「${backup.name}」？当前工作空间和已下载的副本不受影响。`)) return;
               void run(async()=>{
-                await checkFile(backup);await api(path,'DELETE');if(retry===backup.name)setRetry('');
+                await checkFile(backup);try{await api(path+'?expected='+encodeURIComponent(backup.revision),'DELETE')}catch(e){setListError('删除未确认，请刷新');throw e};if(retry===backup.name)setRetry('');
                 setBackups(current=>current.filter(file=>file.name!==backup.name));
               },'已删除备份',undefined,false);
             }}>删除备份</button></details>
