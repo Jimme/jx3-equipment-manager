@@ -1,9 +1,9 @@
-import {StoneReference,comparePendant} from './Pendant'
+import {StoneReference} from './Pendant'
 import './wishlist.css';
 import {choiceSummary} from './ChoicesFields'
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { allocate, matches as meets, characterLabels, requirements, shareText, type Format, type Rule } from './wishlist';
-import type { Data } from './types';
+import { allocate, assess, matches as meets, characterLabels, requirements, shareText, type Need, type Format, type Rule } from './wishlist';
+import type { Data, InventoryItem } from './types';
 
 function readRules(key: string): Record<string, Rule> {
   try {
@@ -41,6 +41,19 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     }
   },[stones,refs])
   const [draft,setDraft]=useState<{id:string;value:string}>()
+  const [opened,setOpened]=useState(false)
+  const [jump,setJump]=useState(false)
+  const [conflict,setConflict]=useState('')
+  useEffect(()=>{
+    const sync=(event:StorageEvent)=>{
+      if(event.key!==key)return
+      const incoming=readRules(key)
+      if(draft&&JSON.stringify(saved[draft.id])!==JSON.stringify(incoming[draft.id]))setConflict(draft.id)
+      setSaved(incoming)
+    }
+    window.addEventListener('storage',sync)
+    return ()=>window.removeEventListener('storage',sync)
+  },[key,draft,saved])
   const reviewBox=useRef<HTMLDetailsElement>(null)
   const [stock, setStock] = useState(true);
   const [drops, setDrops] = useState(false);
@@ -57,7 +70,7 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   const absent=selected.filter(p=>!p.imported).length
   const missing = selected.filter(p => p.imported&&!valid(rule(p.id)));
   const invalidDraft=draft&&!valid({...defaults,grade:Number(draft.value)})
-  const blocked = invalidDraft?'请填写有效品级':pending ? '正在更新…' : error || (!people.some(p=>p.imported)?'请先用茗伊码导入角色装备':!selected.length ? '请先选择角色' : absent===selected.length?'所选角色均未导入，请先导入装备':
+  const blocked = conflict?'另一页修改了此角色的标准，请先核对草稿':invalidDraft?'请填写有效品级':pending ? '正在更新…' : error || (!people.some(p=>p.imported)?'请先用茗伊码导入角色装备':!selected.length ? '请先选择角色' : absent===selected.length?'所选角色均未导入，请先导入装备':
     missing.length ? missing.map(p => p.name).join('、') + ' 请设置有效品级' : '');
   const { rules, needs, unknown, uncertain } = useMemo(() => {
     const rules = Object.fromEntries(selected.filter(p => !p.imported||valid(rule(p.id))).map(p => [p.id, rule(p.id)]));
@@ -80,10 +93,20 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     }
   },[stamps,excluded,editing])
   const active = useMemo(() => needs.filter(n => !excluded.includes(stamps.get(n.id)!)), [needs, excluded,stamps]);
+  const compare=useMemo(()=>{
+    const memo=new Map<Need,Map<InventoryItem,ReturnType<typeof assess>>>()
+    return (n:Need,item:InventoryItem)=>{
+      let items=memo.get(n)
+      if(!items){items=new Map();memo.set(n,items)}
+      let value=items.get(item)
+      if(!value){value=assess(n,item,waive,Number(stones[n.character])||undefined);items.set(item,value)}
+      return value
+    }
+  },[needs,waive,stones,data.daily])
   const matches = useMemo(() => allocate(active, [
     ...(stock ? data.daily!.warehouse.map(item => ({ item, from:'仓库' })) : []),
     ...(drops ? data.daily!.drops.map(item => ({ item, from:'掉落' })) : []),
-  ].filter(s => s.item.account_id === data.accountId), waive,stones), [stones,data.daily, data.accountId, active, stock, drops, waive]);
+  ].filter(s => s.item.account_id === data.accountId), waive,stones,(n,item)=>n.current?compare(n,item).accepted:meets(n,item.equipment,waive)), [compare,stones,data.daily, data.accountId, active, stock, drops, waive]);
   const grouped=useMemo(()=>{
     const map=new Map<string,typeof needs>()
     for(const n of needs){
@@ -112,37 +135,49 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   function resetRules(targets:string[]) {
     save(Object.fromEntries(Object.entries(saved).filter(([id])=>!targets.includes(id))));
   }
-  function save(next: Record<string, Rule>) {
-    setNotice(undefined);
-    setSaved(next);
+  function save(next: Record<string, Rule>,targets=Object.keys({...saved,...next}).filter(id=>saved[id]!==next[id])) {
+    setNotice(undefined)
     try {
-      const prior=readRules(key);
-      const persist=Object.fromEntries(Object.entries(next).flatMap(([id,r])=>valid(r)?[[id,r]]:prior[id]?[[id,prior[id]]]:[]));
-      localStorage.setItem(key, JSON.stringify(persist)); setFailed(false); }
-    catch { setFailed(true); }
+      const persist=readRules(key)
+      for(const id of targets){
+        if(!next[id])delete persist[id]
+        else if(valid(next[id]))persist[id]=next[id]
+      }
+      localStorage.setItem(key, JSON.stringify(persist))
+      setFailed(false)
+      setSaved({...persist,...Object.fromEntries(Object.entries(next).filter(([,r])=>!valid(r)))})
+    }catch { setSaved(next);setFailed(true) }
   }
+  useEffect(()=>{
+    const box=reviewBox.current
+    if(!box||blocked||!needs.length)return
+    const observer=new IntersectionObserver(([entry])=>setJump(!entry.isIntersecting),{threshold:0.5})
+    observer.observe(box.querySelector('summary')!)
+    return ()=>observer.disconnect()
+  },[blocked,needs.length])
   function fields(name: string, r: Rule, update: (r: Rule) => void,id?:string) {
     const unified=!id
     if(id&&name==='统一')name='角色「统一」'
     return <>
-      <input type="number" min="1" max="2147483647" aria-label={name+' 最低品级'} onFocus={()=>edit(id)}
+      <input type="number" min="1" max="2147483647" aria-label={name+' 最低品级'} disabled={!!conflict&&id!==conflict} onFocus={()=>edit(id)}
         value={id&&draft?.id===id?draft.value:r.grade||''}
         onChange={e=>id?setDraft({id,value:e.target.value}):update({...r,grade:Number(e.target.value)})}
         onKeyDown={e=>{
           if(e.nativeEvent.isComposing)return
-          if(e.key==='Escape'&&id&&draft?.id===id){e.stopPropagation();e.preventDefault();setDraft(undefined)}
+          if(e.key==='Escape'&&id&&draft?.id===id){e.stopPropagation();e.preventDefault();setConflict("");setDraft(undefined)}
           if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}
         }}
-        onBlur={()=>{
+        onBlur={e=>{
           edit(undefined)
+          if((id&&conflict===id)||e.relatedTarget?.closest('.dialog-heading'))return
           if(id&&draft?.id===id){
             const grade=Number(draft.value)
             if(grade!==r.grade)update({...r,grade})
             setDraft(undefined)
           }
         }}/>
-      {unified?<label className="check"><input aria-label={name + ' 体质孔'} type="checkbox" checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/>体质孔</label>:<label className="wish-hit"><input aria-label={name + ' 体质孔'} type="checkbox" checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/></label>}
-      {unified?<label className="check"><input aria-label={name + ' 绿字'} type="checkbox" checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/>绿字</label>:<label className="wish-hit"><input aria-label={name + ' 绿字'} type="checkbox" checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/></label>}
+      {unified?<label className="check"><input aria-label={name + ' 体质孔'} type="checkbox" disabled={!!conflict} checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/>体质孔</label>:<label className="wish-hit"><input aria-label={name + ' 体质孔'} type="checkbox" disabled={!!conflict} checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/></label>}
+      {unified?<label className="check"><input aria-label={name + ' 绿字'} type="checkbox" disabled={!!conflict} checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/>绿字</label>:<label className="wish-hit"><input aria-label={name + ' 绿字'} type="checkbox" disabled={!!conflict} checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/></label>}
     </>;
   }
   async function copy() {
@@ -157,15 +192,18 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   }
   return <div className="wish" onChange={() => setNotice(undefined)}>
     <section>
+      {conflict&&draft&&<div role="alert">另一页已修改 {people.find(p=>p.id===conflict)?.name} · 最新 {rule(conflict).grade} / 草稿 {draft.value}
+        <button onClick={()=>{setDraft(undefined);setConflict('')}}>采用最新</button>
+        <button disabled={!!invalidDraft} onClick={()=>{save({...saved,[conflict]:{...rule(conflict),grade:Number(draft.value)}});setDraft(undefined);setConflict('')}}>保留草稿品级</button></div>}
       <small>清单标准独立于首页模式{absent>0&&" · 参与 "+(selected.length-absent)+" 人"}{targetDirty&&" · 首页目标未应用"}</small>
       <div className="wish-bar">
         <button onClick={() => { setNotice(undefined); setIds(people.map(p => p.id)); }}>全选</button>
         <button onClick={() => { setNotice(undefined); setIds(people.filter(p => !ids.includes(p.id)).map(p => p.id)); }}>反选</button>
-        <button disabled={!ids.some(id=>saved[id])} onClick={()=>resetRules(ids)}>所选恢复默认</button><span>已选 {selected.length}/{people.length}</span>
+        <button disabled={!!conflict||!ids.some(id=>saved[id])} onClick={()=>resetRules(ids)}>所选恢复默认</button><span>已选 {selected.length}/{people.length}</span>
         <button disabled={pending} onClick={() => { setNotice(undefined); void refresh(); }}>刷新装备</button>
       </div>
       {people.length > 1 && <div className="wish-all"><span>统一标准</span>{fields('统一', uniform, r=>{customize(true);setUniform(r)})}
-        <button title="应用到已选角色" disabled={!valid(uniform) || !selected.some(p=>p.imported)}
+        <button title="应用到已选角色" disabled={!!conflict||!valid(uniform) || !selected.some(p=>p.imported)}
           onClick={() => save({ ...saved, ...Object.fromEntries(selected.filter(p=>p.imported).map(p => [p.id, uniform])) })}>应用到 {selected.length-absent} 人</button></div>}
       <div className="wish-row wish-head"><span>角色</span><span>最低品级</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
       {people.map(({ id, name, imported }) => <div key={id} className="wish-row" data-invalid={imported&&ids.includes(id) && !valid(rule(id))}>
@@ -189,11 +227,11 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
       </div>
       {blocked ? <p role="status">{blocked} {!!missing.length&&<button onClick={()=>Array.from(document.querySelectorAll<HTMLInputElement>('.wish-row[data-invalid=true] input[type=number]'))[0]?.focus()}>定位品级</button>}</p> : <>
         <div className="share-stats"><b>{!remaining.length&&unknown.length?'暂无已确认缺口，仍待核实':'仍需 '+remaining.length+' 件'}</b>
-          {!!needs.length&&<button onClick={()=>{const box=reviewBox.current;if(box){box.open=true;box.querySelector('summary')?.focus();box.scrollIntoView({block:'start'})}}}>去核对</button>}
+          {!!needs.length&&jump&&<button onClick={()=>{const box=reviewBox.current;if(box){box.open=true;box.querySelector('summary')?.focus();box.scrollIntoView({block:'start'})}}}>去核对</button>}
           {!!skipped&&<span>排除 {skipped} 件</span>}{!!matches.size&&<span>抵扣 {matches.size} 件</span>}
           {unknown.length>absent&&<span>待判 {unknown.length-absent} 个部位</span>}{!!absent&&<span>未导入 {absent} 人</span>}
         </div>
-        {short&&format!=='合并'&&<small>精简省略品级与属性要求</small>}
+        {short&&format!=='合并'&&<small>精简省略一般标准，腰坠保留必要条件</small>}
         {unknown.length>0&&<details><summary>查看未计入项目</summary>{unknown.join('、')}</details>}
         <textarea readOnly ref={preview} rows={8} aria-label="待复制清单" value={text}/>
 
@@ -201,26 +239,25 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     </section>
     {review&&<div role="status">范围、装备或标准已变化，受影响的临时排除已恢复，请重新核对。<button onClick={()=>markReview(false)}>知道了</button></div>}
     {stoneReset&&<small role="status">腰坠或周期已变，已清除失效的临时石效。</small>}
-    <details ref={reviewBox} hidden={!!blocked || !needs.length}><summary>核对抵扣与临时排除 · 穿戴缺 {needs.length} 件</summary>
+    <details onToggle={e=>setOpened(e.currentTarget.open)} ref={reviewBox} hidden={!!blocked || !needs.length}><summary>核对抵扣与临时排除 · 穿戴缺 {needs.length} 件</summary>
       <button onClick={()=>{preview.current?.focus();preview.current?.scrollIntoView({block:'center'})}}>返回预览</button>
       <button disabled={!excluded.length} onClick={()=>setExcluded([])}>恢复全部临时排除</button> 取消勾选即排除
-      {selected.map(p => <div className="wish-bar" key={p.id}><b>{p.name}</b>
+      {opened&&selected.map(p => <div className="wish-bar" key={p.id}><b>{p.name}</b>
         {grouped.get(p.id)?.map(n => {
           const match = matches.get(n.id);
           const current=n.current
           const skipped=excluded.includes(stamps.get(n.id)!)
-          const reasons=current&&!match&&!skipped?pendants.map(i=>{
-            const r=comparePendant(current,i,n.socket,n.green,Number(stones[p.id])||undefined)
+          const reasons=current&&!skipped?pendants.filter(i=>i!==match?.item).map(i=>{
+            const r=compare(n,i)
             const owners=ownersByItem.get(i.id)??[]
-            const reason=!meets(n,i.equipment,waive)?'未确认达到标准':r&&!r.better?r.result+' · '+r.text:
-              owners.length?'已模拟抵扣给 '+owners.join('、'):'请核对数量'
-            return {id:i.id,text:(data.daily!.warehouse.includes(i)?'仓库':'掉落')+' · '+[i.label,i.equipment.name,i.equipment.note,reason].filter(Boolean).join(' · '),stone:r?.text.includes('石')}
+            const reason=r.reason||(owners.length>=i.quantity?'已模拟抵扣给 '+owners.join('、'):'符合标准 · 可替代')
+            return {id:i.id,text:(data.daily!.warehouse.includes(i)?'仓库':'掉落')+' · '+[i.label,i.equipment.name,i.equipment.note,reason].filter(Boolean).join(' · '),stone:r.stone}
           }):[]
           const needsStone=reasons.some(x=>x.stone)||stones[p.id]
           return <div key={n.id}><label className="check"><input type="checkbox" checked={!excluded.includes(stamps.get(n.id)!)}
             onChange={e => setExcluded(e.target.checked ? excluded.filter(x => x !== stamps.get(n.id)) : [...excluded,stamps.get(n.id)!])}/>
             {n.slot}{match && ' · ' + match.from + ' ' + [match.item.label,match.item.equipment.name,data.workspace.cycles.find(c=>c.id===match.item.equipment.cycle_origin_id)?.name,choiceSummary(match.item.choices,n.type==='weapon'),match.item.equipment.note].filter(Boolean).join(' · ')}</label>
-            {skipped?<small>手动排除</small>:reasons.map(r=><small key={r.id}>{r.text}</small>)}
+            {skipped?<small>手动排除</small>:!!reasons.length&&<details><summary>{match?'其他候选':reasons[0].text} · {reasons.length} 件配置</summary>{reasons.map(r=><small key={r.id}>{r.text}</small>)}</details>}
             {current&&needsStone&&<label>本次腰坠参照<StoneReference stone={stones[p.id]??''} set={value=>setRefs({...refs,[p.id]:{key:stoneKey(p.id),value}})}/></label>}</div>;
         })}</div>)}
     </details>

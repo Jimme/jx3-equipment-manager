@@ -196,3 +196,12 @@ dialog.confirm-risk {width:min(440px,94vw);text-align:right;padding:18px}
 .pendant-choice summary {cursor:pointer;overflow-wrap:anywhere}
 .wish details .wish-bar small {display:block;overflow-wrap:anywhere;max-width:100%}
 .wish .share-stats button {min-height:30px}
+
+/* 0.1.36 */
+.pendant-choice small {display:block;line-height:1.6;margin:3px 0}
+.wish .wish-row .wish-name small:empty {display:none}
+.wish .wish-row .wish-name:not(:has([aria-expanded])) .check {flex:1 1 54px;justify-content:flex-start}
+.wish .wish-name .wish-person {overflow-wrap:anywhere;white-space:normal}
+.wish .wish-bar details {min-width:0;max-width:100%;overflow-wrap:anywhere}
+.wish .wish-bar summary {cursor:pointer}
+.backup-row time {overflow-wrap:anywhere}

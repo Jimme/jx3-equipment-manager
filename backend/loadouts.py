@@ -85,6 +85,7 @@ class Import(Strict):
     online: bool = False
     refresh: str | None = None
     force_item: bool = False
+    expected_item: int | None = None
     version: Nat
     cycle: str
 
@@ -430,6 +431,8 @@ def create_router(engine, DB, WRITE):
         check(body.cycle==state['cycle'] and body.version==(rec.version if rec else 0))
         raw=slots(body.items) if body.items else {k:v['raw'] for k,v in old.items()}
         check(raw and (not body.refresh or body.refresh in raw or body.refresh=='all'),'没有可识别的穿戴')
+        if body.expected_item is not None:
+            check(body.refresh in raw and raw[body.refresh]['dwTabIndex']==body.expected_item,'该部位装备已变化，请重新打开最新装备')
         matching=bool(body.items or body.refresh)
         needed=requirements(raw,body.refresh) if matching else {}
         original={r.key:r.value for r in db.scalars(select(LocalFact).where(LocalFact.key.in_(needed)))} if needed and load_allowed() else {}
@@ -455,16 +458,29 @@ def create_router(engine, DB, WRITE):
         stats=dict(lookups=0,requests=0,cooling=0,shared=0)
         if needed and body.online and catalog.enabled():
             queried,errors,stats=queries.fetch(needed.keys()-hits,start,force=bool(body.refresh))
+        refreshed=set()
         resolved=dict(cached)
         changes={}
         for code,value in queried.items():
             if not facts_lib.compatible(code,value,needed[code]):
                 errors.append('编号与部位或附加类型不符，已忽略')
                 continue
+            refreshed.add(code)
             resolved[code]=facts_lib.combine(cached.get(code),value)
             if load_allowed() and original.get(code)!=pack(resolved[code]):
                 changes[code]=resolved[code]
         rows=build(raw,old,body.cycle,resolved)
+        if body.force_item:
+            code=next(iter(needed))
+            previous=old[body.refresh]['facts'].get(code)
+            fresh=queried.get(code) if code in refreshed else None
+            refreshed_item=rows[body.refresh]['facts'].get(code)
+            if not fresh:
+                stats['refresh_note']='未取得新值，沿用原资料' if refreshed_item else '没有可用资料，请手动核实'
+            elif facts_lib.missing(fresh) or (body.refresh=='pendant' and not fresh.get('quality')) or refreshed_item!=fresh:
+                stats['refresh_note']='仅取得部分资料，保留已有依据，请核对差异'
+            else:
+                stats['refresh_note']='联网核实未变化' if previous==refreshed_item else '联网获得新值，请核对后保存'
         stats.update(enabled=load_allowed(),hits=len(hits),matching=matching,saveable=len(changes),
                      unresolved=sum(k not in resolved or bool(facts_lib.missing(resolved[k])) for k in needed))
         token=new_id()
@@ -492,8 +508,7 @@ def create_router(engine, DB, WRITE):
         if body.cache_only:
             check(not changed and load_allowed() and draft['facts'],'请重新核对可补存的资料')
             saved=merge(db,draft)
-            db.commit()
-            return {'changed':False,'saved':saved}
+            return finish_creation(db,body,fp,{'changed':False,'saved':saved})
         if not changed:
             return {'changed':False}
         replaced=any(k not in old or old[k]['raw']!=v['raw'] for k,v in rows.items())

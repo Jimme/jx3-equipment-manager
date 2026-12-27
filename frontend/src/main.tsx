@@ -23,7 +23,7 @@ import './style.css';
 import './interface.css';
 import './review.css';
 
-type Editing = { character: Character; slot: string; slotName: string; cell: Cell; improvements?: boolean };
+type Editing = { returning?:string; character: Character; slot: string; slotName: string; cell: Cell; improvements?: boolean };
 type Panel = 'people' | 'add-character' | 'sources' | 'data' | null;
 function original(key:string): key is RaidDifficulty {
   return key==='10' || key==='25pt' || key==='25yx';
@@ -201,6 +201,22 @@ function App() {
   const pendingRef = useRef(false);
   const selectedAccount = useRef('');
 
+  const candidateOrigin=useRef<{account:string;character:string;item:string}|null>(null)
+  useEffect(()=>{
+    const origin=candidateOrigin.current
+    if(!origin||inventoryDialog||pending)return
+    candidateOrigin.current=null
+    const c=data?.matrix?.characters.find(x=>x.id===origin.character)
+    const cell=c&&data?.matrix?.cells[c.id]?.pendant
+    if(invalidDraft||!c||!cell?.equipment||origin.account!==data?.accountId){
+      setError('原角色或穿戴已变化，请在首页重新查看');return
+    }
+    if(![...(data.daily?.warehouse??[]),...(data.daily?.drops??[])].some(x=>x.id===origin.item)){
+      setNotice('原候选已移除或合并，请按最新库存核对')
+      return
+    }
+    setEditing({character:c,slot:'pendant',slotName:'腰坠',cell,returning:origin.item})
+  },[inventoryDialog,pending,data,invalidDraft])
   const editorOpen = !!(editing || batchCharacter || growthCharacter || inventoryDialog);
   useEffect(() => {
     if (!editorOpen && invalidDraft) {
@@ -420,7 +436,9 @@ function App() {
   const possible=matrix?.characters.filter(c=>Object.values(matrix.cells[c.id]).some(cell=>improved.has(cell))).length;
   const comparisonHelp = account?.target_grade == null ? '未设目标，暂不比较' : account.comparison_mode === 'grade' ? '仅比较真实品级（本期橙坠免品级）' : '本期橙坠按同档检查；其他高于目标即达标；同品级需绿字达标，适用时还需体质孔';
   function editCandidate(item:InventoryItem){
-    if(!data?.daily||pending)return
+    const person=editing?.character??growthCharacter
+    if(!person||!data?.daily||pending)return
+    candidateOrigin.current={account:data.accountId,character:person.id,item:item.id}
     setGrowthCharacter(null);setGrowthDirty(false);setEditing(null);setEquipmentDirty(false)
     setError('')
     setInventoryDialog({kind:'edit',target:data.daily!.warehouse.includes(item)?'warehouse':'drops',item,requestId:newRequestId()})
@@ -599,7 +617,7 @@ function App() {
     {editing && <Modal title={`${editing.character.name} · ${editing.slotName}`} close={closeEquipment} busy={pending} wide>
       {error && <p role="alert" className="message error">{error}</p>}
       {draftWarning}
-      <Outfit editCandidate={editCandidate} data={data} character={editing.character} run={run} pending={pending||invalidDraft} mode={editing.slot} close={dismissEquipment} dirty={setEquipmentDirty}/>
+      <Outfit editCandidate={editCandidate} data={data} character={editing.character} returning={editing.returning} run={run} pending={pending||invalidDraft} mode={editing.slot} close={dismissEquipment} dirty={setEquipmentDirty}/>
     </Modal>}
   </main></RunContext.Provider>;
 }

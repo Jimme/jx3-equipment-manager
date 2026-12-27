@@ -388,6 +388,7 @@ def test_replaced_snapshot_cannot_be_deleted_or_repreviewed(client,tmp_path):
     other.replace(file)
     path='/api/data/backups/'+name
     assert client.delete(path).status_code==409
+    assert client.get(path,params={'expected':version}).status_code==409
     assert client.delete(path,params={'expected':version}).status_code==409
     assert client.post(path+'/restore-preview',params={'expected':version}).status_code==409
     assert file.is_file()

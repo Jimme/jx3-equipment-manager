@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useState,useEffect,useRef} from 'react'
 import type {Data,InventoryItem,Template} from './types'
 
 export type Quality='normal'|'orange'
@@ -19,9 +19,9 @@ export function exemption(e:Template,cycle?:string){
  if(f.quality==='normal'||(f.confirmed&&e.cycle_origin_id!==cycle))return false
  return f.quality==='orange'&&f.confirmed?true:null
 }
-export function PendantEditor({facts:f,change,socket}:{facts:Facts;change:(f:Facts)=>void;socket:boolean}){
+export function PendantEditor({facts:f,change,socket,beginItem}:{beginItem?:()=>void;facts:Facts;change:(f:Facts)=>void;socket:boolean}){
  function number(k:'item'|'limit'|'level'|'gain'|'holes',label:string,min=0,max=2147483647){
-  return <label>{label}<input type="number" min={min} max={max} value={f[k]??''} onChange={e=>change({...f,[k]:e.target.value===''?undefined:Number(e.target.value)})}/></label>
+  return <label>{label}<input type="number" onFocus={k==='item'?beginItem:undefined} min={min} max={max} value={f[k]??''} onChange={e=>change({...f,[k]:e.target.value===''?undefined:Number(e.target.value)})}/></label>
  }
  return <fieldset className="pendant-grid"><legend>腰坠比较 · 选填</legend>
  <label>品质<select aria-label="品质" value={f.quality??''} onChange={e=>change({...f,quality:e.target.value as Quality||undefined})}><option value="">待核实</option><option value="normal">普通</option><option value="orange">橙色</option></select></label>
@@ -75,28 +75,36 @@ export function comparePendant(now:Template,item:InventoryItem,socket=true,green
  const result=up&&down?'有取舍':uncertain?'待核实':up?'推荐更换':down?'不推荐':'持平'
  const text=['体质 '+(delta>0?'+':'')+delta,'基础 '+w.base+'→'+base,'精炼 '+w.gain+'→'+gain+(n<w.level?'（上限 '+n+'）':''),'孔 '+applied+'→'+gems,
   extra==null?'相同附魔未计':'附魔 '+w.enchant+'→'+extra,...wins.map(x=>x[0]+'改善'),...losses.map(x=>x[0]+'退步'),...(uncertain?['属性待核实']:[])].join(' · ')
- return {result,text,better:result==='推荐更换'}
+ return {result,text,delta,better:result==='推荐更换'}
 }
 
 export function StoneReference({stone,set}:{stone:string;set:(value:string)=>void}){
  return <select aria-label="参照体质石" value={stone} onChange={e=>set(e.target.value)}><option value="">沿用实际石效</option>
  {[2,5,8,11,14,17,26,38].map((v,i)=><option key={v} value={v}>有效 {i+1} 级 · +{v}</option>)}</select>
 }
-export function PendantCompare({data,now,edit}:{data:Data;now:Template;edit?:(item:InventoryItem)=>void}){
+export function PendantCompare({data,now,edit,returning}:{returning?:string;data:Data;now:Template;edit?:(item:InventoryItem)=>void}){
  const [stone,set]=useState('')
+ const choice=useRef<HTMLDetailsElement>(null)
+ useEffect(()=>{if(returning&&choice.current){choice.current.querySelector('summary')?.focus();choice.current.scrollIntoView({block:'center'})}},[returning])
  const items=[...data.daily!.warehouse,...data.daily!.drops].filter(x=>x.equipment.equipment_type==='pendant'&&x.quantity)
  const relevant=items.filter(x=>now.worn?.quality!=='normal'||parseFacts(x.equipment).quality!=='normal')
  if(!relevant.length)return null
  const showStone=now.has_constitution_socket||relevant.some(x=>x.equipment.has_constitution_socket)
- return <details className="pendant-compare"><summary>同养成比较 · 仅本次查看</summary>
+ return <details open={returning?true:undefined} className="pendant-compare"><summary>同养成比较 · 仅本次查看</summary>
  <p>按当前精炼和可沿用的附魔比较单件，不改变穿戴或层数。</p>
  {showStone&&<label>双方参照体质石<StoneReference stone={stone} set={set}/></label>}
  {relevant.map(x=>{
   const r=comparePendant(now,x,true,true,stone?Number(stone):undefined)
   const source=data.daily!.warehouse.includes(x)?'仓库':'掉落'
   const p=parseFacts(x.equipment)
-  return <details key={x.id} className="pendant-choice"><summary>{source} · {x.equipment.name} {x.label} {p.item?'#'+p.item:''} {x.equipment.note} · {r?.result}</summary>
-   <small>{data.workspace.cycles.find(c=>c.id===x.equipment.cycle_origin_id)?.name} · {p.confirmed?'已核实':'归属未核实'} · {r?.text}</small>
+  const delta=r&&'delta' in r?r.delta:undefined
+  const issues=(['当前','候选'] as const).flatMap((label,i)=>{
+    const e=i?x.equipment:now
+    return [e.green_stats_ok==null&&label+'绿字',e.has_constitution_socket==null&&label+'体质孔',!(i?p.quality:now.worn?.quality)&&label+'品质'].filter(Boolean)
+  })
+  return <details key={x.id} ref={returning===x.id?choice:undefined} open={returning===x.id||undefined} className="pendant-choice"><summary>{source} · {x.equipment.name} {x.equipment.actual_grade} 品 {p.item?'#'+p.item:''} {delta!=null?' · 体质 '+(delta>0?'+':'')+delta:''} · {r?.result}</summary>
+   <small>达标依据 · {data.workspace.cycles.find(c=>c.id===x.equipment.cycle_origin_id)?.name} {p.quality==='orange'&&!p.confirmed?'（候选归属待核实）':''} {now.worn?.quality==='orange'&&!now.worn.origin?'（当前归属待核实）':''} {issues.length?'待核实 '+issues.join('、'):''}</small>
+   <small>换装依据 · {r?.text} {x.equipment.note}</small>
    {edit?<button type="button" onClick={()=>edit(x)}>核对{source}这件腰坠</button>:<small>请先保存或放弃当前修改，再核对候选。</small>}
   </details>
  })}

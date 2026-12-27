@@ -16,6 +16,12 @@ function remember(value:Receipt|null){
   try{if(value)localStorage.setItem(recoveryKey,JSON.stringify(value));else localStorage.removeItem(recoveryKey)}catch{/* in-memory fallback */}
 }
 
+function backupLabel(backup:BackupFile){
+  return new Date(backup.created_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})+' · '+backup.name.replace(/\.sqlite3$/,'').slice(-7)
+}
+function getBackup(file:BackupFile){
+  return download('/api/data/backups/'+encodeURIComponent(file.name)+'?expected='+encodeURIComponent(file.revision),file.name)
+}
 const onlineLimit = 32 * 1024 * 1024;
 
 async function download(url: string, fallback: string) {
@@ -40,7 +46,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
   const [source,server]=useState(''),[version,setVersion]=useState(''),[lastRead,stamp]=useState('')
   const [expired,expire]=useState(false)
   const [receipt,setReceipt]=useState(lastReceipt)
-  const [retry,setRetry]=useState('')
+  const [retry,setRetry]=useState<BackupFile>()
   const [lost,setLost]=useState(false)
   function track(next:Receipt|null){remember(next);setReceipt(next)}
   useEffect(()=>{
@@ -95,7 +101,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
   </section>
   if(tab===1)return <>{tabs}<Library run={run}/></>
   if(preview) return <section aria-label="工作空间替换预览">
-    <div className="restore-scroll" tabIndex={0}><h3>{preview.kind==='import'?'JSON 导入预览':'数据库恢复预览'}</h3><p className="hint">文件：{filename}</p>
+    <div className="restore-scroll" tabIndex={0}><h3>{preview.kind==='import'?'JSON 导入预览':'数据库恢复预览'}</h3><p className="hint">文件：{filename} {source&&backups.filter(b=>b.revision===version).map(b=><span key={b.name}>{backupLabel(b)}（上海）</span>)}</p>
     <p className="replacement-note">替换整个工作空间，不合并。账号、角色、装备、库存、掉落和周期配置均以文件为准。确认前会自动备份当前数据；校验或保存失败不会部分替换。</p>
     <div className="restore-impact">
       <b>记录变化</b>{(['added','changed','deleted'] as const).map((k,i)=><span key={k} className={i===2?'loss':''}>{['新增','修改','删除'][i]} {preview.changes.reduce((a,c)=>a+c[k],0)}</span>)}
@@ -122,10 +128,10 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
   return <section aria-label="数据与备份">{tabs}
     <fieldset disabled={pending}><div className="button-row">
       <button className="primary" onClick={()=>void run(async()=>{
-        let result:{name:string}
-        try{result=await api<{name:string}>('/data/backups','POST')}catch{await readBackups();throw new Error('创建结果未确认，请先查看历史备份，避免重复创建。')}
+        let result:BackupFile
+        try{result=await api<BackupFile>('/data/backups','POST')}catch{await readBackups();throw new Error('创建结果未确认，请先查看历史备份，避免重复创建。')}
         await readBackups();
-        try {await download(`/api/data/backups/${result.name}`,result.name);} catch {setRetry(result.name);throw new Error('数据库备份已生成，但下载失败；可从下方已有备份列表重试下载。');}
+        try {await getBackup(result);} catch {setRetry(result);throw new Error('数据库备份已生成，但下载失败；可从下方已有备份列表重试下载。');}
       },'服务器备份已生成，已发起下载',undefined,false)}>备份并下载数据库</button>
 
       <button onClick={()=>void run(async()=>{if(await download('/api/data/export','jx3-workspace.json') > onlineLimit) throw new Error('JSON 已发起下载，但超过在线导入上限。请另存 SQLite 备份以便停机恢复。');},'已发起 JSON 下载',undefined,false)}>导出 JSON</button>
@@ -142,7 +148,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
         },'文件校验通过，请核对替换预览',undefined,false);
       }}/></label>
     </div></fieldset>
-    {retry&&<p className="retry-file">{retry} <button onClick={()=>void run(async()=>{await download('/api/data/backups/'+retry,retry);setRetry('')},'已发起下载',undefined,false)}>重新下载这份备份</button></p>}
+    {retry&&<p className="retry-file">{backupLabel(retry)}（上海） {retry.name} <button onClick={()=>void run(async()=>{await getBackup(retry);setRetry(undefined)},'已发起下载',undefined,false)}>重新下载这份备份</button></p>}
     <p className="hint">在线上限 32 MiB，超限请在停机后恢复 SQLite。SQLite 含个人装备资料库，JSON 仅迁移业务数据。在线恢复会替换全部账号的业务数据，可先预览。</p>
     <details className="optional-fields menu-disclosure"><summary>导入与恢复说明</summary><p className="hint">JSON 用于完整迁移。32 MiB 以内的兼容数据库备份可在线恢复，其他备份可按 README 停机恢复。替换前自动备份。网页恢复保留当前个人库，停机替换整个数据库则带入文件中的个人库。</p></details>
     <section aria-label="已有数据库备份">
@@ -152,15 +158,15 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
       <div ref={list} className="backup-list">{backups.slice(0,visible).map(backup=>{
         const path = `/data/backups/${encodeURIComponent(backup.name)}`;
         return <div className="backup-row" role="group" aria-label={backup.name} key={backup.name}>
-          <time>{new Date(backup.created_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})}</time>
+          <time>{backupLabel(backup)}</time>
           <span>{(backup.size/1024).toFixed(1)} KB</span><span className="filename" title={backup.name}>{backup.name}</span>
           <div className="button-row">
-            <button disabled={pending} onClick={()=>void run(()=>download(`/api${path}`,backup.name),'已发起备份下载',undefined,false)}>下载</button>
+            <button disabled={pending} onClick={()=>void run(()=>getBackup(backup),'已发起备份下载',undefined,false)}>下载</button>
             {backup.size > onlineLimit ? <span className="hint">超过 32 MiB，请下载后停机恢复</span> : <button disabled={pending||reading||!!listError} onClick={()=>void run(async()=>{await checkFile(backup);await previewFile(path,backup.name,backup.revision)},'',undefined,false)}>预览恢复</button>}
             <details data-actions><summary>更多</summary><button className="danger" disabled={pending||reading||!!listError} onClick={async()=>{
-              if (!await confirmRisk(`永久删除服务器上的备份 ${new Date(backup.created_at).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})}（上海）「${backup.name}」？当前工作空间和已下载的副本不受影响。`)) return;
+              if (!await confirmRisk(`永久删除服务器上的备份 ${backupLabel(backup)}（上海）「${backup.name}」？当前工作空间和已下载的副本不受影响。`)) return;
               void run(async()=>{
-                await checkFile(backup);try{await api(path+'?expected='+encodeURIComponent(backup.revision),'DELETE')}catch(e){setListError('删除未确认，请刷新');throw e};if(retry===backup.name)setRetry('');
+                await checkFile(backup);try{await api(path+'?expected='+encodeURIComponent(backup.revision),'DELETE')}catch(e){setListError('删除未确认，请刷新');throw e};if(retry?.name===backup.name)setRetry(undefined);
                 setBackups(current=>current.filter(file=>file.name!==backup.name));
               },'已删除备份',undefined,false);
             }}>删除备份</button></details>

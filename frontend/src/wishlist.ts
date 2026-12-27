@@ -62,15 +62,34 @@ export function requirements(data: Data, rules: Record<string, Rule>, waive: boo
 
 // Capacitated matching. Reassign an earlier match only if it gets a replacement.
 // Never expand a stack into individual units, even for very large quantities.
-export function allocate(needs: Need[], supplies: Supply[], waive: boolean, stones:Record<string,string>={}) {
+export function assess(n:Need,item:InventoryItem,waive:boolean,stone?:number){
+  const e=item.equipment
+  const ok=verdict(n,e,waive,n.cycle)
+  const result=ok===true&&n.current?comparePendant(n.current,item,n.socket,n.green,stone):null
+  let reason=''
+  if(ok===null)reason='待核实 · 品级、归属或属性未确认'
+  else if(!ok){
+    const exempt=exemption(e,n.cycle)
+    const issues=[
+      exempt===false&&e.actual_grade<n.grade&&'品级不足',
+      n.socket&&e.socket_applicable!==false&&e.equipment_type!=='ring'&&e.has_constitution_socket===false&&'缺体质孔',
+      n.green&&e.green_stats_ok===false&&'绿字未达标'
+    ].filter(Boolean)
+    reason=issues.join('、')||'未达标'
+  }else if(result&&!result.better)reason=result.result+' · '+result.text
+  return {accepted:ok===true&&(!result||result.better),reason,stone:ok===true&&result?.text.includes('石')}
+}
+
+export function allocate(needs: Need[], supplies: Supply[], waive: boolean, stones:Record<string,string>={},evaluate?:(n:Need,item:InventoryItem)=>boolean) {
   const byType = new Map<string, Supply[]>();
   for (const supply of supplies) {
     const type = supply.item.equipment.equipment_type;
     if (!byType.has(type)) byType.set(type, []);
     byType.get(type)!.push(supply);
   }
-  const choices = new Map(needs.map(n => [n, (byType.get(n.type) ?? []).filter(s => matches(n, s.item.equipment, waive) &&
-    (!n.current || (comparePendant(n.current,s.item,n.socket,n.green,Number(stones[n.character])||undefined)?.better??true)))]));
+  const choices = new Map(needs.map(n => [n, (byType.get(n.type) ?? []).filter(s => evaluate
+    ? evaluate(n,s.item)
+    : matches(n,s.item.equipment,waive)&&(!n.current||(comparePendant(n.current,s.item,n.socket,n.green,Number(stones[n.character])||undefined)?.better??true)))]))
   const occupants = new Map<Supply, Need[]>(supplies.map(s => [s, []]));
   function place(n: Need, seen: Set<Supply>): boolean {
     const options = choices.get(n)!;

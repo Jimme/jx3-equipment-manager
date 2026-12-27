@@ -144,3 +144,26 @@ test('待补摘要、模拟、需求清单与资料库窄屏入口',async({page,
   await expect(dlg.locator('.outfit')).toContainText(/服务器 data|缓存未开启/)
   expect(await dlg.evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1)
 })
+
+test('H14 读取失败重试，冲突不覆盖，保留草稿后主动保存',async({page,request})=>{
+  const {open,button,field,cycle}=await setup(page,request,'重读参数')
+  const path='/api/cycles/'+cycle.id+'/rules'
+  await open()
+  await page.route('**'+path,r=>r.fulfill({status:503,json:{detail:'暂时不可用'}}),{times:1})
+  await button('设置').click()
+  await field('正在查看').selectOption(cycle.id)
+  await button('重读本周期').click()
+  await field('袖气').fill('0')
+  const original=await (await request.get(path)).json()
+  original.rules.sleeve=11
+  expect((await request.put(path,{data:{rules:original.rules,version:original.version}})).ok()).toBeTruthy()
+  await button('保存体质与增益').click()
+  await expect(page.getByText('袖气 11 → 0')).toBeVisible()
+  await button('保留草稿，核对后再保存').click()
+  expect((await (await request.get(path)).json()).rules.sleeve).toBe(11)
+  const saved=page.waitForResponse(r=>r.url().endsWith(path)&&r.request().method()==='PUT')
+  await button('保存体质与增益').click()
+  expect((await saved).ok()).toBeTruthy()
+  await expect(button('保存体质与增益')).toBeDisabled()
+  expect((await (await request.get(path)).json()).rules.sleeve).toBe(0)
+})

@@ -44,9 +44,12 @@ def test_cache_only_no_business_write_or_backup(client,setup,online,monkeypatch)
     assert data['saveable']==12 and data['changed']==[]
     assert client.get('/api/library').json()['data']==[]
     body=dict(token=data['token'],request_id=str(uuid4()),cache_only=True)
-    for expected in [12,0]:
+    for expected in [12,12]:
         assert client.post(outfit(setup)+'/apply',json=body).json()==dict(changed=False,saved=expected)
-    assert original==export(client)['tables']
+    after=export(client)['tables']
+    assert len(after.pop('creation_receipts'))==len(original.pop('creation_receipts'))+1
+    assert original==after
+    assert client.get('/api/receipts/'+body['request_id']).json()['status']=='saved'
     assert backups==client.get('/api/data/backups').json()
     for net in [False,True]:
         v=preview(setup,dict(whole(setup,1),online=net))
@@ -55,6 +58,9 @@ def test_cache_only_no_business_write_or_backup(client,setup,online,monkeypatch)
     changed=whole(setup,1)
     changed['items'][0]['nStrengthLevel']=3
     assert not preview(setup,dict(changed,online=True))['requests']
+    assert client.delete('/api/library/all').is_success
+    assert client.post(outfit(setup)+'/apply',json=body).json()==dict(changed=False,saved=12)
+    assert not client.get('/api/library').json()['data']
 
 
 def test_partial_cache_and_repair(client,setup,online):
@@ -174,3 +180,12 @@ def test_refresh_only_updates_library(client,setup,online,monkeypatch):
     assert export(client)['tables']==doc
     v=preview(setup,whole(setup,1))
     assert v['changed']==['hat'] and v['cells']['hat']['equipment']['name']=='已更新'
+
+
+def test_refresh_feedback_and_changed_identity(client,setup,online,monkeypatch):
+    save(setup,preview(setup,dict(whole(setup),online=True)))
+    body=dict(version=1,cycle=setup['cycle']['id'],online=True,refresh='hat',force_item=True,expected_item=104)
+    assert preview(setup,body)['refresh_note']=='联网核实未变化'
+    monkeypatch.setattr(catalog,'lookup',lambda q,r:[])
+    assert '沿用原资料' in preview(setup,body)['refresh_note']
+    assert client.post(outfit(setup)+'/preview',json=dict(body,expected_item=999)).status_code==409

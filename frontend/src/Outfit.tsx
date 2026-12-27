@@ -15,8 +15,8 @@ type Cells=Record<string,{
   holes:string[]|null;conflicts:string[];fix:Fix;raw:import('./mingyi').Item;enchant?:string;rainbow?:string
 }>
 type Summary={equipment_total:N;regular:N;naked:N;missing:string[];known_subtotal:number;rules:Rules;version:number;updated:string;imported:boolean;canUndo:boolean;undoInfo?:{first:boolean;slots:string[]}}
-type Preview=Summary & {cells:Cells;token:string;warnings:string[];hits:number;enabled:boolean;matching:boolean;requests:number;lookups:number;unresolved:number;shared:number;cooling:number;saveable:number;changed:string[];replaced:boolean}
-type Props={editCandidate?:(item:import('./types').InventoryItem)=>void;data:Data;character:Character;run:Run;pending:boolean;close:()=>void;cancel?:()=>void;dirty:(v:boolean)=>void;mode:string}
+type Preview=Summary & {refresh_note?:string;cells:Cells;token:string;warnings:string[];hits:number;enabled:boolean;matching:boolean;requests:number;lookups:number;unresolved:number;shared:number;cooling:number;saveable:number;changed:string[];replaced:boolean}
+type Props={returning?:string;editCandidate?:(item:import('./types').InventoryItem)=>void;data:Data;character:Character;run:Run;pending:boolean;close:()=>void;cancel?:()=>void;dirty:(v:boolean)=>void;mode:string}
 
 const labels=['宴席','小药一','小药二']
 const msg=(x:unknown)=>x instanceof Error?x.message:String(x)
@@ -84,13 +84,13 @@ function Fields({cell:c,v,set}:{cell:Cells[string];v:Fix;set:(v:Fix)=>void}){
  </div>
 }
 
-export function Outfit({editCandidate,data,character,run,pending,close,cancel,dirty,mode}:Props){
+export function Outfit({returning,editCandidate,data,character,run,pending,close,cancel,dirty,mode}:Props){
  const id=character.id, base='/accounts/'+data.accountId+'/characters/'+id+'/outfit/'
  const summary=data.matrix!.growth[id] as unknown as Summary
  const [code,setCode]=useState(''), [result,setResult]=useState<Preview|null>(null)
  const [online,setOnline]=useState(false),[enabled,setEnabled]=useState(false)
  const [busy,setBusy]=useState(false),[err,setErr]=useState(''),[all,setAll]=useState(mode!=='import')
- const [focus,setFocus]=useState(mode),[fixes,setFixes]=useState<Record<string,Fix>>({})
+ const [focus,setFocus]=useState(returning?"pendant":mode),[fixes,setFixes]=useState<Record<string,Fix>>({})
  const [stale,setStale]=useState(false)
  const [expired,expire]=useState(false)
  const [review,reviewNote]=useState('')
@@ -108,6 +108,7 @@ export function Outfit({editCandidate,data,character,run,pending,close,cancel,di
  useEffect(()=>{
    if(!modifying&&ready&&mode!=='detail')detailsRef.current?.scrollIntoView({block:'nearest'})
  },[ready,mode,modifying])
+ const source=useRef<{refresh?:string;online:boolean;force_item:boolean;expected_item?:number}>({online:false,force_item:false})
  const intent=useRef(requestId())
  const cells=result?.cells??data.matrix!.cells[id] as unknown as Cells
  useEffect(()=>{let ok=true;api<{enabled:boolean}>('/catalog/status').then(x=>{
@@ -126,7 +127,9 @@ export function Outfit({editCandidate,data,character,run,pending,close,cancel,di
     items=parsed.items.map(({nPos,dwTabType,dwTabIndex,dwTabSubIndex,nStrengthLevel,nMaxStrengthLevel,dwPermanentEnchantID,dwTemporaryEnchantID,dwItemFEAEnchantID,aDiamondEnchant})=>({nPos,dwTabType,dwTabIndex,dwTabSubIndex,nStrengthLevel,nMaxStrengthLevel,dwPermanentEnchantID,dwTemporaryEnchantID,dwItemFEAEnchantID,aDiamondEnchant}))
    }
    if(turn!==seq.current)return
-   const out=await api<Preview>(base+'preview','POST',{items,refresh,force_item:force,version:summary.version,cycle:data.cycleId,online:net})
+   const query={refresh,force_item:force,online:net,expected_item:refresh&&refresh!=='all'?cells[refresh]?.raw.dwTabIndex:undefined}
+   const out=await api<Preview>(base+'preview','POST',{items,...query,version:summary.version,cycle:data.cycleId})
+   if(turn===seq.current)source.current=query
    if(turn===seq.current){setResult(out);setFixes({});setAll(!modifying&&mode==='detail')}
   }catch(e){if(turn===seq.current)setErr(msg(e)+(Object.keys(fixes).length?'。原预览与未保存输入仍保留。':''))}
   finally{if(turn===seq.current)setBusy(false)}
@@ -160,13 +163,15 @@ export function Outfit({editCandidate,data,character,run,pending,close,cancel,di
  async function rePreview(){
   if(!result||busy||pending)return
   if(previewTarget.cycle!==target.cycle&&!confirm('周期已由「'+previewTarget.name+'」切换为「'+target.name+'」，按新周期重新预览？不会直接保存。'))return
+  const query=source.current
+  if(query.online&&query.refresh&&!confirm('按原范围重新核对，可能再次联网。继续？'))return
   const turn=++seq.current
   setBusy(true);setErr('')
   try{
    const items=modifying?Object.values(result.cells).map(cell=>cell.raw):undefined
    let next:Preview|undefined
    const ok=await run(async()=>{
-    next=await api<Preview>(base+'preview','POST',{items,version:summary.version,cycle:data.cycleId,online:modifying&&online})
+    next=await api<Preview>(base+'preview','POST',{items,...query,version:summary.version,cycle:data.cycleId})
    },'',undefined,false)
    if(!ok||!next||turn!==seq.current)return
    const kept:Record<string,Fix>={}
@@ -252,6 +257,7 @@ export function Outfit({editCandidate,data,character,run,pending,close,cancel,di
  {busy&&<p role="status">正在匹配装备与附加资料…</p>}
  {err&&<p role="alert" className="error message">{err}</p>}
  {result&&<>
+ {result.refresh_note&&<p role="status">{result.refresh_note}</p>}
  {result.warnings.length>0&&<div className="error">{result.warnings.join(' · ')}</div>}
  {oldPreview?<div className="replacement-note" role="alert">原预览已失效{previewTarget.version!==target.version&&' · 穿戴快照已更新'}{previewTarget.cycle!==target.cycle&&' · 当前周期 '+cycleName}，手填已保留。
  <button disabled={busy||pending} onClick={()=>void rePreview()}>重新预览</button></div>:
@@ -290,7 +296,7 @@ export function Outfit({editCandidate,data,character,run,pending,close,cancel,di
       {data.workspace.cycles.map(x=><option key={x.id} value={x.id}>{x.name}{x.id===data.cycleId?'（本期）':''}</option>)}</select></label>
      <label className="check"><input type="checkbox" checked={!!f.special} onChange={e=>update(k,{...f,special:e.target.checked||undefined})}/>特殊附魔不可沿用</label>
     </div>}
-    {k==='pendant'&&c.equipment&&!modifying&&<PendantCompare edit={pending||busy||oldPreview||stale||changed.length?undefined:editCandidate} key={JSON.stringify([data.cycleId,c.equipment])} data={data} now={c.equipment as import('./types').Template}/>}
+    {k==='pendant'&&c.equipment&&!modifying&&(busy||oldPreview||stale?<small role="status">待重新核对后显示腰坠比较</small>:<PendantCompare returning={returning} edit={pending||changed.length?undefined:editCandidate} key={JSON.stringify([data.cycleId,c.equipment])} data={data} now={c.equipment as import('./types').Template}/>)}
     <Fields cell={c} v={f} set={v=>update(k,v)}/>
     <small>仅在自动识别不完整时补值。精炼填括号内的体质增量，留空恢复自动。手填项优先，仅对本件生效。</small>
    </div>
@@ -309,9 +315,13 @@ const sample=[18,96,100,45,143,126,162]
 export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string;archived:boolean;run:Run;dirty:(v:boolean)=>void}){
  const [r,set]=useState<Rules>(),[version,ver]=useState(0),[error,errorSet]=useState('')
  const [saved,remember]=useState<Rules>(),[replace,allow]=useState<number[]>([])
+ const [retry,retryRead]=useState(0)
+ const [latest,review]=useState<{rules:Rules;version:number}>()
+ const [conflict,flag]=useState(false)
  const path='/cycles/'+id+'/rules'
- useEffect(()=>{let active=true;api<{rules:Rules;version:number}>(path).then(x=>{if(active){set(x.rules);remember(x.rules);ver(x.version)}}).catch(e=>{if(active)errorSet(msg(e))});return()=>{active=false}},[id])
- if(!r)return <p>{error||'读取中…'}</p>
+ useEffect(()=>{let active=true;api<{rules:Rules;version:number}>(path).then(x=>{if(active){errorSet('');if(conflict)review(x);else{set(x.rules);remember(x.rules);ver(x.version)}}}).catch(e=>{if(active)errorSet(msg(e))});return()=>{active=false}},[id,retry])
+ const reload=<button type="button" onClick={()=>{errorSet('');retryRead(n=>n+1)}}>重读本周期</button>
+ if(!r)return <p>{error||'读取中…'}{error&&reload}</p>
  const changed=JSON.stringify(saved)!==JSON.stringify(r)
  function patch(data:Partial<Rules>){
   const next={...r!,...data}
@@ -322,8 +332,21 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
  const missing=['袖气',...labels].filter((_,i)=>amounts[i]==null)
  return <form className="buff-form" onSubmit={e=>{
    e.preventDefault()
-   if(changed&&!archived)void run(()=>api(path,'PUT',{version,rules:r}),'周期体质规则已更新',()=>{ver(version+1);remember(r);dirty(false);allow([])})
+   if(changed&&!archived&&!conflict)void run(async()=>{
+     try{await api(path,'PUT',{version,rules:r})}
+     catch(e){if(e instanceof ApiError&&e.status===409){flag(true);retryRead(n=>n+1)}throw e}
+   },'周期体质规则已更新',()=>{ver(version+1);remember(r);dirty(false);allow([])})
  }}>
+ {conflict&&<div className="replacement-note" role="alert">周期参数已变化，草稿保留。{error}{reload}
+ {latest&&<>
+   <p>最新值 → 草稿</p>
+   {[...basicNames,...labels.map(x=>'紫色'+x),...labels.map(x=>'金色'+x),...labels.map(x=>x+'品质')].map((title,i)=>{
+     const field=(v:Rules)=>[v.initial,v.step,v.cap,v.sleeve,...v.purple,...v.gold,...v.use.map(x=>x?'金色':'紫色')][i]??'未知'
+     return field(r)!==field(latest.rules)&&<div key={title}>{title} {field(latest.rules)} → {field(r)}</div>
+   })}
+   <button type="button" onClick={()=>{set(latest.rules);remember(latest.rules);ver(latest.version);flag(false);review(undefined);dirty(false);allow([])}}>采用最新</button>
+   <button type="button" onClick={()=>{remember(latest.rules);ver(latest.version);flag(false);review(undefined);dirty(JSON.stringify(latest.rules)!==JSON.stringify(r));allow([])}}>保留草稿，核对后再保存</button>
+ </>}</div>}
  {!archived&&<details className="reference"><summary>参考值</summary>
   <p>洛阳之战实测样本，仅补空白。其他周期请先核实，勾选才替换已有值。</p>
   {[...basicNames,...labels.map(x=>'紫色'+x)].map((label,i)=>
@@ -359,7 +382,7 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
   <span>袖气 {amounts.join(' ＋ ')}</span><strong>+{(amounts as number[]).reduce((a,b)=>a+b,0)}</strong></>}</div>
  <div className="form-foot"><small>{name} · {archived?'归档只读':changed?'未保存':'全部角色共用'}</small>
  {!archived&&<><button type="button" disabled={!changed} onClick={()=>{set(saved);dirty(false);allow([])}}>取消</button>
- <button disabled={!changed} className="primary">保存体质与增益</button></>}</div>
+ <button disabled={!changed||conflict} className="primary">保存体质与增益</button></>}</div>
  </form>
 }
 

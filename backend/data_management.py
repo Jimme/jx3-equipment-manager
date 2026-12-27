@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import StreamingResponse, Response
 from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -388,11 +388,32 @@ def make_data_router(engine, read_database):
     @router.post('/backups', status_code=201)
     def create_backup():
         result = safe_backup('backup')
-        return {'name': result.name}
+        info=result.stat()
+        return {'name': result.name, 'revision':revision(info), 'size':info.st_size,
+                'created_at':datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()}
 
     @router.get('/backups/{filename}')
-    def download_backup(filename: str):
-        return FileResponse(backup_path(filename), media_type='application/vnd.sqlite3', filename=filename, headers={'Cache-Control': 'no-store'})
+    def download_backup(filename: str, expected: str | None = None):
+        path=backup_path(filename)
+        try:
+            file=path.open('rb')
+        except FileNotFoundError:
+            raise HTTPException(404,'备份不存在')
+        try:
+            info=os.fstat(file.fileno())
+            if expected is not None:
+                verify_file(info,expected)
+        except Exception:
+            file.close()
+            raise
+
+        def chunks():
+            with file:
+                while chunk:=file.read(256*1024):
+                    yield chunk
+        return StreamingResponse(chunks(),media_type='application/vnd.sqlite3',headers={
+            'Cache-Control':'no-store','Content-Length':str(info.st_size),
+            'Content-Disposition':f'attachment; filename="{filename}"'})
 
     @router.delete('/backups/{filename}')
     def delete_backup(filename: str, expected: str = ""):
