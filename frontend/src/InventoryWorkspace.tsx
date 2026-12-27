@@ -44,6 +44,10 @@ function stockFor(rows:InventoryItem[],item:InventoryItem){
 export function stockChange(count:number,item:InventoryItem,n=item.quantity){
   return '仓库 '+count+' + '+n+' → '+(count+n)
 }
+function extraInfo(item:InventoryItem){
+  return [choiceSummary(item.choices,item.equipment.equipment_type==='weapon'),item.equipment.note].filter(Boolean).join(' · ')
+}
+
 function attributes({equipment:e}:InventoryItem, detailed=true){
   const hole=e.equipment_type==='ring'?'不适用':e.has_constitution_socket==null?'未知':e.has_constitution_socket?'有':'无'
   const f=parseFacts(e)
@@ -56,7 +60,7 @@ function attributes({equipment:e}:InventoryItem, detailed=true){
 export function quickTransferDrop(item: InventoryItem, run: Run, warehouse:InventoryItem[], close?: () => void, quantity = item.quantity) {
   let explained = false;
   try { explained = localStorage.getItem('jx3-drop-transfer-explained') === 'yes'; } catch { /* Optional storage. */ }
-  if (!explained && !window.confirm(`一键入库表示确认已获得且仍可共享。本次转入「${item.label}」${item.equipment.pendant?attributes(item):''}共 ${quantity} 件，剩余 ${item.quantity-quantity} 件。${stockChange(stockFor(warehouse,item)?.quantity??0,item,quantity)}。确认入库？`)) return;
+  if (!explained && !window.confirm(`一键入库表示确认已获得且仍可共享。本次转入「${item.label}」${item.equipment.pendant?attributes(item):''} ${extraInfo(item)} 共 ${quantity} 件，剩余 ${item.quantity-quantity} 件。${stockChange(stockFor(warehouse,item)?.quantity??0,item,quantity)}。确认入库？`)) return;
   try { localStorage.setItem('jx3-drop-transfer-explained', 'yes'); } catch { /* Explain again without storage. */ }
   void guardQuantities(run,'drops',[item])(() => transfer(`/accounts/${item.account_id}/drops/${item.id}/transfer`, {
     request_id: newRequestId(), expected_version: item.version, expected_stock:stockFor(warehouse,item), quantity,
@@ -145,7 +149,6 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   const visibleKey=(row:InventoryItem)=>JSON.stringify([row.equipment.equipment_type,row.equipment.actual_grade,row.equipment.name,row.equipment.cycle_origin_id,attributes(row,false)])
   const ambiguous=new Set<string>(),seen=new Set<string>()
   for(const row of items){
-    if(row.equipment.equipment_type!=='pendant')continue
     const key=visibleKey(row)
     if(seen.has(key))ambiguous.add(key)
     seen.add(key)
@@ -260,7 +263,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
           <button className="primary" disabled={pending || !chosenDrops.length || dropsNeedReview} onClick={() => {
             const chosen = chosenDrops;
             const quantity = chosen.reduce((sum, item) => sum + item.quantity, 0);
-            if (!window.confirm(`确认已获得并入库所选 ${chosen.length} 种配置，共 ${quantity} 件？\n${chosen.map(item => `${equipmentName(data,item.equipment.equipment_type)} · ${item.label} ${item.equipment.name} · ${data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name} · ${attributes(item)} · ${item.equipment.note} ×${item.quantity}，${stockChange(stocks.get(item.config_id)??0,item)}，${choiceSummary(item.choices, item.equipment.equipment_type === 'weapon')}`).join('\n')}\n其他及隐藏掉落不变；任一冲突整批不保存。`)) return;
+            if (!window.confirm(`确认已获得并入库所选 ${chosen.length} 种配置，共 ${quantity} 件？\n${chosen.map(item => `${equipmentName(data,item.equipment.equipment_type)} · ${item.label} ${item.equipment.name} · ${data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name} · ${attributes(item)} · ${extraInfo(item)} ×${item.quantity}，${stockChange(stocks.get(item.config_id)??0,item)}`).join('\n')}\n其他及隐藏掉落不变；任一冲突整批不保存。`)) return;
             void guardQuantities(run,'drops',chosen)(() => transfer(`${path}/drops/batch-transfer`, { request_id: newRequestId(), rows: chosen.map(i=>({id:i.id,expected_version:i.version,expected_stock:stockFor(daily.warehouse,i)})) },chosen,quantity), '所选掉落已整批入库', () => setSelectedDrops({}));
           }}>所选一键入库 · {Object.keys(selectedDrops).length} 项</button></>}
           {dropsNeedReview && <><span role="status" className="error">{changedDrops.length > 0 && `${changedDrops.length} 项已变化。 `}{missingDrops > 0 && `${missingDrops} 项已移除。 `}请核对当前件数。</span>
@@ -270,7 +273,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         {items.length === 0 ? <p className="small-empty">{tab === 'warehouse' ? '共享仓库还没有库存。' : '本次还没有记录掉落。'}</p> : <div className="daily-table-scroll"><table className="daily-table stock-detail"><thead><tr>{tab==='drops'&&<th>选择</th>}<th>部位</th><th>品级</th><th>配置</th><th>数量</th><th>操作</th></tr></thead><tbody>{items.map(item => <Fragment key={item.id}><tr>
           {tab==='drops'&&<td><label className="check"><input type="checkbox" aria-label={`选择掉落${item.label} ${item.equipment.actual_grade}品`} checked={item.id in selectedDrops} onChange={e => setSelectedDrops(old => { const next = { ...old }; if (e.target.checked) next[item.id] = item.version; else delete next[item.id]; return next; })}/></label></td>}
           <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}</strong></td>
-          <td>{item.equipment.name} {attributes(item,ambiguous.has(visibleKey(item)))} {item.equipment.cycle_origin_id!==data.cycleId&&<small>{data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name}</small>}
+          <td>{item.equipment.name} {attributes(item,ambiguous.has(visibleKey(item)))} {ambiguous.has(visibleKey(item))&&<small>{extraInfo(item)}</small>} {item.equipment.cycle_origin_id!==data.cycleId&&<small>{data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name}</small>}
             {tab === 'drops' && item.id in selectedDrops && item.version !== selectedDrops[item.id] && <span className="error"> · 已变化</span>}
              {(item.equipment.pendant||item.equipment.note||choiceSummary(item.choices,item.equipment.equipment_type==='weapon'))&&<details className="item-details"><summary>详情</summary><p>{item.equipment.pendant&&attributes(item)} {choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note}</p></details>}
           </td>
@@ -430,7 +433,7 @@ function DropTransfer({ data, item, requestId, run, pending, close, savedClose, 
     }, '', undefined, false)}>读取最新记录核对</button>
     {latest && <p className="replacement-note">最新掉落 {latest.label} · {attributes(latest)} × {latest.quantity} 件，仓库 {fresh?.quantity??0} 件；转入数量输入仍保留。
       <button type="button" onClick={() => { setBaseline(latest); setStock(fresh); setConflict(false); setLatest(null); }}>保留输入并采用最新版本</button></p>}
-    <p className="hint">{data.matrix!.account.name} · {equipmentName(data, baseline.equipment.equipment_type)} · {baseline.label} · {attributes(baseline)}，本次记录 {baseline.quantity} 件。</p>
+    <p className="hint">{data.matrix!.account.name} · {equipmentName(data, baseline.equipment.equipment_type)} · {baseline.label} · {attributes(baseline)} {extraInfo(baseline)}，本次记录 {baseline.quantity} 件。</p>
     {Number.isInteger(amount)&&amount>0&&amount<=baseline.quantity&&<p className="transfer-preview">掉落 {baseline.quantity} → {baseline.quantity-amount}　共享仓库 {inStock} → {inStock+amount}</p>}
     <label>实际获得的数量<input aria-label="实际获得的数量" required type="number" min="1" max={baseline.quantity} value={quantity} onChange={e => setQuantity(e.target.value)}/></label>
     <div className="dialog-actions"><button type="button" onClick={close}>取消</button><button aria-label="确认转入" disabled={!!latest||conflict} className="primary">确认转入 {quantity} 件</button></div>

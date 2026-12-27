@@ -41,6 +41,7 @@ test('清单按角色统计，桌面和手机按钮无溢出，撤销排除',asy
  await d.locator('.wish-row label.check input').first().check()
  await d.getByRole('button',{name:'展开全文'}).click()
  await expect(d.locator('textarea')).toHaveClass(/full-share/)
+ await expect.poll(()=>d.locator('textarea').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1)
  await d.getByRole('button',{name:'收起全文'}).click()
  const expandStart=await clock()
  await d.getByText(/核对抵扣与临时排除/).click()

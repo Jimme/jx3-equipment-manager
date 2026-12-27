@@ -48,8 +48,41 @@ function Totals({old,result:s}:{old?:Summary;result:Preview}){
  {(s.rules.initial==null||!s.rules.step||!s.rules.cap||s.regular==null&&s.naked!=null)&&' · 请在设置 → 体质与增益补充参数'}
  </small></div>
 }
+type Difference={name:string;before:unknown;latest:unknown;local:unknown;useLatest:()=>void}
+async function reconcile(rows:Difference[]){
+ if(!rows.length)return true
+ return new Promise<boolean>(resolve=>{
+  const box=document.createElement('dialog')
+  box.className='confirm-risk merge-review'
+  box.setAttribute('aria-label','核对双方修改')
+  const title=document.createElement('h3')
+  title.textContent='核对双方修改 · '+rows.length+' 项'
+  box.append(title)
+  const selections=rows.map(row=>{
+   const label=document.createElement('label')
+   label.textContent=row.name+' · 原值 '+row.before
+   const choice=document.createElement('select')
+   choice.add(new Option('草稿 · '+row.local,'local'))
+   choice.add(new Option('最新 · '+row.latest,'remote'))
+   label.append(choice);box.append(label)
+   return choice
+  })
+  for(const text of ['取消核对','应用选择并核对']){
+   const button=document.createElement('button')
+   button.textContent=text;button.type='button';button.onclick=()=>box.close(text)
+   box.append(button)
+  }
+  box.onclose=()=>{
+   const accept=box.returnValue==='应用选择并核对'
+   if(accept)selections.forEach((c,i)=>{if(c.value==='remote')rows[i].useLatest()})
+   box.remove();resolve(accept)
+  }
+  document.body.append(box);box.showModal()
+ })
+}
+const invalidNumber=(v?:N)=>v!=null&&(!Number.isInteger(v)||v<0||v>2147483647)
 function NumberField({name,v,change,min=0}:{name:string;v?:N;change:(v:N)=>void;min?:number}){
- return <label>{name}<input type="number" min={min} max={2147483647} value={v??''} placeholder="未知" onChange={e=>change(e.target.value===''?null:Number(e.target.value))}/></label>
+ return <label>{name}<input data-field={name} aria-invalid={invalidNumber(v)} type="number" min={min} max={2147483647} value={v??''} placeholder="未知" onChange={e=>change(e.target.value===''?null:Number(e.target.value))}/>{invalidNumber(v)&&<small className="error">{name}须为 0 至 2147483647 的整数</small>}</label>
 }
 function SelectBuffs({r,change}:{r:Rules;change:(v:boolean[])=>void}){
  return <div className="out-fields"><span>袖气 {show(r.sleeve)}</span>{labels.map((name,i)=><label key={i}>{name}
@@ -109,6 +142,15 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
    if(!modifying&&ready&&mode!=='detail')detailsRef.current?.scrollIntoView({block:'nearest'})
  },[ready,mode,modifying])
  const originalFix=useRef<Record<string,Fix>>({})
+ const modified=Object.entries(fixes).some(([slot,v])=>{
+   const start=originalFix.current[slot]??{}
+   return (Object.keys({...start,...v}) as (keyof Fix)[]).some(k=>(start[k]??null)!==(v[k]??null))
+ })
+ const invalid=data.workspace.slots.find(({key})=>{
+   const f=fixes[key]
+   return f&&[f.base,f.refine,f.enchant].some(invalidNumber)
+ })
+ const [checking,checkStatus]=useState(true)
  const [statusFailed,failStatus]=useState(false)
  const [statusRetry,retryStatus]=useState(0)
  useEffect(()=>{
@@ -123,9 +165,9 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
  const source=useRef<{refresh?:string;online:boolean;force_item:boolean;expected_item?:number}>({online:false,force_item:false})
  const intent=useRef(requestId())
  const cells=result?.cells??data.matrix!.cells[id] as unknown as Cells
- useEffect(()=>{let ok=true;api<{enabled:boolean}>('/catalog/status').then(x=>{
+ useEffect(()=>{let ok=true;checkStatus(true);api<{enabled:boolean}>('/catalog/status').then(x=>{
    if(ok){failStatus(false);setEnabled(x.enabled);try{setOnline(x.enabled&&localStorage.getItem('jx3-online26')!=='off')}catch{setOnline(false)}}
- }).catch(()=>{if(ok)failStatus(true)});return()=>{ok=false}},[statusRetry])
+ }).catch(()=>{if(ok){failStatus(true);setEnabled(false);setOnline(false)}}).finally(()=>{if(ok)checkStatus(false)});return()=>{ok=false}},[statusRetry])
  useEffect(()=>()=>{seq.current++},[])
  useLayoutEffect(()=>dirty((!!code&&!result)||!!result?.changed.length||stale),[code,fixes,result,stale])
  async function prepare(text?:string,refresh?:string,net=online,force=false){
@@ -144,12 +186,12 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
    const out=await api<Preview>(base+'preview','POST',{items,...query,version:summary.version,cycle:data.cycleId})
    if(turn===seq.current){source.current=query;lastMissing.current=undefined;setLocated(false);originalFix.current=Object.fromEntries(Object.entries(out.cells).map(([k,c])=>[k,c.fix]))}
    if(turn===seq.current){setResult(out);setFixes({});setAll(!modifying&&mode==='detail')}
-  }catch(e){if(turn===seq.current)setErr(msg(e)+(Object.keys(fixes).length?'。原预览与未保存输入仍保留。':''))}
+  }catch(e){if(turn===seq.current)setErr(msg(e)+(modified?'。原预览与未保存输入仍保留。':''))}
   finally{if(turn===seq.current)setBusy(false)}
  }
  useEffect(()=>{if(!modifying&&summary.imported)void prepare(undefined,undefined,false)},[])
  function paste(text:string){
-  if(Object.keys(fixes).length&&!confirm('换码将放弃当前补值，继续？'))return
+  if(modified&&!confirm('换码将放弃当前补值，继续？'))return
   pin(target);expire(false);reviewNote('');setStale(false);setCode(text);setFixes({});setErr('');seq.current++;setResult(null);setBusy(false)
   if(text.trim()&&!text.includes('\\_'))void prepare(text)
  }
@@ -157,7 +199,7 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
   setFixes(old=>({...old,[slot]:v}));setStale(true);setErr('');intent.current=requestId()
  }
  useEffect(()=>{
-  if(!stale||!result||oldPreview)return
+  if(!stale||!result||oldPreview||invalid)return
   const turn=++seq.current
   const timer=setTimeout(async()=>{
    try{
@@ -165,7 +207,11 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
     if(seq.current===turn){setResult(out);setStale(false)}
     }catch(e){
     if(seq.current!==turn)return
-    if(e instanceof ApiError&&e.status===409){
+    if(e instanceof ApiError&&e.status===422){
+     setErr('补值不符合要求，请检查部位、孔序和体质数值')
+    }else if(e instanceof ApiError&&e.status===409&&/未精炼时增量|孔序无效|无永久附魔|仅腰坠可填|无效的所属周期|部位无效/.test(e.message)){
+     setErr('请修正补值 · '+e.message)
+    }else if(e instanceof ApiError&&e.status===409){
      expire(true)
      void run(async()=>{throw e})
     }else setErr(msg(e))
@@ -173,11 +219,11 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
   },220)
   return()=>{clearTimeout(timer);seq.current++}
  },[fixes,stale,result,retry,oldPreview])
- async function rePreview(){
+ async function rePreview(requery=false){
   if(!result||busy||pending)return
   if(previewTarget.cycle!==target.cycle&&!confirm('周期已由「'+previewTarget.name+'」切换为「'+target.name+'」，按新周期重新预览？不会直接保存。'))return
-  const query=source.current
-  const reuse=query.online?result.token:undefined
+  const query=requery?{...source.current,online}:source.current
+  const reuse=query.online&&!requery?result.token:undefined
   const turn=++seq.current
   setBusy(true);setErr('')
   try{
@@ -193,6 +239,7 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
     }
    },'',undefined,false)
    if(!ok||!next||turn!==seq.current)return
+   const differences:Difference[]=[]
    const kept:Record<string,Fix>={}
    const removed:string[]=[]
    for(const [slot,fix] of Object.entries(fixes)){
@@ -201,16 +248,25 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
      const merged={...latest}
      const labels:Record<keyof Fix,string>={base:'基础体质',refine:'精炼',quality:'品质',enchant:'附魔',hole:'孔序',special:'特殊附魔',origin:'周期'}
      for(const key of Object.keys(labels) as (keyof Fix)[]){
-       if(start[key]===fix[key])continue
-       const display=(v:Fix)=>key==='origin'?data.workspace.cycles.find(x=>x.id===v.origin)?.name??'自动':String(v[key]??'自动')
-       if(start[key]!==latest[key]&&fix[key]!==latest[key]&&!confirm((titles.find(x=>x.key===slot)?.name??slot)+' · '+labels[key]+' 已变化。确定使用草稿 '+display(fix)+'，取消采用最新 '+display(latest)))continue
+       if((start[key]??null)===(fix[key]??null))continue
+       const display=(v:Fix)=>{
+         const value=v[key]
+         if(value==null)return '自动'
+         if(key==='origin')return data.workspace.cycles.find(x=>x.id===v.origin)?.name??'未知周期'
+         if(key==='hole')return value==='yes'?'有孔':value==='no'?'无孔':'第 '+value+' 孔'
+         return value==='orange'?'橙色':value==='normal'?'普通':value===true?'不可沿用':String(value)
+       }
+       if((start[key]??null)!==(latest[key]??null)&&(fix[key]??null)!==(latest[key]??null))
+         differences.push({name:(titles.find(x=>x.key===slot)?.name??slot)+' · '+labels[key],before:display(start),local:display(fix),latest:display(latest),useLatest:()=>Object.assign(merged,{[key]:latest[key]})})
        Object.assign(merged,{[key]:fix[key]})
      }
      kept[slot]=merged
     }
     else removed.push(data.workspace.slots.find(x=>x.key===slot)?.name??slot)
    }
+   if(!await reconcile(differences)||turn!==seq.current)return
    if(removed.length&&!confirm(removed.join('、')+'装备已变化，无法沿用手填。放弃这些部位的输入并继续？'))return
+   source.current=query
    reviewNote('已重新预览，保留 '+Object.keys(kept).length+' 件原装备的手填，请核对后再确认。')
    intent.current=requestId()
    originalFix.current=Object.fromEntries(Object.entries(next.cells).map(([k,c])=>[k,c.fix]))
@@ -254,11 +310,11 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
    if(!detail)return
    detail.open=true
    detail.scrollIntoView({block:'nearest'});
-   const inputs=detail.querySelectorAll<HTMLInputElement>('.out-fields input')
+   const input=(name:string)=>detail.querySelector<HTMLInputElement>('.out-fields [data-field="'+name+'"]')
    const v=cells[slot].values
-   const field=v.基础==null?inputs[0]:v.精炼==null?inputs[1]:v.附魔==null?inputs[2]:
-     v.体质孔==null?detail.querySelector<HTMLButtonElement>('.socket-options button'):
-     reviewOrigin(cells[slot])?detail.querySelector<HTMLSelectElement>('.pendant-grid select'):null
+   const field=v.基础==null?input('基础体质'):v.精炼==null?input('精炼增量'):v.附魔==null?input('永久附魔体质'):
+     v.体质孔==null&&detail.querySelector('.socket-options')?detail.querySelector<HTMLButtonElement>('.socket-options button'):
+     reviewOrigin(cells[slot])?detail.querySelector<HTMLSelectElement>('.pendant-grid select'):detail.querySelector<HTMLElement>('.out-detail strong')
    ;(field??detail.querySelector('summary'))?.focus()
   })
  }
@@ -283,18 +339,19 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
  }
  return <section className="outfit">
  <div className="out-tools outfit-target"><b>{previewTarget.account} / {previewTarget.role} · {previewTarget.name}</b>
- <label className="check"><input type="checkbox" disabled={!enabled||busy||pending||!!result&&modifying} checked={online} onChange={e=>{
+ <label className="check"><input type="checkbox" disabled={!enabled||busy||pending||checking} checked={online} onChange={e=>{
    const flag=e.target.checked;setOnline(flag);try{localStorage.setItem('jx3-online26',flag?'on':'off')}catch{setErr('偏好无法保存，仅本次生效')}
- }}/> {statusFailed?'联网状态未知 · 暂用本地':enabled?'魔盒 · 仅发送装备及附加编号（可见出口 IP）':'离线 · 本地资料'}</label>
+ }}/> {checking?'读取联网状态中 · 暂用本地':statusFailed?'联网状态未知 · 暂用本地':enabled?'魔盒 · 仅发送装备及附加编号（可见出口 IP）':'离线 · 本地资料'}</label>
  {statusFailed&&<button onClick={()=>retryStatus(n=>n+1)}>重读联网状态</button>}
  {!modifying&&enabled&&<small>下次识别{scopeLabel} · {online?'缺项联网':'仅本地'}，单件联网刷新独立生效</small>}
  </div>
- {modifying?result?<div className="out-tools"><small>配装码已解析</small><button disabled={pending} onClick={()=>paste('')}>重新粘贴</button></div>:<><textarea aria-label="茗伊配装码" rows={2} value={code} maxLength={16384} disabled={pending}
+ {modifying?result?<div className="out-tools"><small>配装码已解析 · 本次{result.requests?'联网 '+result.requests+' 次':'未发起新请求'} · 本地命中 {result.hits} · 待识别 {result.unresolved}</small>
+ <small>下次识别 · {online?'缺项联网':'仅本地'}</small>{enabled&&online&&result.unresolved>0&&<button disabled={pending||busy||oldPreview||stale} onClick={()=>void rePreview(true)}>联网重查缺项</button>}<button disabled={pending} onClick={()=>paste('')}>重新粘贴</button></div>:<><textarea aria-label="茗伊配装码" rows={2} value={code} maxLength={16384} disabled={pending}
   placeholder="在茗伊装备统计核对角色与套装页，粘贴完整配装码自动预览" onChange={e=>paste(e.target.value)}/>
  {code.includes('\\_')&&<button onClick={()=>paste(code.replaceAll('\\_','_'))}>移除下划线前的聊天转义并重试</button>}
  {code&&!busy&&!result&&!code.includes('\\_')&&<button onClick={()=>void prepare(code)}>重新解析</button>}</>:
  <div className="out-tools"><span>{summary.updated?'更新于 '+new Date(summary.updated).toLocaleString():'尚未导入'}</span>
- {summary.imported&&<button disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!Object.keys(fixes).length||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,scope)}}>重新识别{scopeLabel}</button>}
+ {summary.imported&&<button disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!modified||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,scope)}}>重新识别{scopeLabel}</button>}
  {summary.canUndo&&<details data-actions><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={async()=>{if(await confirmRisk(data.matrix!.account.name+' · '+cycleName+' · 撤销 '+character.name+' 最近一次整套导入及之后的补值？'+(summary.undoInfo?.first?'首次导入将恢复为未导入。':'回到上一套，涉及 '+(summary.undoInfo?.slots.join('、')||'原穿戴')+'。')+'仓库与进度不变。'))
  void run(()=>api(base+'undo','POST',{version:summary.version,request_id:requestId()}),'已撤销整套导入',reset)}}>撤销最近导入</button></details>}</div>}
  {busy&&<p role="status">正在匹配装备与附加资料…</p>}
@@ -304,7 +361,7 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
  {result.warnings.length>0&&<div className="error">{result.warnings.join(' · ')}</div>}
  {oldPreview?<div className="replacement-note" role="alert">原预览已失效{previewTarget.version!==target.version&&' · 穿戴快照已更新'}{previewTarget.cycle!==target.cycle&&' · 当前周期 '+cycleName}，手填已保留。
  <button disabled={busy||pending} onClick={()=>void rePreview()}>重新预览</button></div>:
- stale?err?<button disabled={busy||pending} onClick={()=>{setErr('');recheck(x=>x+1)}}>重试核对补值</button>:<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
+ invalid?<p role="alert" className="error">{invalid.name} 补值有误，请修改标红数值<button onClick={()=>{const el=document.getElementById('outfit-'+invalid.key) as HTMLDetailsElement;if(el){el.open=true;el.querySelector<HTMLInputElement>('[aria-invalid=true]')?.focus()}}}>定位错误</button></p>:stale?/^(补值不符合|请修正补值)/.test(err)?null:err?<button disabled={busy||pending} onClick={()=>{setErr('');recheck(x=>x+1)}}>重试核对补值</button>:<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
  {review&&<small role="status">{review}</small>}
  {!modifying&&!oldPreview&&!stale&&<Simulation s={result}/>}
  <div className="out-tools"><span><b>{changed.length?changed.length+' 个部位变化':'整套无变化'} · 待补 {incomplete} 格{!!overlap&&' · 重合 '+overlap+' 格'}{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<details className="match-info"><summary>识别详情</summary><small>{result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 优先复用完整资料 · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small></details>}</span>
@@ -320,15 +377,15 @@ export function Outfit({returning,editCandidate,data,character,run,pending,close
   return <details id={'outfit-'+k} key={k} ref={mode===k?detailsRef:undefined} open={focus===k||undefined} className={changed.includes(k)?'is-change':''}>
    <summary><b>{name}</b><span>{summary.imported&&changed.includes(k)?data.matrix!.cells[id][k].label+' → ':''}{c.label} {c.equipment?.name||'编号 '+raw.dwTabIndex}</span>
     <small>精炼 {raw.nStrengthLevel}/{raw.nMaxStrengthLevel}</small>
-    <span>{stale&&fixes[k]?(err?'核对失败':'核对中'):c.subtotal==null?known(c.values):c.subtotal+' 体质'}</span><small>{reviewOrigin(c)?'核实品质与周期':c.conflicts.length?'补值有差异':'详情 / 补值'}</small></summary>
+    <span>{stale&&fixes[k]?(invalid?'待修正':err?'核对失败':'核对中'):c.subtotal==null?known(c.values):c.subtotal+' 体质'}</span><small>{reviewOrigin(c)?'核实品质与周期':c.conflicts.length?'补值有差异':'详情 / 补值'}</small></summary>
    <div className="out-detail" inert={oldPreview||busy||pending}>
-    <div>{stale&&fixes[k]?(err?'核对失败，输入已保留':'正在核对…'):Object.entries(c.values).filter(([x])=>x!=='五彩石'||k==='weapon').map(([x,v])=>{
+    <div>{stale&&fixes[k]?(invalid?'待修正':err?'核对失败，输入已保留':'正在核对…'):Object.entries(c.values).filter(([x])=>x!=='五彩石'||k==='weapon').map(([x,v])=>{
      const manual=({基础:f.base,精炼:f.refine,附魔:f.enchant,体质孔:f.hole} as Record<string,unknown>)[x]!=null
      return <span key={x}>{x} <b>{show(v)}</b> <small>{manual?'手填':v==null?'':'自动'}</small>　</span>
     })}</div>
     <small>#{raw.dwTabIndex}　{c.gems.map((l,i)=>'孔'+(i+1)+(c.holes?.[i]==='atVitalityBase'?' 体质':'')+' '+(l==null?'待识别':l?(raw.aDiamondEnchant[i]===6216?'七级·实测按六级':raw.aDiamondEnchant[i]===6214?'五级·效果待核实':l+'级'):'空')).join('　')}　{c.enchant|| (raw.dwPermanentEnchantID?'附魔 #'+raw.dwPermanentEnchantID:'无永久附魔')}　{c.rainbow}</small>
-    {c.conflicts.length>0&&<strong>{c.conflicts.join('；')}。保留手填，清空对应项可恢复自动值。</strong>}
-    {!modifying&&enabled&&<button type="button" disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!Object.keys(fixes).length||confirm('联网刷新将放弃本次未保存补值，继续？'))void prepare(undefined,k,true,true)}}>联网刷新{name}编号 #{raw.dwTabIndex}</button>}
+    {c.conflicts.length>0&&<strong tabIndex={-1}>{c.conflicts.join('；')}。保留手填，清空对应项可恢复自动值。</strong>}
+    {!modifying&&enabled&&<button type="button" disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!modified||confirm('联网刷新将放弃本次未保存补值，继续？'))void prepare(undefined,k,true,true)}}>联网刷新{name}编号 #{raw.dwTabIndex}</button>}
     {k==='pendant'&&<div className="pendant-grid">
      {!c.equipment?.worn?.quality&&<small>品质未识别，可刷新本件或手填。归属周期需自行核实。</small>}
     {reviewOrigin(c)&&<small role="status">比较待核实 · 请核对品质与所属周期，默认周期不作为本期橙坠依据。体质另计。</small>}
@@ -363,7 +420,7 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
  const [conflict,flag]=useState(false)
  const path='/cycles/'+id+'/rules'
  useEffect(()=>{let active=true;api<{rules:Rules;version:number}>(path).then(x=>{if(active){errorSet('');if(conflict)review(x);else{set(x.rules);remember(x.rules);ver(x.version)}}}).catch(e=>{if(active)errorSet(msg(e))});return()=>{active=false}},[id,retry])
- const reload=<button type="button" onClick={()=>{errorSet('');retryRead(n=>n+1)}}>重读本周期</button>
+ const reload=<button type="button" onClick={()=>{review(undefined);errorSet('');retryRead(n=>n+1)}}>重读本周期</button>
  if(!r)return <p>{error||'读取中…'}{error&&reload}</p>
  const changed=JSON.stringify(saved)!==JSON.stringify(r)
  function patch(data:Partial<Rules>){
@@ -372,15 +429,18 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
  }
  const flatten=(v:Rules)=>[v.initial,v.step,v.cap,v.sleeve,...v.purple,...v.gold,...v.use]
  const describe=(v:Rules,i:number)=>i>=10?(v.use[i-10]?'金色':'紫色'):flatten(v)[i]??'未知'
- function mergeDraft(){
+ async function mergeDraft(){
    if(!latest||!saved||!r)return
    const names=[...basicNames,...labels.map(x=>'紫色'+x),...labels.map(x=>'金色'+x),...labels.map(x=>x+'品质')]
    const prior=flatten(saved),remote=flatten(latest.rules)
+   const differences:Difference[]=[]
    const values=flatten(r).map((v,i)=>{
      if(prior[i]===v)return remote[i]
      if(remote[i]===prior[i]||remote[i]===v)return v
-     return confirm(names[i]+' · 确定用草稿 '+describe(r,i)+'，取消采用最新 '+describe(latest.rules,i))?v:remote[i]
+     differences.push({name:names[i],before:describe(saved,i),local:describe(r,i),latest:describe(latest.rules,i),useLatest:()=>{values[i]=remote[i]}})
+     return v
    })
+   if(!await reconcile(differences))return
    const nums=values.slice(0,10) as N[]
    const merged:Rules={initial:nums[0],step:nums[1],cap:nums[2],sleeve:nums[3],purple:nums.slice(4,7),gold:nums.slice(7),use:values.slice(10) as boolean[]}
    set(merged);remember(latest.rules);ver(latest.version);flag(false);review(undefined);dirty(JSON.stringify(merged)!==JSON.stringify(latest.rules));allow([])
@@ -400,7 +460,7 @@ export function BuffSettings({id,name,archived,run,dirty}:{id:string;name:string
    <p>最新值 → 草稿 · 未改字段自动沿用最新，双方都改时逐项选择</p>
    {[...basicNames,...labels.map(x=>'紫色'+x),...labels.map(x=>'金色'+x),...labels.map(x=>x+'品质')].map((title,i)=>{
      const field=(v:Rules)=>[v.initial,v.step,v.cap,v.sleeve,...v.purple,...v.gold,...v.use.map(x=>x?'金色':'紫色')][i]??'未知'
-     return field(r)!==field(latest.rules)&&<div key={title}>{title} {field(latest.rules)} → {field(r)}</div>
+     return saved&&field(saved)!==field(r)&&field(saved)!==field(latest.rules)&&field(r)!==field(latest.rules)&&<div key={title}>{title} {field(latest.rules)} → {field(r)}</div>
    })}
    <button type="button" onClick={()=>{set(latest.rules);remember(latest.rules);ver(latest.version);flag(false);review(undefined);dirty(false);allow([])}}>采用最新</button>
    <button type="button" onClick={mergeDraft}>保留草稿，核对后再保存</button>

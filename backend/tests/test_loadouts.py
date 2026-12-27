@@ -312,3 +312,56 @@ def test_zero_refine_and_ring_ambiguity(client,setup):
     assert '上一套' in pre['repairs'][0]
     assert '零精炼' in pre['repairs'][0]
     assert export(client)['tables']['loadouts'][0]['previous']!=rec['previous']
+
+
+def test_single_refresh_keeps_other_ring(client,setup,monkeypatch):
+    monkeypatch.setenv('JX3_CATALOG_ENABLED','1')
+    data=whole(setup)
+    data['items'][6]['dwTabIndex']=106
+    save(setup,preview(setup,data))
+    calls=[]
+    def lookup(query,response):
+        calls.append(query.kind)
+        return [dict(id=106,subtype=5,grade=90,name='样本',socket=False,green=False,holes=[],limit=6,amounts={L.VITAL:100})]
+    monkeypatch.setattr(catalog,'lookup',lookup)
+    request=dict(cycle=data['cycle'],version=1,online=True,refresh='ring1',force_item=True)
+    v=preview(setup,request)
+    assert calls==[8]
+    save(setup,v)
+    rows=json.loads(export(client)['tables']['loadouts'][0]['current'])
+    assert rows['ring1']['facts'] and not rows['ring2']['facts']
+
+
+def test_undo_invalid_previous(client,setup,tmp_path):
+    from sqlalchemy.orm import Session
+    save(setup,preview(setup,whole(setup)))
+    with Session(client.app.state.engine) as db, db.begin():
+        rec=db.get(L.Loadout,setup['character']['id'])
+        rows=json.loads(rec.current)
+        rows['hat']['fix']={'hole':'2'}
+        rec.previous=L.pack(rows)
+    before=export(client)['tables']['loadouts']
+    result=client.post(outfit(setup)+'/undo',json=dict(version=1,request_id=str(uuid4())))
+    assert result.status_code==409 and '帽子' in result.text
+    assert export(client)['tables']['loadouts']==before
+
+    with Session(client.app.state.engine) as db, db.begin():
+        rec=db.get(L.Loadout,setup['character']['id'])
+        rec.previous,rec.current=rec.current,rec.previous
+    result=client.post(outfit(setup)+'/undo',json=dict(version=1,request_id=str(uuid4())))
+    assert result.is_success
+    restored=export(client)['tables']['loadouts'][0]
+    assert restored['current']==before[0]['current'] and not restored['previous']
+    from .test_data_management import review,apply
+    doc=export(client)
+    snapshot=client.post('/api/data/backups').json()
+    raw=client.get('/api/data/backups/'+snapshot['name'],params={'expected':snapshot['revision']}).content
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    for kind in ('json','sqlite'):
+        with TestClient(create_app(tmp_path/kind)) as dest:
+            pre=review(dest,doc) if kind=='json' else dest.post('/api/data/restore-preview',content=raw).json()
+            assert not pre['repairs'] and apply(dest,pre).is_success
+            actual,=export(dest)['tables']['loadouts']
+        assert actual['version']>restored['version']
+        assert actual==dict(restored,version=actual['version'])

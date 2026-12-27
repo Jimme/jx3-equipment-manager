@@ -516,6 +516,9 @@ def create_router(engine, DB, WRITE):
             if load_allowed() and original.get(code)!=pack(resolved[code]):
                 changes[code]=resolved[code]
         rows=build(raw,old,body.cycle,resolved,errors)
+        if body.refresh in raw:
+            # A shared catalog key does not expand the requested snapshot scope.
+            rows={**old,body.refresh:rows[body.refresh]}
         if body.force_item:
             code=next(iter(needed))
             previous=old[body.refresh]['facts'].get(code)
@@ -587,6 +590,16 @@ def create_router(engine, DB, WRITE):
             return replay
         _,rec=active(db,aid,cid)
         check(rec and rec.version==body.version and rec.previous)
+        _,_,cycles=context(db)
+        repairs=[]
+        try:
+            validate_snapshots(dict(
+                characters=[dict(id=cid,name=require(db,Character,cid).name)],
+                equipment_cycles=[dict(id=k,socket_exempt_types=v) for k,v in cycles.items()],
+                buff_rules=[],loadouts=[dict(character_id=cid,current='{}',previous=rec.previous)]),repairs)
+        except (ValueError,KeyError,TypeError,HTTPException) as exc:
+            raise HTTPException(409,'上一套数据异常，未撤销。请在数据与备份中导出并预览修复。') from exc
+        check(not repairs,'、'.join(repairs)+'。未撤销，请在数据与备份中导出并预览修复。')
         backup_database(Path(engine.url.database),'before-undo-loadout')
         rec.current,rec.previous=rec.previous,''
         rec.version+=1

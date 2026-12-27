@@ -226,3 +226,11 @@ dialog.confirm-risk {width:min(440px,94vw);text-align:right;padding:18px}
  .wish .wish-all>span:first-child::before {content:'统一';font-size:13px}
  .wish .wish-bar {gap:3px}
 }
+
+.merge-review label {display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:8px 0}
+.merge-review select {max-width:100%}
+.out-fields input[aria-invalid=true] {border-color:#ae3535}
+.out-fields .error {max-width:15em}
+@media(max-width:620px){
+ .wish .share-preview textarea.full-share {max-height:none;overflow-y:hidden;resize:none}
+}

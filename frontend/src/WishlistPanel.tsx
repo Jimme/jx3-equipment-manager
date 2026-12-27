@@ -40,22 +40,17 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
       setRefs(Object.fromEntries(Object.keys(stones).map(id=>[id,refs[id]])));showReset(true)
     }
   },[stones,refs])
-  const [draft,setDraft]=useState<{id:string;value:string}>()
+  const [drafts,setDrafts]=useState<Record<string,{value:string;base:number}>>({})
   const [showFull,full]=useState(false)
   const [explanations,explain]=useState<Set<string>>(new Set())
   const [opened,setOpened]=useState(false)
   const [jump,setJump]=useState(false)
-  const [conflict,setConflict]=useState('')
+  const lastRow=useRef('')
   useEffect(()=>{
-    const sync=(event:StorageEvent)=>{
-      if(event.key!==key)return
-      const incoming=readRules(key)
-      if(draft&&JSON.stringify(saved[draft.id])!==JSON.stringify(incoming[draft.id]))setConflict(draft.id)
-      setSaved({...incoming,...Object.fromEntries(Object.entries(saved).filter(([,r])=>!valid(r)))})
-    }
+    const sync=(event:StorageEvent)=>{if(event.key===key)setSaved(readRules(key))}
     window.addEventListener('storage',sync)
     return ()=>window.removeEventListener('storage',sync)
-  },[key,draft,saved])
+  },[key])
   const reviewBox=useRef<HTMLDetailsElement>(null)
   const [stock, setStock] = useState(true);
   const [drops, setDrops] = useState(false);
@@ -66,18 +61,23 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   const [short, setShort] = useState(false);
   const [notice, setNotice] = useState<{ text: string; message: string }>();
   const preview = useRef<HTMLTextAreaElement>(null);
-  const rule = (id: string) => saved[id] ?? defaults;
+  const [partial,setPartial]=useState<Record<string,Partial<Rule>>>({})
+  const rule = (id: string) => ({...(saved[id]??defaults),...partial[id]});
   const valid = (r:Rule) => Number.isInteger(r.grade) && r.grade>0 && r.grade<=2147483647;
   const selected = people.filter(p => ids.includes(p.id));
   const absent=selected.filter(p=>!p.imported).length
   const missing = selected.filter(p => p.imported&&!valid(rule(p.id)));
-  const invalidDraft=draft&&!valid({...defaults,grade:Number(draft.value)})
-  const blocked = conflict?'另一页修改了此角色的标准，请先核对草稿':invalidDraft&&ids.includes(draft.id)?(people.find(p=>p.id===draft.id)?.name??'')+' 请填写有效品级':pending ? '正在更新…' : error || (!people.some(p=>p.imported)?'请先用茗伊码导入角色装备':!selected.length ? '请先选择角色' : absent===selected.length?'所选角色均未导入，请先导入装备':
+  const conflicts=people.filter(({id,imported})=>imported&&drafts[id]&&drafts[id].base!==rule(id).grade&&Number(drafts[id].value)!==rule(id).grade)
+  const locked=(id:string)=>conflicts.some(p=>p.id===id)
+  const conflict=conflicts.some(p=>ids.includes(p.id))
+  const draft=selected.find(p=>p.imported&&drafts[p.id]&&!valid({...defaults,grade:Number(drafts[p.id].value)}))
+  const invalidDraft=!!draft
+  const blocked = conflict?'另一页修改了此角色的标准，请先核对草稿':draft?draft.name+' 请填写有效品级':pending ? '正在更新…' : error || (!people.some(p=>p.imported)?'请先用茗伊码导入角色装备':!selected.length ? '请先选择角色' : absent===selected.length?'所选角色均未导入，请先导入装备':
     missing.length ? missing.map(p => p.name).join('、') + ' 请设置有效品级' : '');
   const { rules, needs, unknown, uncertain } = useMemo(() => {
     const rules = Object.fromEntries(selected.filter(p => !p.imported||valid(rule(p.id))).map(p => [p.id, rule(p.id)]));
     const unknown:string[]=[], uncertain=new Set<string>();return { rules, needs: requirements(data, rules, waive, unknown,uncertain), unknown,uncertain };
-  }, [data.matrix, data.workspace, data.cycleId, ids, saved, waive]);
+  }, [data.matrix, data.workspace, data.cycleId, ids, saved, partial, waive]);
   const stamps=useMemo(()=>new Map(needs.map(n=>{
     const cell=data.matrix!.cells[n.character][n.id.slice(n.character.length+1)]
     return [n.id,JSON.stringify([n.id,n.grade,n.socket,n.green,n.showSocket,waive,cell.raw,cell.equipment])]
@@ -127,6 +127,23 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     }
     return map
   },[active,matches])
+  const candidateSummary=useMemo(()=>{
+    const cache=new Map<Need,{first?:InventoryItem;stone:boolean}>()
+    return (n:Need)=>{
+      const found=cache.get(n)
+      if(found)return found
+      const match=matches.get(n.id)?.item
+      let first:InventoryItem|undefined,best=Infinity,stone=false
+      for(const item of pendants){
+        if(item===match)continue
+        const test=compare(n,item)
+        const rank=test.stone?0:test.accepted?1:2
+        if(rank<best||rank===best&&first&&item.id<first.id){first=item;best=rank}
+        if(test.stone)stone=true
+      }
+      const value={first,stone};cache.set(n,value);return value
+    }
+  },[pendants,matches,compare])
   const remaining = active.filter(n => !matches.has(n.id));
   const counts=new Map<string,number>()
   for(const n of remaining)counts.set(n.character,(counts.get(n.character)??0)+1)
@@ -135,22 +152,54 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   const empty = unknown.length?'暂无已确认缺口，仍有待核实项':matches.size?'模拟抵扣后暂无额外需求':skipped?'除手动排除的部位外，暂无其他需求':'已选角色均已满足需求';
   const text = blocked ? '' : [...notes,shareText(remaining, format, short&&format!=='合并', waive)||empty].join('\n');
 
-  function resetRules(targets:string[]) {
-    if(conflict)return
-    save(Object.fromEntries(Object.entries(saved).filter(([id])=>!targets.includes(id))));
+  useEffect(()=>{
+    const box=preview.current
+    if(!box||!showFull)return
+    const resize=()=>{
+      if(!window.matchMedia('(max-width: 620px)').matches){box.style.height='';return}
+      box.style.height='auto';box.style.height=(box.scrollHeight+2)+'px'}
+    resize();window.addEventListener('resize',resize)
+    return ()=>{window.removeEventListener('resize',resize);box.style.height=''}
+  },[showFull,text])
+  function discard(targets:string[]){
+    setPartial(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!targets.includes(id))))
+    setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!targets.includes(id))))
   }
-  function save(next: Record<string, Rule>,targets=Object.keys({...saved,...next}).filter(id=>saved[id]!==next[id])) {
+  function resetRules(targets:string[]) {
+    save(Object.fromEntries(Object.entries(saved).filter(([id])=>!targets.includes(id))),targets,true)
+  }
+  function save(next:Record<string,Rule>,targets=Object.keys(next).filter(id=>saved[id]!==next[id]),whole=false,resolve=false){
     setNotice(undefined)
-    try {
-      const persist=readRules(key)
-      for(const id of targets){
-        if(!next[id])delete persist[id]
-        else if(valid(next[id]))persist[id]=next[id]
+    const persist=failed?{...saved}:readRules(key)
+    const clear:string[]=[]
+    for(const id of targets){
+      const current=persist[id]??defaults, prior=rule(id), value=next[id]
+      const gradeChange=whole||value?.grade!==prior.grade||resolve
+      if(!resolve&&locked(id))return
+      if((gradeChange&&current.grade!==prior.grade&&current.grade!==value?.grade)||
+         (whole&&((saved[id]??defaults).green!==current.green||(saved[id]??defaults).socket!==current.socket))){
+        setSaved(persist);setNotice({text:'',message:'标准已变化，请核对后重试'});return
       }
-      localStorage.setItem(key, JSON.stringify(persist))
-      setFailed(false)
-      setSaved({...persist,...Object.fromEntries(Object.entries(next).filter(([,r])=>!valid(r)))})
-    }catch { setSaved(next);setFailed(true) }
+    }
+    for(const id of targets){
+      const current=persist[id]??defaults, prior=rule(id), value=next[id]
+      if(!value){delete persist[id];clear.push(id);continue}
+      const merged=whole?value:{
+        grade:resolve||value.grade!==prior.grade?value.grade:current.grade,
+        green:value.green!==prior.green||partial[id]?.green!=null?value.green:current.green,
+        socket:value.socket!==prior.socket||partial[id]?.socket!=null?value.socket:current.socket}
+      if(!valid(merged)){
+        const fields={...partial[id]}
+        if(value.green!==prior.green)fields.green=value.green
+        if(value.socket!==prior.socket)fields.socket=value.socket
+        setPartial(old=>({...old,[id]:fields}))
+        continue
+      }
+      persist[id]=merged
+      if(whole||resolve||value.grade!==prior.grade||partial[id])clear.push(id)
+    }
+    try{localStorage.setItem(key,JSON.stringify(persist));setFailed(false)}catch{setFailed(true)}
+    setSaved(persist);discard(clear)
   }
   useEffect(()=>{
     const box=reviewBox.current
@@ -163,25 +212,26 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     const unified=!id
     if(id&&name==='统一')name='角色「统一」'
     return <>
-      <input type="number" min="1" max="2147483647" id={id?'wish-'+id:undefined} aria-label={name+' 最低品级'} disabled={!!conflict&&id!==conflict} onFocus={()=>edit(id)}
-        value={id&&draft?.id===id?draft.value:r.grade||''}
-        onChange={e=>id?setDraft({id,value:e.target.value}):update({...r,grade:Number(e.target.value)})}
+      <input type="number" min="1" max="2147483647" id={id?'wish-'+id:undefined} aria-label={name+' 最低品级'} onFocus={()=>{edit(id);if(id)lastRow.current=id}}
+        value={id&&drafts[id]?drafts[id].value:r.grade||''}
+        onChange={e=>id?setDrafts({...drafts,[id]:{base:drafts[id]?.base??r.grade,value:e.target.value}}):update({...r,grade:Number(e.target.value)})}
         onKeyDown={e=>{
           if(e.nativeEvent.isComposing)return
-          if(e.key==='Escape'&&id&&draft?.id===id){e.stopPropagation();e.preventDefault();setConflict("");setDraft(undefined)}
+          if(e.key==='Escape'&&id&&drafts[id]){e.stopPropagation();e.preventDefault();discard([id])}
           if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}
         }}
         onBlur={e=>{
           edit(undefined)
-          if((id&&conflict===id)||e.relatedTarget?.closest('.dialog-heading'))return
-          if(id&&draft?.id===id){
-            const grade=Number(draft.value)
+          if((id&&locked(id))||e.relatedTarget?.closest('.dialog-heading'))return
+          if(id&&drafts[id]){
+            const grade=Number(drafts[id].value)
+            if(!valid({...r,grade}))return
             if(grade!==r.grade)update({...r,grade})
-            setDraft(undefined)
+            else discard([id])
           }
         }}/>
-      {unified?<label className="check"><input aria-label={name + ' 体质孔'} type="checkbox" disabled={!!conflict} checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/>体质孔</label>:<label className="wish-hit"><input aria-label={name + ' 体质孔'} type="checkbox" disabled={!!conflict} checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/></label>}
-      {unified?<label className="check"><input aria-label={name + ' 绿字'} type="checkbox" disabled={!!conflict} checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/>绿字</label>:<label className="wish-hit"><input aria-label={name + ' 绿字'} type="checkbox" disabled={!!conflict} checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/></label>}
+      {unified?<label className="check"><input aria-label={name + ' 体质孔'} type="checkbox" disabled={id?locked(id):conflict} checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/>体质孔</label>:<label className="wish-hit"><input aria-label={name + ' 体质孔'} type="checkbox" disabled={id?locked(id):conflict} checked={r.socket} onChange={e => update({ ...r, socket:e.target.checked })}/></label>}
+      {unified?<label className="check"><input aria-label={name + ' 绿字'} type="checkbox" disabled={id?locked(id):conflict} checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/>绿字</label>:<label className="wish-hit"><input aria-label={name + ' 绿字'} type="checkbox" disabled={id?locked(id):conflict} checked={r.green} onChange={e => update({ ...r, green:e.target.checked })}/></label>}
     </>;
   }
   async function copy() {
@@ -196,9 +246,9 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   }
   return <div className="wish" onChange={() => setNotice(undefined)}>
     <section>
-      {conflict&&draft&&<div role="alert">另一页已修改 {people.find(p=>p.id===conflict)?.name} · 最新 {rule(conflict).grade} / 草稿 {draft.value}
-        <button onClick={()=>{setDraft(undefined);setConflict('')}}>采用最新</button>
-        <button disabled={!!invalidDraft} onClick={()=>{save({...saved,[conflict]:{...rule(conflict),grade:Number(draft.value)}});setDraft(undefined);setConflict('')}}>保留草稿品级</button></div>}
+      {conflicts.map(({id,name})=><div key={id} role="alert">另一页已修改 {name} · 最新 {rule(id).grade} / 草稿 {drafts[id].value||'未填'}
+        <button onClick={()=>discard([id])}>采用最新</button>
+        <button disabled={!valid({...defaults,grade:Number(drafts[id].value)})} onClick={()=>save({...saved,[id]:{...rule(id),grade:Number(drafts[id].value)}},[id],false,true)}>保留草稿品级</button></div>)}
       <small>清单标准独立于首页模式{absent>0&&" · 参与 "+(selected.length-absent)+" 人"}{targetDirty&&" · 首页目标未应用"}</small>
       <div className="wish-bar">
         <button onClick={() => { setNotice(undefined); setIds(people.map(p => p.id)); }}>全选</button>
@@ -208,11 +258,11 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
       </div>
       {people.length > 1 && <div className="wish-all"><span>统一标准</span>{fields('统一', uniform, r=>{customize(true);setUniform(r)})}
         <button title="应用到已选角色" disabled={!!conflict||!valid(uniform) || !selected.some(p=>p.imported)}
-          onClick={() => save({ ...saved, ...Object.fromEntries(selected.filter(p=>p.imported).map(p => [p.id, uniform])) })}><span className="wide-caption">应用到 </span><span className="compact-caption">应用 </span>{selected.length-absent} 人</button></div>}
+          onClick={() => save({ ...saved, ...Object.fromEntries(selected.filter(p=>p.imported).map(p => [p.id, uniform])) },selected.filter(p=>p.imported).map(p=>p.id),true)}><span className="wide-caption">应用到 </span><span className="compact-caption">应用 </span>{selected.length-absent} 人</button></div>}
       <div className="wish-row wish-head"><span>角色</span><span>最低品级</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
       {people.map(({ id, name, imported }) => <div key={id} className="wish-row" data-invalid={imported&&ids.includes(id) && !valid(rule(id))}>
         <div className="wish-name"><label className="check"><input type="checkbox" checked={ids.includes(id)}
-          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/><span title={name} className="wish-person" style={expanded===id?{whiteSpace:"normal"}:undefined}>{name}</span></label>{name.length>5&&<button aria-label={'展开名称 '+name} aria-expanded={expanded===id} onClick={()=>expand(expanded===id?'':id)}>{expanded===id?'收起':'…'}</button>}<small>{!imported?'未导入':ids.includes(id)&&!valid(rule(id))?'请填写有效品级':''}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选</button>}{saved[id]&&<button disabled={!!conflict} aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])} title="自定义 · 恢复默认">恢复</button>}</div>
+          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/><span title={name} className="wish-person" style={expanded===id?{whiteSpace:"normal"}:undefined}>{name}</span></label>{name.length>5&&<button aria-label={'展开名称 '+name} aria-expanded={expanded===id} onClick={()=>expand(expanded===id?'':id)}>{expanded===id?'收起':'…'}</button>}<small>{!imported?'未导入':ids.includes(id)&&!valid(rule(id))?'请填写有效品级':''}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选</button>}{saved[id]&&<button disabled={locked(id)} aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])} title="自定义 · 恢复默认">恢复</button>}</div>
         {imported?fields(name, rule(id), r => save({ ...saved, [id]:r }),id):<span style={{gridColumn:"2/5"}}>不参加计算</span>}
         <strong>{!blocked && imported && rules[id] ? counts.get(id) || (uncertain.has(id)||!imported?'待核实':0) : '—'}</strong>
       </div>)}
@@ -224,15 +274,15 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
       <small>{failed ? '浏览器无法保存，标准仅本次有效。' : '标准保存在本机。'}{stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、')+'，不占用装备。':'不抵扣。'}</small>
     </section>
     <section className="share-preview">
-      <div className="share-title"><b>清单预览</b><button className="quiet-button" disabled={pending} onClick={() => { setNotice(undefined); void refresh(); }}>刷新装备</button><span role="status">{notice?.text === text && notice.message}</span><button className="primary" disabled={!!blocked} onClick={copy}>复制清单</button></div>
+      <div className="share-title"><b>清单预览</b><button className="quiet-button" disabled={pending} onClick={() => { setNotice(undefined); void refresh(); }}>刷新装备</button><span role="status">{notice&&(notice.text === text||!notice.text)&&notice.message}</span><button className="primary" disabled={!!blocked} onClick={copy}>复制清单</button></div>
       <div className="menu-tabs">{(['角色','部位','合并'] as const).map(f => <button key={f} aria-pressed={format === f}
         onClick={() => { setFormat(f); setNotice(undefined); }}>{f === '合并' ? '合并需求' : '按' + f}</button>)}
         {format!=='合并'&&<label className="check"><input type="checkbox" checked={short} onChange={e => setShort(e.target.checked)}/>精简</label>}
       </div>
-      {blocked ? <p role="status">{blocked} {invalidDraft&&draft&&ids.includes(draft.id)?<button onClick={()=>document.getElementById('wish-'+draft.id)?.focus()}>定位品级</button>:!!missing.length&&<button onClick={()=>Array.from(document.querySelectorAll<HTMLInputElement>('.wish-row[data-invalid=true] input[type=number]'))[0]?.focus()}>定位品级</button>}</p> : <>
+      {blocked ? <p role="status">{blocked} {invalidDraft&&draft&&ids.includes(draft.id)?<button onClick={()=>document.getElementById('wish-'+draft.id)?.focus()}>定位品级</button>:!conflict&&!!missing.length&&<button onClick={()=>Array.from(document.querySelectorAll<HTMLInputElement>('.wish-row[data-invalid=true] input[type=number]'))[0]?.focus()}>定位品级</button>}</p> : <>
         <div className="share-stats"><b>{!remaining.length&&unknown.length?'暂无已确认缺口，仍待核实':'仍需 '+remaining.length+' 件'}</b>
           {!!needs.length&&jump&&<button onClick={()=>{const box=reviewBox.current;if(box){box.open=true;box.querySelector('summary')?.focus();box.scrollIntoView({block:'start'})}}}>去核对</button>}
-        <button className="compact-caption" aria-expanded={showFull} onClick={()=>full(!showFull)}>{showFull?'收起全文':'展开全文'}</button>
+        <button className="compact-caption" aria-expanded={showFull} onClick={()=>{full(!showFull);if(showFull&&lastRow.current)requestAnimationFrame(()=>document.getElementById("wish-"+lastRow.current)?.focus())}}>{showFull?'收起全文':'展开全文'}</button>
           {!!skipped&&<span>排除 {skipped} 件</span>}{!!matches.size&&<span>抵扣 {matches.size} 件</span>}
           {unknown.length>absent&&<span>待判 {unknown.length-absent} 个部位</span>}{!!absent&&<span>未导入 {absent} 人</span>}
         </div>
@@ -255,19 +305,20 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
           const expanded=explanations.has(n.id)
           const count=current&&!skipped?pendants.length-(match?1:0):0
           const chosen=current&&match?compare(n,match.item):undefined
-          const candidates=count?pendants.filter(i=>i!==match?.item):[]
+          const info=count?candidateSummary(n):undefined
+          const candidates=expanded&&count?pendants.filter(i=>i!==match?.item):info?.first?[info.first]:[]
           const reasons=(expanded?candidates:candidates.slice(0,match?0:1)).map(i=>{
             const r=compare(n,i)
             const owners=ownersByItem.get(i.id)??[]
             const reason=r.reason||(owners.length>=i.quantity?'已模拟抵扣给 '+owners.join('、'):'符合标准 · 可替代')
             return {id:i.id,text:(warehouseSet.has(i)?'仓库':'掉落')+' · '+[i.label,i.equipment.name,i.equipment.note,reason].filter(Boolean).join(' · '),stone:r.stone}
           })
-          const needsStone=current&&!skipped&&(stones[p.id]||candidates.some(i=>compare(n,i).stone))
+          const needsStone=current&&!skipped&&(stones[p.id]||info?.stone)
           return <div key={n.id}><label className="check"><input type="checkbox" checked={!excluded.includes(stamps.get(n.id)!)}
             onChange={e => setExcluded(e.target.checked ? excluded.filter(x => x !== stamps.get(n.id)) : [...excluded,stamps.get(n.id)!])}/>
             {n.slot}{match && ' · ' + match.from + ' ' + [match.item.label,match.item.equipment.name,data.workspace.cycles.find(c=>c.id===match.item.equipment.cycle_origin_id)?.name,choiceSummary(match.item.choices,n.type==='weapon'),match.item.equipment.note].filter(Boolean).join(' · ')}</label>
             {chosen&&<small>{chosen.summary}</small>}
-            {skipped?<small>手动排除</small>:!!count&&<details open={expanded} onToggle={e=>{
+            {skipped?<small>手动排除</small>:count===1&&!match?<small>{reasons[0]?.text}</small>:!!count&&<details open={expanded} onToggle={e=>{
               const visible=e.currentTarget.open
               explain(old=>{if(old.has(n.id)===visible)return old;const next=new Set(old);if(visible)next.add(n.id);else next.delete(n.id);return next})
             }}><summary>{match?'其他候选':expanded?'未抵扣原因':reasons[0]?.text} · {count} 件配置</summary>{expanded&&reasons.map(r=><small key={r.id}>{r.text}</small>)}</details>}
