@@ -5,13 +5,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { allocate, assess, matches as meets, characterLabels, requirements, shareText, type Need, type Format, type Rule } from './wishlist';
 import type { Data, InventoryItem } from './types';
 
-function readRules(key: string): Record<string, Rule> {
+function readRules(key: string): Record<string, Rule>|null {
   try {
     const value: Record<string, Rule> = JSON.parse(localStorage.getItem(key) || '{}');
     return Object.fromEntries(Object.entries(value).filter(([, r]) =>
       Number.isInteger(r?.grade) && r.grade>0 && r.grade<=2147483647 &&
       typeof r.socket === 'boolean' && typeof r.green === 'boolean'));
-  } catch { return {}; }
+  } catch { return null; }
 }
 
 export function Wishlist({ targetDirty, data, refresh, pending, error }: {
@@ -20,8 +20,43 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   const key = 'jx3-wishlist-1:' + data.accountId;
   const people = characterLabels(data);
   const defaults = {grade:data.matrix!.account.target_grade ?? 0,socket:true,green:true};
-  const [saved, setSaved] = useState(() => readRules(key));
-  const [failed, setFailed] = useState(false);
+  const [initial]=useState(()=>readRules(key))
+  const [saved,setSaved]=useState(initial??{})
+  const [failed,setFailed]=useState(!initial)
+  // Only overlay fields changed locally since the last successful write.
+  const pendingRules=useRef(new Map<string,{base:Rule;value?:Rule}>())
+  const [collisions,markCollisions]=useState<Record<string,Rule>>({})
+  function overlay(remote:Record<string,Rule>){
+    const next={...remote}, conflicts:Record<string,Rule>={}
+    for(const [id,{base,value}] of pendingRules.current){
+      const current=remote[id]??defaults, local=value??defaults
+      const merged={...current}
+      for(const k of ['grade','socket','green'] as const){
+        if(value&&local[k]===base[k])continue
+        if(current[k]!==base[k]&&current[k]!==local[k])conflicts[id]=current
+        Object.assign(merged,{[k]:local[k]})
+      }
+      if(value)next[id]=merged
+      else delete next[id]
+    }
+    markCollisions(conflicts)
+    return {next,conflicts}
+  }
+  function syncRules(){
+    const remote=readRules(key)
+    if(!remote){setFailed(true);return}
+    setSaved(overlay(remote).next)
+    setFailed(pendingRules.current.size>0)
+  }
+  function resolveLocal(id:string,keep:boolean){
+    const remote=readRules(key)
+    if(!remote)return
+    const latest=remote[id]??defaults
+    if(JSON.stringify(latest)!==JSON.stringify(collisions[id])){syncRules();return}
+    if(keep)pendingRules.current.set(id,{base:latest,value:saved[id]})
+    else pendingRules.current.delete(id)
+    discard([id]);syncRules()
+  }
   const [uniform, setUniform] = useState(defaults);
   const [customUniform,customize]=useState(false)
   useEffect(()=>{if(!customUniform)setUniform(defaults)},[defaults.grade,customUniform])
@@ -47,10 +82,10 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   const [jump,setJump]=useState(false)
   const lastRow=useRef('')
   useEffect(()=>{
-    const sync=(event:StorageEvent)=>{if(event.key===key)setSaved(readRules(key))}
+    const sync=(event:StorageEvent)=>{if(event.key===key||event.key===null)syncRules()}
     window.addEventListener('storage',sync)
     return ()=>window.removeEventListener('storage',sync)
-  },[key])
+  },[key,defaults.grade])
   const reviewBox=useRef<HTMLDetailsElement>(null)
   const [stock, setStock] = useState(true);
   const [drops, setDrops] = useState(false);
@@ -68,8 +103,8 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   const absent=selected.filter(p=>!p.imported).length
   const missing = selected.filter(p => p.imported&&!valid(rule(p.id)));
   const conflicts=people.filter(({id,imported})=>imported&&drafts[id]&&drafts[id].base!==rule(id).grade&&Number(drafts[id].value)!==rule(id).grade)
-  const locked=(id:string)=>conflicts.some(p=>p.id===id)
-  const conflict=conflicts.some(p=>ids.includes(p.id))
+  const locked=(id:string)=>!!collisions[id]||conflicts.some(p=>p.id===id)
+  const conflict=selected.some(p=>locked(p.id))
   const draft=selected.find(p=>p.imported&&drafts[p.id]&&!valid({...defaults,grade:Number(drafts[p.id].value)}))
   const invalidDraft=!!draft
   const blocked = conflict?'另一页修改了此角色的标准，请先核对草稿':draft?draft.name+' 请填写有效品级':pending ? '正在更新…' : error || (!people.some(p=>p.imported)?'请先用茗伊码导入角色装备':!selected.length ? '请先选择角色' : absent===selected.length?'所选角色均未导入，请先导入装备':
@@ -128,20 +163,26 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     return map
   },[active,matches])
   const candidateSummary=useMemo(()=>{
-    const cache=new Map<Need,{first?:InventoryItem;stone:boolean}>()
+    const cache=new Map<Need,{first?:InventoryItem;stone:boolean;ordered:()=>InventoryItem[]}>()
     return (n:Need)=>{
       const found=cache.get(n)
       if(found)return found
       const match=matches.get(n.id)?.item
-      let first:InventoryItem|undefined,best=Infinity,stone=false
+      let first:InventoryItem|undefined,stone=false
+      const rank=(item:InventoryItem)=>{
+        const test=compare(n,item)
+        return test.stone?0:test.pending?1:test.accepted?2:3
+      }
+      const order=(a:InventoryItem,b:InventoryItem)=>rank(a)-rank(b)||
+        b.equipment.actual_grade-a.equipment.actual_grade||a.equipment.name.localeCompare(b.equipment.name,'zh')||a.id.localeCompare(b.id)
       for(const item of pendants){
         if(item===match)continue
-        const test=compare(n,item)
-        const rank=test.stone?0:test.accepted?1:2
-        if(rank<best||rank===best&&first&&item.id<first.id){first=item;best=rank}
-        if(test.stone)stone=true
+        if(!first||order(item,first)<0)first=item
+        if(compare(n,item).stone)stone=true
       }
-      const value={first,stone};cache.set(n,value);return value
+      let sorted:InventoryItem[]|undefined
+      const ordered=()=>sorted??=pendants.filter(i=>i!==match).sort(order)
+      const value={first,stone,ordered};cache.set(n,value);return value
     }
   },[pendants,matches,compare])
   const remaining = active.filter(n => !matches.has(n.id));
@@ -170,7 +211,10 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   }
   function save(next:Record<string,Rule>,targets=Object.keys(next).filter(id=>saved[id]!==next[id]),whole=false,resolve=false){
     setNotice(undefined)
-    const persist=failed?{...saved}:readRules(key)
+    const remote=readRules(key)
+    const {next:persist,conflicts:clashes}=remote?overlay(remote):{next:{...saved},conflicts:collisions}
+    if(targets.some(id=>clashes[id])){setSaved(persist);return}
+    const before={...persist}
     const clear:string[]=[]
     for(const id of targets){
       const current=persist[id]??defaults, prior=rule(id), value=next[id]
@@ -198,7 +242,19 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
       persist[id]=merged
       if(whole||resolve||value.grade!==prior.grade||partial[id])clear.push(id)
     }
-    try{localStorage.setItem(key,JSON.stringify(persist));setFailed(false)}catch{setFailed(true)}
+    if(remote&&!Object.keys(clashes).length){
+      try{
+        localStorage.setItem(key,JSON.stringify(persist))
+        pendingRules.current.clear()
+        setFailed(false);setSaved(persist);discard(clear);return
+      }catch{/* keep session changes below */}
+    }
+    for(const id of targets){
+      if(before[id]===persist[id])continue
+      const base=pendingRules.current.get(id)?.base??before[id]??defaults
+      pendingRules.current.set(id,{base,value:persist[id]})
+    }
+    setFailed(true)
     setSaved(persist);discard(clear)
   }
   useEffect(()=>{
@@ -208,6 +264,7 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     observer.observe(box.querySelector('summary')!)
     return ()=>observer.disconnect()
   },[blocked,needs.length])
+  const describeRule=(r:Rule)=>[r.grade||'未设品级',r.socket?'需孔':'不限孔',r.green?'需绿字':'不限绿字'].join(' · ')
   function fields(name: string, r: Rule, update: (r: Rule) => void,id?:string) {
     const unified=!id
     if(id&&name==='统一')name='角色「统一」'
@@ -222,7 +279,7 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
         }}
         onBlur={e=>{
           edit(undefined)
-          if((id&&locked(id))||e.relatedTarget?.closest('.dialog-heading'))return
+          if((id&&locked(id))||e.relatedTarget?.closest('.dialog-heading,.wish-reconcile'))return
           if(id&&drafts[id]){
             const grade=Number(drafts[id].value)
             if(!valid({...r,grade}))return
@@ -246,9 +303,6 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   }
   return <div className="wish" onChange={() => setNotice(undefined)}>
     <section>
-      {conflicts.map(({id,name})=><div key={id} role="alert">另一页已修改 {name} · 最新 {rule(id).grade} / 草稿 {drafts[id].value||'未填'}
-        <button onClick={()=>discard([id])}>采用最新</button>
-        <button disabled={!valid({...defaults,grade:Number(drafts[id].value)})} onClick={()=>save({...saved,[id]:{...rule(id),grade:Number(drafts[id].value)}},[id],false,true)}>保留草稿品级</button></div>)}
       <small>清单标准独立于首页模式{absent>0&&" · 参与 "+(selected.length-absent)+" 人"}{targetDirty&&" · 首页目标未应用"}</small>
       <div className="wish-bar">
         <button onClick={() => { setNotice(undefined); setIds(people.map(p => p.id)); }}>全选</button>
@@ -262,16 +316,28 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
       <div className="wish-row wish-head"><span>角色</span><span>最低品级</span><span>体质孔</span><span>绿字</span><span>还缺</span></div>
       {people.map(({ id, name, imported }) => <div key={id} className="wish-row" data-invalid={imported&&ids.includes(id) && !valid(rule(id))}>
         <div className="wish-name"><label className="check"><input type="checkbox" checked={ids.includes(id)}
-          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/><span title={name} className="wish-person" style={expanded===id?{whiteSpace:"normal"}:undefined}>{name}</span></label>{name.length>5&&<button aria-label={'展开名称 '+name} aria-expanded={expanded===id} onClick={()=>expand(expanded===id?'':id)}>{expanded===id?'收起':'…'}</button>}<small>{!imported?'未导入':ids.includes(id)&&!valid(rule(id))?'请填写有效品级':''}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选</button>}{saved[id]&&<button disabled={locked(id)} aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])} title="自定义 · 恢复默认">恢复</button>}</div>
+          onChange={e => setIds(e.target.checked ? [...ids,id] : ids.filter(x => x !== id))}/><span title={name} className="wish-person" style={expanded===id?{whiteSpace:"normal"}:undefined}>{name}</span></label>{name.length>5&&<button aria-label={'展开名称 '+name} aria-expanded={expanded===id} onClick={()=>expand(expanded===id?'':id)}>{expanded===id?'收起':'…'}</button>}<small>{!imported?'未导入':ids.includes(id)&&!valid(rule(id))&&!drafts[id]?'请填写有效品级或设置账号目标':''}</small>{people.length > 1 && <button aria-label={`仅选此人 ${name}`} onClick={() => setIds([id])}>仅选</button>}{saved[id]&&<button disabled={locked(id)} aria-label={name+" 恢复默认"} onClick={()=>resetRules([id])} title="自定义 · 恢复默认，跟随账号">恢复</button>}</div>
         {imported?fields(name, rule(id), r => save({ ...saved, [id]:r }),id):<span style={{gridColumn:"2/5"}}>不参加计算</span>}
         <strong>{!blocked && imported && rules[id] ? counts.get(id) || (uncertain.has(id)||!imported?'待核实':0) : '—'}</strong>
+        {collisions[id]?<div className="wish-reconcile" role="alert">
+          {name} · 存储恢复后发现修改<br/>最新 {describeRule(collisions[id])}<br/>本页 {describeRule(rule(id))}
+          <button onClick={()=>resolveLocal(id,false)}>采用最新</button><button onClick={()=>resolveLocal(id,true)}>保留本页</button>
+        </div>:locked(id)?<div role="alert" className="wish-reconcile">
+          另一页已修改 {name} · 最新 {rule(id).grade} / 草稿 {drafts[id].value||'未填'}
+          <button onClick={()=>discard([id])}>采用最新</button>
+          <button disabled={!valid({...defaults,grade:Number(drafts[id].value)})} onClick={()=>save({...saved,[id]:{...rule(id),grade:Number(drafts[id].value)}},[id],false,true)}>保留草稿品级</button>
+        </div>:drafts[id]&&<div className="wish-reconcile">
+          <span>{!valid({...defaults,grade:Number(drafts[id].value)})?'请填有效品级':'回车或离开后更新预览'}</span>
+          <button onPointerDown={e=>e.preventDefault()} onClick={()=>discard([id])}>撤销输入</button>
+        </div>}
       </div>)}
       <div className="wish-bar wish-options">
         <label className="check"><input type="checkbox" checked={waive} onChange={e => setWaive(e.target.checked)}/>高品级免孔和绿字</label>
         <label className="check"><input type="checkbox" checked={stock} onChange={e => setStock(e.target.checked)}/>模拟仓库抵扣</label>
         <label className="check"><input type="checkbox" checked={drops} onChange={e => setDrops(e.target.checked)}/>模拟掉落抵扣</label>
       </div>
-      <small>{failed ? '浏览器无法保存，标准仅本次有效。' : '标准保存在本机。'}{stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、')+'，不占用装备。':'不抵扣。'}</small>
+      {failed&&<button disabled={!!Object.keys(collisions).length} onClick={()=>save(saved,[])}>重试保存标准</button>}
+      <small>{failed ? '本页有标准未同步，关闭清单后可能丢失。' : '标准保存在本机。'}{stock||drops?'模拟抵扣 '+[stock?'仓库':'',drops?'掉落':''].filter(Boolean).join('、')+'，不占用装备。':'不抵扣。'}</small>
     </section>
     <section className="share-preview">
       <div className="share-title"><b>清单预览</b><button className="quiet-button" disabled={pending} onClick={() => { setNotice(undefined); void refresh(); }}>刷新装备</button><span role="status">{notice&&(notice.text === text||!notice.text)&&notice.message}</span><button className="primary" disabled={!!blocked} onClick={copy}>复制清单</button></div>
@@ -306,7 +372,7 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
           const count=current&&!skipped?pendants.length-(match?1:0):0
           const chosen=current&&match?compare(n,match.item):undefined
           const info=count?candidateSummary(n):undefined
-          const candidates=expanded&&count?pendants.filter(i=>i!==match?.item):info?.first?[info.first]:[]
+          const candidates=expanded&&info?info.ordered():info?.first?[info.first]:[]
           const reasons=(expanded?candidates:candidates.slice(0,match?0:1)).map(i=>{
             const r=compare(n,i)
             const owners=ownersByItem.get(i.id)??[]

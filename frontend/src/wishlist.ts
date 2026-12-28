@@ -79,7 +79,7 @@ export function assess(n:Need,item:InventoryItem,waive:boolean,stone?:number){
   }else if(result&&!result.better)reason=result.result+' · '+result.text
   const delta=result&&'delta' in result?result.delta:undefined
   const summary=(exemption(e,n.cycle)?'本期橙坠':e.actual_grade+' 品')+' · 满足所选标准'+(delta==null?'':' · 同养成体质 '+(delta>0?'+':'')+delta)
-  return {accepted:ok===true&&(!result||result.better),reason,summary,delta,stone:!!result&&'needsStone' in result&&result.needsStone}
+  return {pending:ok===null||result?.result==='待核实',accepted:ok===true&&(!result||result.better),reason,summary,delta,stone:!!result&&'needsStone' in result&&result.needsStone}
 }
 
 export function allocate(needs: Need[], supplies: Supply[], waive: boolean, stones:Record<string,string>={},evaluate?:(n:Need,item:InventoryItem)=>boolean) {

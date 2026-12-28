@@ -213,3 +213,24 @@ def test_repreview_reuses_only_same_scope(client,setup,online):
     body.update(refresh='chest',expected_item=103)
     assert client.post(outfit(setup)+'/preview',json=body).status_code==410
     assert len(online)==sent
+
+def test_retry_only_unresolved_keeps_success(client,setup,online,monkeypatch):
+    calls=[]
+    def lookup(q,r):
+        calls.extend(q.ids)
+        return [gear(104)] if 104 in q.ids and calls.count(104)==1 else []
+    monkeypatch.setattr(catalog,'lookup',lookup)
+    body=dict(whole(setup),online=True)
+    first=preview(setup,body)
+    assert first['unresolved']==11
+    calls.clear()
+    second=preview(setup,dict(body,retry_token=first['token']))
+    assert sorted(calls)==[i for i in range(101,113) if i!=104]
+    assert second['reused']==1 and second['unresolved']==11 and second['saveable']==1
+    assert second['cells']['hat']['equipment']['actual_grade']==1
+    body['items'][0]['dwTabIndex']=500
+    assert client.post(outfit(setup)+'/preview',json=dict(body,retry_token=second['token'])).status_code==410
+    assert len(calls)==11
+    save(setup,second)
+    assert len(client.get('/api/library').json()['data'])==1
+    assert preview(setup,dict(version=1,cycle=body['cycle']))['cells']['hat']['equipment']['actual_grade']==1

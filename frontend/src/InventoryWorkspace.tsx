@@ -153,6 +153,8 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
     if(seen.has(key))ambiguous.add(key)
     seen.add(key)
   }
+  const distinction=(item:InventoryItem)=>ambiguous.has(visibleKey(item))?
+    [item.equipment.name,attributes(item),extraInfo(item)].filter(Boolean).join(' · '):''
   const chosenDrops = tab === 'drops' ? items.filter(item => item.id in selectedDrops) : [];
   const changedDrops = chosenDrops.filter(item => item.version !== selectedDrops[item.id]);
   const missingDrops = Object.keys(selectedDrops).length - chosenDrops.length;
@@ -271,21 +273,25 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         </div>}
         {!data.cycleId && <p className="hint">请先在“装备周期”中创建装备周期。</p>}
         {items.length === 0 ? <p className="small-empty">{tab === 'warehouse' ? '共享仓库还没有库存。' : '本次还没有记录掉落。'}</p> : <div className="daily-table-scroll"><table className="daily-table stock-detail"><thead><tr>{tab==='drops'&&<th>选择</th>}<th>部位</th><th>品级</th><th>配置</th><th>数量</th><th>操作</th></tr></thead><tbody>{items.map(item => <Fragment key={item.id}><tr>
-          {tab==='drops'&&<td><label className="check"><input type="checkbox" aria-label={`选择掉落${item.label} ${item.equipment.actual_grade}品`} checked={item.id in selectedDrops} onChange={e => setSelectedDrops(old => { const next = { ...old }; if (e.target.checked) next[item.id] = item.version; else delete next[item.id]; return next; })}/></label></td>}
+          {tab==='drops'&&<td><label className="check"><input type="checkbox" aria-label={`选择掉落${item.label} ${item.equipment.actual_grade}品 ${distinction(item)}`.trim()} checked={item.id in selectedDrops} onChange={e => setSelectedDrops(old => { const next = { ...old }; if (e.target.checked) next[item.id] = item.version; else delete next[item.id]; return next; })}/></label></td>}
           <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}</strong></td>
-          <td>{item.equipment.name} {attributes(item,ambiguous.has(visibleKey(item)))} {ambiguous.has(visibleKey(item))&&<small>{extraInfo(item)}</small>} {item.equipment.cycle_origin_id!==data.cycleId&&<small>{data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name}</small>}
+          <td>{item.equipment.name} {attributes(item,ambiguous.has(visibleKey(item)))}
+            {ambiguous.has(visibleKey(item))&&<small className="stock-diff">
+              {choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note.length>24?item.equipment.note.slice(0,10)+'…'+item.equipment.note.slice(-12):item.equipment.note}
+            </small>}
+            {item.equipment.cycle_origin_id!==data.cycleId&&<small>{data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name}</small>}
             {tab === 'drops' && item.id in selectedDrops && item.version !== selectedDrops[item.id] && <span className="error"> · 已变化</span>}
-             {(item.equipment.pendant||item.equipment.note||choiceSummary(item.choices,item.equipment.equipment_type==='weapon'))&&<details className="item-details"><summary>详情</summary><p>{item.equipment.pendant&&attributes(item)} {choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note}</p></details>}
+             {(ambiguous.has(visibleKey(item))?item.equipment.note.length>24:item.equipment.pendant||item.equipment.note||choiceSummary(item.choices,item.equipment.equipment_type==='weapon'))&&<details className="item-details"><summary>详情</summary><p>{!ambiguous.has(visibleKey(item))&&<>{item.equipment.pendant&&attributes(item)} {choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} </>}{item.equipment.note}</p></details>}
           </td>
           <td><InventoryQuantity accountId={data.accountId} target={tab} item={item} run={run} pending={pending}/></td>
           <td><div className="button-row">
             {tab === 'drops' && <>
 
 
-              <button disabled={pending} onClick={() => transferAll(item)}>{item.quantity>1?'全部入库':'一键入库'} · {item.quantity} 件</button><small>{stockChange(stocks.get(item.config_id)??0,item)}</small>
-              {item.quantity>1&&<button disabled={pending} onClick={() => setDialog({ kind: 'transfer', inline:matchMedia('(min-width: 721px)').matches, item, requestId: newRequestId() })}>部分入库</button>}
+              <button disabled={pending} aria-description={distinction(item)} onClick={() => transferAll(item)}>{item.quantity>1?'全部入库':'一键入库'} · {item.quantity} 件</button><small>{stockChange(stocks.get(item.config_id)??0,item)}</small>
+              {item.quantity>1&&<button disabled={pending} aria-description={distinction(item)} onClick={() => setDialog({ kind: 'transfer', inline:matchMedia('(min-width: 721px)').matches, item, requestId: newRequestId() })}>部分入库</button>}
             </>}
-            <details data-actions className="row-more"><summary aria-label={equipmentName(data,item.equipment.equipment_type)+item.label+" 更多"}>更多</summary>
+            <details data-actions className="row-more"><summary aria-label={equipmentName(data,item.equipment.equipment_type)+item.label+(distinction(item)?" "+distinction(item):"")+" 更多"}>更多</summary>
             <button disabled={pending} onClick={() => setDialog({ kind: 'edit', target: stockTab!, item, requestId: newRequestId() })}>编辑</button>
               {removeActions(item,tab)}
             </details>

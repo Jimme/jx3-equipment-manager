@@ -50,17 +50,18 @@ export function comparePendant(now:Template,item:InventoryItem,socket=true,green
  const special=w.special||f.special
  const enchant=item.choices.enchant
  const extra=special?(enchant.state==='none'?0:enchant.constitution):w.enchant
- const missing=[
-   (!w.quality||!f.quality)&&'双方品质',
-   (base==null||w.base==null)&&'基础体质',
-   (w.gain==null||gain==null||w.level>8)&&'精炼上限或对应增量',
-   (now.has_constitution_socket==null||e.has_constitution_socket==null)&&'体质孔资料',
-   (ambiguous||applied==null)&&'参照石效',
-   special&&(extra==null||w.enchant==null)&&'特殊附魔'
- ].filter(Boolean)
- if(missing.length||base==null||w.base==null||w.gain==null||gain==null||applied==null){
-   const part=(values:(N|undefined)[])=>values.some(x=>x!=null)?values.reduce<number>((v,x)=>x==null?v:v+x,0):'未知'
-   return {result:'待核实',needsStone:ambiguous||applied==null,text:'请核实'+[...missing,green&&(now.green_stats_ok==null||e.green_stats_ok==null)&&'绿字'].filter(Boolean).join('、')+' · 白字与精炼已知小计 '+part([w.base,w.gain])+'→'+part([base,gain]),better:false}
+ const current=[!w.quality&&'品质',w.base==null&&'基础体质',w.gain==null&&'精炼增量',
+   now.has_constitution_socket==null&&'体质孔',special&&w.enchant==null&&'特殊附魔',green&&now.green_stats_ok==null&&'绿字'].filter(Boolean)
+ const candidate=[!f.quality&&'品质',base==null&&'基础体质',gain==null&&'精炼上限或对应增量',
+   e.has_constitution_socket==null&&'体质孔',special&&extra==null&&'特殊附魔',green&&e.green_stats_ok==null&&'绿字'].filter(Boolean)
+ const needsStone=ambiguous||applied==null
+ if(!w.quality||!f.quality||now.has_constitution_socket==null||e.has_constitution_socket==null||
+    special&&(extra==null||w.enchant==null)||w.level>8||needsStone||base==null||w.base==null||w.gain==null||gain==null){
+   const text=[current.length&&'当前待核实 '+current.join('、'),candidate.length&&'候选待核实 '+candidate.join('、'),
+     needsStone&&'仅本次选择参照石效',w.level>8&&'当前精炼等级超出已核实范围'].filter(Boolean).join(' · ')
+   const focus=!w.quality?'.pendant-grid select':w.base==null?'[data-field=基础体质]':w.gain==null?'[data-field=精炼增量]':
+     special&&w.enchant==null?'[data-field=永久附魔体质]':now.has_constitution_socket==null?'.socket-options button':null
+   return {result:'待核实',needsStone,text,focus,better:false}
  }
  let gems=0
  for(let i=0;i<count;i++)gems+=stone??effects[i]??effects[0]!
@@ -73,8 +74,9 @@ export function comparePendant(now:Template,item:InventoryItem,socket=true,green
  const uncertain=checks.some(([,a,b])=>a==null||b==null)
  const up=delta>0||wins.length>0,down=delta<0||losses.length>0
  const result=up&&down?'有取舍':uncertain?'待核实':up?'推荐更换':down?'不推荐':'持平'
- const parts=['基础 '+w.base+'→'+base,'精炼 '+w.gain+'→'+gain+(n<w.level?'（上限 '+n+'）':''),'孔 '+applied+'→'+gems,
-  extra==null?'相同附魔未计':'附魔 '+w.enchant+'→'+extra,...wins.map(x=>x[0]+'改善'),...losses.map(x=>x[0]+'退步')]
+ const part=(name:string,a:N,b:N)=>name+' '+a+(a===b?'':'→'+b)
+ const parts=[part('基础',w.base,base),part('精炼',w.gain,gain)+(n<w.level?'（上限 '+n+'）':''),part('孔',applied,gems),
+  extra==null?'相同附魔未计':part('附魔',w.enchant,extra),...wins.map(x=>x[0]+'改善'),...losses.map(x=>x[0]+'退步')]
  const text=['体质 '+(delta>0?'+':'')+delta,...parts,...(uncertain?['属性待核实']:[])].join(' · ')
  return {result,text,breakdown:parts.join(' · '),delta,better:result==='推荐更换'}
 }
@@ -108,6 +110,11 @@ export function PendantCompare({data,now,edit,returning}:{returning?:string;data
   return <details key={x.id} ref={returning===x.id?choice:undefined} open={returning===x.id||undefined} className="pendant-choice"><summary>{source} · {x.equipment.name} {x.equipment.actual_grade} 品 {p.item?'#'+p.item:''} {delta!=null?' · 体质 '+(delta>0?'+':'')+delta:''} · {r?.result}</summary>
    <small>原周期 · {data.workspace.cycles.find(c=>c.id===x.equipment.cycle_origin_id)?.name}</small>
    <small>属性核对 · {basis[0]}<br/>{basis[1]} {p.quality==='orange'&&!p.confirmed?'（候选归属待核实）':''} {now.worn?.quality==='orange'&&!now.worn.origin?'（当前归属待核实）':''} </small>
+   {r&&'focus' in r&&r.focus&&<button type="button" onClick={event=>{
+     const detail=event.currentTarget.closest('#outfit-pendant')
+     const field=detail?.querySelector<HTMLElement>(r.focus!)
+     field?.focus();field?.scrollIntoView({block:'center'})
+   }}>核对当前腰坠</button>}
    <small>换装依据 · {r&&'breakdown' in r?r.breakdown:r?.text} {x.equipment.note}</small>
    {edit?<button type="button" onClick={()=>edit(x)}>核对{source}这件腰坠</button>:<small>请先保存或放弃当前修改，再核对候选。</small>}
   </details>

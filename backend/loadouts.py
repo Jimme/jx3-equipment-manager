@@ -86,6 +86,7 @@ class Import(Strict):
     online: bool = False
     refresh: str | None = None
     force_item: bool = False
+    retry_token: str | None = Field(default=None,max_length=100)
     reuse_token: str | None = Field(default=None,max_length=100)
     expected_item: int | None = None
     version: Nat
@@ -491,6 +492,24 @@ def create_router(engine, DB, WRITE):
         stats=dict(lookups=0,requests=0,cooling=0,shared=0)
         query_keys=needed.keys()-hits
         reused=False
+        carried={}
+        if body.retry_token:
+            check(body.items and body.online and catalog.enabled() and not body.reuse_token,'请确认联网状态后重试')
+            with lock:
+                prior=drafts.get(body.retry_token)
+            pair_rings(raw,old)
+            if not (prior and prior['epoch']==start and prior['target']==(aid,cid)
+                    and prior['until']>=stamp() and prior['original']==original
+                    and prior['scope']==(None,False) and prior['current']==current
+                    and prior['rules']==state and prior['version']==body.version
+                    and raw=={slot:r['raw'] for slot,r in prior['rows'].items()}):
+                raise HTTPException(410,'原资料已变化，请重新预览')
+            carried=prior['queried']
+            for code,value in carried.items():
+                cached[code]=facts_lib.combine(cached.get(code),value)
+                if not facts_lib.missing(cached[code]):
+                    query_keys.discard(code)
+
         if needed and body.online and catalog.enabled():
             if body.reuse_token and query_keys:
                 with lock:
@@ -503,10 +522,10 @@ def create_router(engine, DB, WRITE):
                 queried={k:prior['queried'][k] for k in query_keys}
                 reused=True
             else:
-                queried,errors,stats=queries.fetch(query_keys,start,force=bool(body.refresh))
-        refreshed=set()
+                queried,errors,stats=queries.fetch(query_keys,start,force=bool(body.refresh or body.retry_token))
+        refreshed=set(carried)
         resolved=dict(cached)
-        changes={}
+        changes={k:resolved[k] for k in carried if load_allowed() and original.get(k)!=pack(resolved[k])}
         for code,value in queried.items():
             if not facts_lib.compatible(code,value,needed[code]):
                 errors.append('编号与部位或附加类型不符，已忽略')
@@ -532,15 +551,17 @@ def create_router(engine, DB, WRITE):
                 stats['refresh_note']='联网核实未变化' if previous==refreshed_item else '联网获得新值，请核对后保存'
         if reused:
             stats['refresh_note']='沿用本次预览的有效查询结果，未再次联网'
-        stats.update(enabled=load_allowed(),hits=len(hits),matching=matching,saveable=len(changes),
+        stats.update(reused=len(carried) if not reused else len(refreshed),
+                     quality_missing=any(v.get('subtype')==7 and not v.get('quality') for v in resolved.values()),
+                     enabled=load_allowed(),hits=len(hits),matching=matching,saveable=len(changes),
                      unresolved=sum(k not in resolved or bool(facts_lib.missing(resolved[k])) for k in needed))
         token=new_id()
         with lock:
             for k in list(drafts):
                 if drafts[k]['until']<stamp() or len(drafts)>=64:
                     drafts.pop(k)
-            drafts[token]=dict(target=(aid,cid),prefs=prefs,until=prior['until'] if reused else stamp()+1800,
-                               queried={k:queried[k] for k in refreshed},scope=(body.refresh,body.force_item),epoch=start,current=current,
+            drafts[token]=dict(target=(aid,cid),prefs=prefs,until=prior['until'] if reused or body.retry_token else stamp()+1800,
+                               queried={k:resolved[k] for k in refreshed},scope=(body.refresh,body.force_item),epoch=start,current=current,
                                version=body.version,rules=state,rows=rows,warnings=errors,stats=stats,facts=changes,original=original)
         return preview(db,aid,cid,token,{})
 

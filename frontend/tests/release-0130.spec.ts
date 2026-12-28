@@ -163,6 +163,8 @@ test('H14 读取失败重试，冲突不覆盖，保留草稿后主动保存',as
   await page.keyboard.press('Escape')
   await expect(field('袖气')).toHaveValue('0')
   await button('保留草稿，核对后再保存').click()
+  await expect(button('应用选择并核对')).toBeDisabled()
+  await page.locator('.merge-review select').first().selectOption('local')
   await button('应用选择并核对').click()
   await expect(field('每层体质')).toHaveValue('96')
   expect((await (await request.get(path)).json()).rules.sleeve).toBe(11)
