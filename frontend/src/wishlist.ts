@@ -9,6 +9,13 @@ export type Need = Rule & {
 export type Supply = { item: InventoryItem; from: string };
 export type Format = '角色' | '部位' | '合并';
 
+function missing(rule:Rule,e:Template|null){
+ if(!e)return '穿戴'
+ return [e.comparison_basis==='pending'&&'品质',grades(e).includes(null)&&'品级',
+   rule.socket&&e.socket_applicable!==false&&e.equipment_type!=='ring'&&e.has_constitution_socket==null&&'体质孔',
+   rule.green&&e.green_stats_ok==null&&'绿字'].filter(Boolean).join('、')
+}
+
 function verdict(rule:Rule,e:Template|null,waive:boolean,cycle?:string):boolean|null{
  if(!e)return false
  const values=[...(rule.green?[e.green_stats_ok]:[]),...(rule.socket&&e.equipment_type!=='ring'&&e.socket_applicable!==false?[e.has_constitution_socket]:[])]
@@ -46,7 +53,7 @@ export function requirements(data: Data, rules: Record<string, Rule>, waive: boo
       const ok=verdict(rule,e,waive,data.cycleId)
       if(ok==null){
         pending?.add(id)
-        unknown?.push(name+'·'+slot.name)
+        unknown?.push(name+'·'+slot.name+'（'+missing(rule,e)+'，到穿戴详情核实）')
         continue
       }
       if (ok) continue;
@@ -66,7 +73,7 @@ export function assess(n:Need,item:InventoryItem,waive:boolean){
   const ok=verdict(n,e,waive,n.cycle)
 
   let reason=''
-  if(ok===null)reason='待核实 · 品级、品质或属性未确认'
+  if(ok===null)reason='待核实 · '+missing(n,e)+'，到备忘更正'
   else if(!ok){
 
     const issues=[

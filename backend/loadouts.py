@@ -94,6 +94,7 @@ class Import(Strict):
 
 
 class Apply(Strict):
+    grade_revision: str | None = None
     cache_only: bool = False
     token: str
     fixes: dict[str,Fix] = Field(default_factory=dict,max_length=12)
@@ -218,7 +219,7 @@ def view(rows, rules, cycles, account, active_cycle=None, grading=None):
         item=row['raw']
         def get(k,i):
             return row['facts'].get(key(k,i),{})
-        d=get(item['dwTabType'],item['dwTabIndex'])
+        d=facts_lib.quality_pair(get(item['dwTabType'],item['dwTabIndex']))
         if d.get('set'):
             sets[d['set']]+=1
         gems=[get(9,i).get('level') if i else 0 for i in item['aDiamondEnchant']]
@@ -298,6 +299,7 @@ def view(rows, rules, cycles, account, active_cycle=None, grading=None):
         comparison=grading.evaluate(equip,account.target_grade,account.comparison_mode)
         if equip['comparison_basis'] in ('item','quality') and equip['comparison_grade'] != grade:
             text+=' ≈'+str(equip['comparison_grade'])
+        equip.update(auto_quality=d.get('quality'),quality_code=d.get('quality_code'),previous_quality=d.get('previous_quality'))
         automatic={'基础':auto_base,'精炼':auto_refine,'附魔':auto_enchant}
         conflicts=[f'{k} · 手填 {values[k]} / 自动 {v}' for k,v in automatic.items() if v is not None and values[k]!=v]
         if h and d.get('socket') is not None and (socket!=d['socket'] or
@@ -346,6 +348,11 @@ def active(db,aid,cid):
     return account,db.get(Loadout,cid)
 
 
+def grade_revision(db):
+    cycle = db.get(Workspace, 1).active_cycle_id
+    return hashlib.sha256(pack([cycle, db.get(Cycle, cycle).grade_rules if cycle else '']).encode()).hexdigest()
+
+
 def rule_state(db):
     cycle,rules,cycles=context(db)
     return dict(cycle=cycle,rules=rules.model_dump(),exempt=cycles,generation=db.get(Workspace,1).version_seed)
@@ -355,8 +362,8 @@ def load_allowed():
     return os.getenv('JX3_PERSONAL_LIBRARY')=='1'
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+def now(*, precise=False):
+    return datetime.now(timezone.utc).isoformat(timespec='microseconds' if precise else 'seconds')
 
 
 def merge(db,draft):
@@ -372,9 +379,9 @@ def merge(db,draft):
                 continue
             check(row.value==draft['original'].get(code),'本地资料已更新，请重新核对')
             row.value=pack(value)
-            row.updated=now()
+            row.updated=now(precise=True)
         else:
-            db.add(LocalFact(key=code,value=pack(value),updated=now()))
+            db.add(LocalFact(key=code,value=pack(value),updated=now(precise=True)))
         saved+=1
     return saved
 
@@ -431,7 +438,7 @@ def create_router(engine, DB, WRITE):
         changed=[k for k,r in rows.items() if r!=old.get(k)]
         replaced=any(k not in old or old[k]['raw']!=row['raw'] for k,row in rows.items())
         active_cycle,rules,cycles=context(db)
-        return dict(**view(rows,rules,cycles,account,active_cycle,ComparisonRules(db.get(Cycle,active_cycle))),token=token,changed=changed,
+        return dict(**view(rows,rules,cycles,account,active_cycle,ComparisonRules(db.get(Cycle,active_cycle))),grade_revision=grade_revision(db),token=token,changed=changed,
                     replaced=replaced,warnings=draft['warnings'],**draft['stats'])
 
     @router.post(path+'/preview')
@@ -454,7 +461,7 @@ def create_router(engine, DB, WRITE):
         db.rollback()
         cached={}
         for code,entry in original.items():
-            value=json.loads(entry)
+            value=facts_lib.quality_pair(json.loads(entry))
             if facts_lib.compatible(code,value,needed[code]):
                 cached[code]=value
         hits={k for k,v in cached.items() if not facts_lib.missing(v)}
@@ -536,6 +543,7 @@ def create_router(engine, DB, WRITE):
         stats.update(reused=len(carried) if not reused else len(refreshed),
                      enabled=load_allowed(),hits=len(hits),matching=matching,saveable=len(changes),
                      unresolved=sum(k not in resolved or bool(facts_lib.missing(resolved[k])) for k in needed))
+        comparison_revision=grade_revision(db)
         token=new_id()
         with lock:
             for k in list(drafts):
@@ -543,7 +551,7 @@ def create_router(engine, DB, WRITE):
                     drafts.pop(k)
             drafts[token]=dict(target=(aid,cid),prefs=prefs,until=prior['until'] if reused or body.retry_token else stamp()+1800,
                                queried={k:resolved[k] for k in refreshed},scope=(body.refresh,body.force_item),epoch=start,current=current,
-                               version=body.version,rules=state,rows=rows,warnings=errors,stats=stats,facts=changes,original=original)
+                               grade_revision=comparison_revision,version=body.version,rules=state,rows=rows,warnings=errors,stats=stats,facts=changes,original=original)
         return preview(db,aid,cid,token,{})
 
     @router.post(path+'/calculate')
@@ -558,6 +566,8 @@ def create_router(engine, DB, WRITE):
             return replay
         draft,account,rec,rows=draft_for(db,aid,cid,body.token,body.fixes)
         old=json.loads(draft['current'])
+        check((body.grade_revision or draft['grade_revision']) == grade_revision(db),
+              '特殊装备规则已变，请重新计算')
         changed=rows!=old
         replaced=any(k not in old or old[k]['raw']!=v['raw'] for k,v in rows.items())
         if changed:
@@ -627,10 +637,19 @@ def create_router(engine, DB, WRITE):
     def revision(rows):
         return hashlib.sha256(pack(sorted((r.key,r.updated,r.value) for r in rows)).encode()).hexdigest()
 
+    @router.get('/library/items')
+    def equipment_library(db=DB):
+        if not load_allowed():
+            return []
+        fields = ('id','name','grade','subtype','green','socket','quality','quality_code','previous_quality')
+        return [{k: fact[k] for k in fields if k in fact}
+                for raw in db.scalars(select(LocalFact.value).where(LocalFact.key.like('std1:%')).order_by(LocalFact.updated.desc()))
+                if 'subtype' in (fact:=facts_lib.quality_pair(json.loads(raw)))]
+
     @router.get('/library')
     def library(db=DB):
         rows=list(db.scalars(select(LocalFact).order_by(LocalFact.updated.desc()))) if load_allowed() else []
-        data=[dict(key=r.key,revision=revision([r]),updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact),size=len(r.value.encode()))
+        data=[dict(key=r.key,revision=revision([r]),updated=r.updated,detail=(fact:=facts_lib.quality_pair(json.loads(r.value))),missing=facts_lib.missing(fact),size=len(r.value.encode()))
               for r in rows]
         return dict(enabled=load_allowed(),online=catalog.enabled(),data=data,revision=revision(rows))
 
@@ -666,7 +685,7 @@ def create_router(engine, DB, WRITE):
             merged=facts_lib.combine(before,fresh)
             check(merged!=before or fresh==before,'资料冲突，已保留原值')
             item.value=pack(merged)
-            item.updated=now()
+            item.updated=now(precise=True)
             db.commit()
             epoch+=1
         return {'ok':True}
@@ -717,6 +736,12 @@ def validate_snapshots(tables,repairs=None):
                         check(v.get('quality') in (None,'orange','normal'))
                         if 'quality_code' in v:
                             check(type(v['quality_code']) is int and 0<=v['quality_code']<=2147483647)
+                            if facts_lib.quality_pair(v) != v:
+                                check(repairs is not None, '品质码与分类冲突')
+                                repairs.append(dict(SLOTS)[slot]+' · 品质码与分类冲突，移除自动分类待核实')
+                                v.pop('quality')
+                                rec[field]=pack(rows)
+                        check(v.get('previous_quality') in (None,'orange','normal'))
                         check(v['subtype']==SUB.index(equipment_type(slot)) and type(v['grade']) is int and v['grade']>0)
                         check(all(v.get(f) is None or type(v[f]) is bool for f in ('green','socket')))
                         check(v.get('holes') is None or isinstance(v['holes'],list) and len(v['holes'])<=3)

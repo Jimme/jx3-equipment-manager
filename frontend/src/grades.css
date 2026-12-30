@@ -13,3 +13,11 @@
 .eq-editor{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
 .eq-editor .eq-line:last-child{justify-content:end;margin-bottom:0}
 .eq-line+.eq-panel:has(>.eq-line:only-child){background:none;border:0;padding:0}
+
+dialog.eq-dialog{width:min(440px,94vw);max-height:88dvh;overflow:auto;padding:14px}
+.eq-dialog .eq-editor{margin:0;padding:0;border:0}
+.eq-editor .eq-line:last-child{position:sticky;bottom:0;background:inherit}
+.eq-dialog .eq-line:last-child{background:white;padding:6px 0}
+.eq-filter{flex:1 1 160px;min-width:0;max-width:100%}
+.eq-row{border-top:1px solid var(--line);padding-top:5px}
+.eq-lookup small{overflow-wrap:anywhere}

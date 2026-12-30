@@ -55,7 +55,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.40", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.41", lifespan=lifespan)
     app.include_router(catalog_router)
     app.state.engine = engine
 
@@ -92,8 +92,15 @@ def create_app(data_dir: Path | None = None):
 
     def read_workspace(session, now):
         from .management import account_rows
+        from .models import LocalFact
+        from sqlalchemy import func
+        library_stamp = None
+        if loadouts.load_allowed():
+            library_stamp = list(session.execute(select(func.count(LocalFact.key), func.max(LocalFact.updated))).one())
         return {
             "app_version": app.version,
+            "library_stamp": library_stamp,
+            "grade_revision": loadouts.grade_revision(session),
             "active_cycle_id": session.get(Workspace, 1).active_cycle_id,
             "cycles": [dump(c) for c in session.scalars(select(Cycle).order_by(Cycle.name, Cycle.id))],
             "accounts": account_rows(session),
@@ -118,6 +125,10 @@ def create_app(data_dir: Path | None = None):
         cycle = require(session, Cycle, cycle_id)
         if cycle.archived or cycle.version != payload.version:
             raise HTTPException(409, '周期已变化，请刷新核对规则')
+        def canonical(rows):
+            return {(r['slot'], r.get('item')): r['grade'] for r in rows}
+        if canonical(json.loads(cycle.grade_rules)) == canonical([r.model_dump() for r in payload.rules]):
+            return dump(cycle)
         before = dump(cycle)
         cycle.grade_rules = json.dumps([r.model_dump(exclude_none=True) for r in payload.rules], separators=(',', ':'))
         cycle.version += 1

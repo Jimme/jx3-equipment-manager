@@ -4,26 +4,65 @@ import {api} from './api'
 import {kind,slots,rulesOf,type GradeRule,type Facts} from './grades'
 import './grades.css'
 
-type Info={id:number;subtype:number;name:string;grade:number;socket?:boolean|null;green?:boolean|null;quality?:Facts['quality']}
-type Draft={slot:string;id:string;group:boolean;grade:string;index:number;version:number}
+export type Info={id:number;subtype:number;name:string;grade:number;socket?:boolean|null;green?:boolean|null;quality?:Facts['quality'];quality_code?:number;previous_quality?:string}
+type Draft={slot:string;id:string;group:boolean;grade:string;index:number;version:number;cycleId:string}
 const valid=(v:string)=>/^\d+$/.test(v)&&Number(v)>0&&Number(v)<=2147483647
 const title=(data:Data,slot:string)=>slot==='ring'?'戒指':data.workspace.slots.find(s=>s.key===slot)?.name??slot
-export function Lookup({slot,id,apply}:{slot:string;id:string;apply:(item:Info)=>void}){
+let cached:Promise<Info[]>|undefined
+const listeners=new Set<()=>void>()
+export function invalidateEquipment(broadcast=false){
+ cached=undefined
+ listeners.forEach(f=>f())
+ if(broadcast)try{localStorage.setItem('jx3-library-change',String(Date.now()))}catch{/* storage disabled */}
+}
+function localItems(){
+ if(!cached){
+   const task=api<Info[]>('/library/items').catch(e=>{if(cached===task)cached=undefined;throw e})
+   cached=task
+ }
+ return cached
+}
+export function Lookup({data,slot,id,apply,anySlot=false,auto=false,shortcuts=[]}:{data:Data;slot:string;id:string;apply:(item:Info|{id:number;subtype?:undefined})=>void;anySlot?:boolean;auto?:boolean;shortcuts?:GradeRule[]}){
  const seq=useRef(0)
  const update=useRef(apply);update.current=apply
- useEffect(()=>{note('');return ()=>{seq.current++}},[id,slot])
- const [list,set]=useState<Info[]>([]),[msg,note]=useState(''),[busy,wait]=useState(false)
+ const [open,toggle]=useState(anySlot),[term,search]=useState(''),[limit,more]=useState(8)
+ const [list,set]=useState<Info[]>([]),[msg,note]=useState(''),[busy,wait]=useState(false),[epoch,bump]=useState(0)
+ useEffect(()=>{note('');wait(false);return ()=>{seq.current++}},[id,slot,epoch,open])
  useEffect(()=>{
+   const reset=()=>{set([]);seq.current++;bump(v=>v+1)}
+   listeners.add(reset)
+   return ()=>{listeners.delete(reset)}
+ },[])
+ useEffect(()=>{
+   if(!open)return
    let live=true
-   api<{data:{key:string;detail:Info}[]}>('/library').then(r=>{
-     if(live)set(r.data.filter(x=>x.key.startsWith('std1:'+kind(slot)+':')&&slots[x.detail.subtype]===slot).map(x=>x.detail))
-   }).catch(()=>{if(live)note('本地资料不可用，仍可手填')})
+   localItems().then(items=>{if(live)set(items.filter(x=>anySlot||slots[x.subtype]===slot))})
+     .catch(()=>{if(live)note('本地资料不可用，仍可手填')})
    return ()=>{live=false}
- },[slot])
- const local=list.find(x=>x.id===Number(id))
- return <div className="eq-lookup">
- {list.length>0&&<select aria-label="选用个人资料" value="" onChange={e=>{const found=list.find(x=>x.id===Number(e.target.value));if(found){note('');apply(found)}}}><option value="">个人资料库 · 本部位</option>{list.map(x=><option key={x.id} value={x.id}>{x.name} · {x.grade} 品 #{x.id}</option>)}</select>}
- {local?<button type="button" onClick={()=>apply(local)}>使用 {local.name} · {local.grade} 品</button>:<button type="button" disabled={busy||!valid(id)} onClick={async()=>{
+ },[open,slot,epoch])
+ const exact=list.filter(x=>x.id===Number(id))
+ const unique=anySlot&&auto&&exact.length===1?exact[0]:undefined
+ const recognized=useRef('')
+ useEffect(()=>{
+   const key=unique?unique.id+':'+unique.subtype:''
+   if(unique&&recognized.current!==key)update.current(unique)
+   recognized.current=key
+ },[unique,id])
+ const query=term.trim()||(anySlot?id:'')
+ const filtered=list.filter(x=>!query||x.name?.includes(query)||String(x.id).includes(query))
+ const rules=shortcuts.filter(r=>r.item&&(!query||String(r.item).includes(query)))
+ async function shortcut(n:number){
+   if(n===Number(id))return
+   const turn=++seq.current
+   let found:Info|undefined
+   try{found=(await localItems()).find(x=>x.id===n&&slots[x.subtype]===slot)}catch{/* offline manual */}
+   if(turn===seq.current)update.current(found??{id:n})
+ }
+ return <>
+ {shortcuts.length>0&&<div className="eq-line">{rules.slice(0,open?limit:3).map(r=><button type="button" key={r.item} onClick={()=>void shortcut(r.item!)}>#{r.item} ≈{r.grade}</button>)}</div>}
+ <div className="eq-lookup">
+ {!anySlot&&<button type="button" aria-expanded={open} onClick={()=>toggle(!open)}>{open?'收起资料':shortcuts.length>3?'更多编号 / 个人资料':'选用个人资料'}</button>}
+ {valid(id)&&<button type="button" disabled={busy} onClick={async()=>{
    wait(true);note('');const turn=++seq.current
    try{
     const values=await api<Info[]>('/catalog/lookup','POST',{kind:kind(slot),ids:[Number(id)]})
@@ -31,10 +70,37 @@ export function Lookup({slot,id,apply}:{slot:string;id:string;apply:(item:Info)=
     const info=values.find(v=>v.id===Number(id)&&slots[v.subtype]===slot)
     if(!info)note('未找到对应部位，请核实编号')
     else {note(info.name+' · '+info.grade+' 品');update.current(info)}
-   }catch(e){if(seq.current===turn)note(e instanceof Error?e.message:'联网失败，请手动确认')}finally{wait(false)}
+   }catch(e){if(seq.current===turn)note(e instanceof Error?e.message:'联网失败，请手动确认')}finally{if(turn===seq.current)wait(false)}
  }}>{busy?'查询中…':'联网核实'}</button>}
+ {open&&<><input className="eq-filter" type="search" aria-label="搜索个人资料" placeholder="按名称或编号找装备" value={term} onChange={e=>{search(e.target.value);more(8)}}/>
+ {exact.length>1&&<small>多个部位同号，请选对应装备或手动核对部位</small>}
+ {filtered.length>0?<select aria-label="选用个人资料" value="" onChange={e=>{const x=filtered[Number(e.target.value)];if(x&&e.target.value!==''){search('');note('');apply(x)}}}><option value="">本地匹配 {filtered.length} 条</option>{filtered.slice(0,limit).map((x,i)=><option key={x.subtype+':'+x.id} value={i}>{title(data,slots[x.subtype])} · {x.name} · {x.grade} 品 #{x.id}</option>)}</select>:<small>无本地匹配，可手填</small>}
+ {Math.max(filtered.length,rules.length)>limit&&<button type="button" onClick={()=>more(limit+12)}>显示更多</button>}</>}
  {msg&&<small role="status">{msg}</small>}
- </div>
+ </div></>
+}
+
+type Entry={equipment:Pick<import('./types').Template,'equipment_type'|'quality'|'item_id'|'name'> & {actual_grade:number|null};quantity:number}
+function entries({matrix,daily}:Pick<Data,'matrix'|'daily'>):Entry[]{
+ return [...Object.values(matrix?.cells??{}).flatMap(person=>Object.values(person).flatMap(c=>c.equipment?[{equipment:c.equipment,quantity:1}]:[])),...daily?.warehouse??[],...daily?.drops??[]]
+}
+function impact(rows:Entry[],before:GradeRule[],after:GradeRule[],selected:GradeRule,previous?:GradeRule){
+ const concerned=rows.filter(({equipment:e})=>[selected,previous].some(r=>r?.slot===e.equipment_type))
+ const index=(list:GradeRule[])=>new Map(list.map(r=>[r.slot+':'+(r.item??'orange'),r.grade]))
+ const left=index(before),right=index(after)
+ function explain({equipment:e}:Entry,map:ReturnType<typeof index>){
+   const prefix=e.equipment_type+':'
+   const single=e.item_id&&map.get(prefix+e.item_id),group=map.get(prefix+'orange')
+   if(single)return '指定 '+single
+   if(group&&e.quality==='orange')return '整类 '+group
+   if(group&&e.item_id&&!e.quality&&group!==e.actual_grade)return '品质待核实'
+   return '真实 '+(e.actual_grade??'待识别')
+ }
+ const changed=concerned.filter(x=>explain(x,left)!==explain(x,right))
+ const unlinked=concerned.filter(x=>!x.equipment.item_id&&!x.equipment.quality).length
+ const pending=concerned.filter(x=>explain(x,right)==='品质待核实').length
+ const example=changed.slice(0,2).map(x=>(x.equipment.name||'#'+(x.equipment.item_id??'未关联'))+' '+explain(x,left)+' → '+explain(x,right)).join('、')
+ return '影响 '+changed.length+' 条 / '+changed.reduce((n,x)=>n+x.quantity,0)+' 件 · 未关联 '+unlinked+' 条 · 待核实 '+pending+' 条'+(example?'。'+example:'')
 }
 
 export function GradeRules({data,cycle,run,disabled,dirty,quick}:{data:Data;cycle:Cycle;run:Run;disabled:boolean;dirty?:(v:boolean)=>void;quick?:{slot:string;item:number;quality?:Facts['quality']|null}}){
@@ -45,34 +111,73 @@ export function GradeRules({data,cycle,run,disabled,dirty,quick}:{data:Data;cycl
  useLayoutEffect(()=>{if(draft){dirty?.(true);return ()=>dirty?.(false)}},[!!draft])
  const begin=(index=-1,group=false)=>{
    const row=rules[index]
-   show('')
-   edit({slot:row?.slot??quick?.slot??'weapon',group:row?!!row.quality:group,id:String(row?.item??quick?.item??''),grade:String(row?.grade??''),index,version:cycle.version})
+   report.current++;prior.current=document.activeElement as HTMLElement;show('');notify('');include(undefined)
+   if(!quick&&row&&draft){search(String(row.item??title(data,row.slot)+' 橙色'));more(10);panel.current?.querySelector<HTMLInputElement>('.eq-editor input:last-of-type')?.focus()}
+   edit({slot:row?.slot??quick?.slot??'weapon',group:row?!!row.quality:group,id:String(row?.item??quick?.item??''),grade:String(row?.grade??''),index,version:cycle.version,cycleId:cycle.id})
  }
- const stale=draft&&draft.version!==cycle.version
+ const stale=draft&&(draft.version!==cycle.version||draft.cycleId!==cycle.id)
  const duplicate=draft?rules.findIndex((r,i)=>i!==draft.index&&r.slot===draft.slot&&r.item===(draft.group?undefined:Number(draft.id))):-1
  const current=quick?rules.findIndex(r=>r.slot===quick.slot&&r.item===quick.item):-1
  const groupIndex=quick?rules.findIndex(r=>r.slot===quick.slot&&r.quality==='orange'):-1
- function save(next:GradeRule[],done:string){
+ function save(next:GradeRule[],done:string,after?:()=>void){
    void run(async()=>{
      await api('/cycles/'+cycle.id+'/grade-rules','PUT',{version:cycle.version,rules:next})
      try{localStorage.setItem('jx3-grade-rules-change',JSON.stringify([cycle.id,Date.now()]))}catch{/* 版本校验仍由服务端执行 */}
-   },done,()=>edit(undefined))
+   },done,()=>{edit(undefined);after?.()}).then(ok=>{if(!ok)notify("未保存，请核对周期版本或重试")})
  }
- const rows=draft?[...Object.values(data.matrix?.cells??{}).flatMap(person=>Object.values(person).map(c=>c.equipment)),...[...(data.daily?.warehouse??[]),...(data.daily?.drops??[])].map(i=>i.equipment)].filter(e=>e&&e.equipment_type===draft.slot):[]
- const matched=rows.filter(e=>draft?.group?e?.quality==='orange'&&!rules.some((r,i)=>i!==draft.index&&r.slot===draft.slot&&r.item&&r.item===e.item_id):e?.item_id===Number(draft?.id))
+ const [filter,search]=useState(''),[limit,more]=useState(10)
+ const report=useRef(0)
+ const [others,include]=useState<Entry[]>(),[notice,notify]=useState('')
+ const panel=useRef<HTMLElement>(null)
+ const prior=useRef<HTMLElement|null>(null)
+ const Editor=quick?'dialog':'div'
+ useLayoutEffect(()=>{
+   if(!draft)return
+   const box=panel.current?.querySelector<HTMLDialogElement>('dialog.eq-dialog')
+   const cancel=(e:Event)=>{e.preventDefault();e.stopPropagation();if(confirm('放弃这份规则草稿？'))panel.current?.querySelector<HTMLButtonElement>('.eq-cancel')?.click()}
+   box?.addEventListener('cancel',cancel)
+   if(quick)box?.showModal()
+   const input=panel.current?.querySelector<HTMLInputElement>('.eq-editor input')
+   input?.focus()
+   return ()=>{report.current++;box?.removeEventListener('cancel',cancel);box?.close();requestAnimationFrame(()=>{if(prior.current?.isConnected)prior.current.focus()
+     else panel.current?.querySelector<HTMLElement>('.eq-line button,.eq-toggle')?.focus()})}
+ },[!!draft])
+ const selected:GradeRule=draft?{slot:draft.slot,grade:Number(draft.grade),...(draft.group?{quality:'orange'}:{item:Number(draft.id)})}:{slot:'',grade:0}
+ const existing=draft?rules[draft.index]:undefined
+ const same=existing&&existing.slot===selected.slot&&existing.item===selected.item&&existing.grade===selected.grade
+ const next=rules.slice()
+ if(draft)next[draft.index<0?rules.length:draft.index]=selected
+ const visible=draft||!open?[]:rules.map((r,i)=>({r,i})).filter(({r})=>(title(data,r.slot)+' '+(r.item??'橙色')+' '+r.grade).includes(filter.trim()))
+ const rows=draft?[...entries(data),...others??[]]:[]
+ const problem=!draft?'':stale?'周期已变化，请取消后重新核对':duplicate>=0?'已有相同规则':next.length>1000?'已达 1000 条，请先删除旧规则':!draft.group&&!valid(draft.id)?'请填装备编号（1～2147483647）':!valid(draft.grade)?'请填等效品级（1～2147483647）':''
+ const discard=()=>{if(!disabled&&(!draft||same||(!draft.grade&&!draft.id)||confirm('放弃这份规则草稿？')))edit(undefined)}
  const change=(v:Partial<Draft>)=>{if(draft)edit({...draft,...v})}
  const button=(text:string,action:()=>void)=><button type="button" disabled={disabled||cycle.archived} onClick={action}>{text}</button>
- return <section className="eq-panel">
+ return <section ref={panel} className="eq-panel">
+ {quick&&!draft&&disabled&&<small>请先完成或取消当前编辑</small>}
  {!draft&&quick&&<div className="eq-line">{button(current<0?'设置等效品级':'编辑等效品级',()=>begin(current))}
  {quick.quality==='orange'&&groupIndex<0&&button('设置同部位橙装',()=>begin(-1,true))}</div>}
  {!quick&&<button type="button" className="eq-toggle" aria-expanded={open} onClick={()=>toggle(!open)} disabled={!!draft}>特殊装备 · {rules.length} 条 <span>{open?'收起':'展开'}</span></button>}
  {open&&!quick&&<>
- <small>全部账号共用，指定装备优先。只影响比较，新周期不继承。</small>
- {rules.map((r,i)=><div className="eq-line" key={i}><b>{title(data,r.slot)} {r.item?'#'+r.item:'· 橙色'}</b><span>按 {r.grade} 品</span>{!draft&&<>
- {button('编辑',()=>begin(i))}{button('删除',()=>{if(confirm('删除「'+cycle.name+'」'+title(data,r.slot)+(r.item?' #'+r.item:' 橙色')+'规则？所有账号将重新按其余规则或真实品级比较。'))save(rules.filter((_,k)=>i!==k),'规则已删除')})}</>}</div>)}
- {!draft&&button('添加规则',()=>begin())}
+ {!draft&&<small>全部账号共用，指定装备优先。只影响比较，新周期不继承。</small>}
+ {!draft&&<>
+ <div className="eq-line">{button('添加规则',()=>begin())}{rules.length>5&&<input type="search" className="eq-filter" placeholder="部位、编号或品级" aria-label="筛选规则" value={filter} onChange={e=>{search(e.target.value);more(10)}}/>}</div>
+ {visible.slice(0,limit).map(({r,i},index)=><div className="eq-line eq-row" key={r.slot+':'+r.item}><b>{title(data,r.slot)} {r.item?'#'+r.item:'· 橙色'}</b><span>按 {r.grade} 品</span>
+ {button('编辑',()=>begin(i))}{button('删除',()=>{
+   const remaining=rules.filter((_,k)=>i!==k)
+   const fallback=r.item&&remaining.find(x=>x.slot===r.slot&&x.quality)
+   if(confirm('删除「'+cycle.name+'」'+title(data,r.slot)+(r.item?' #'+r.item:' 橙色')+'规则？全部账号生效。'+(fallback?'已确认橙色按 '+fallback.grade+' 品，其余按真实品级或待核实。':'未命中其他指定规则时按真实品级。')+'\n当前账号 · '+impact(entries(data),rules,remaining,r))){
+     save(remaining,'规则已删除',()=>requestAnimationFrame(()=>{const buttons=panel.current?.querySelectorAll<HTMLElement>('.eq-row button:first-of-type')
+       ;(buttons?.[Math.min(index,buttons.length-1)]??panel.current?.querySelector<HTMLElement>('.eq-line button'))?.focus()}))
+   }
+ })}</div>)}
+ {visible.length>limit&&button('显示更多规则',()=>more(limit+20))}
  </>}
- {draft&&<div className="eq-editor" onKeyDown={e=>{if(e.key==='Enter')e.preventDefault()}}>
+ </>}
+ {draft&&<Editor className={quick?'eq-dialog':'eq-inline'} aria-label="编辑比较规则" onKeyDown={e=>{
+   if(e.key==='Enter'&&e.target instanceof HTMLInputElement&&!e.nativeEvent.isComposing)e.preventDefault()
+   if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();if(!e.repeat)discard()}
+ }}><div className="eq-editor">
  <b>{cycle.name} · {draft.index<0?'新增':'编辑'}规则</b>
  <div className="eq-line">
  {!quick&&<label>匹配方式<select value={draft.group?'group':'single'} onChange={e=>change({group:e.target.value==='group'})}><option value="single">指定装备</option><option value="group">部位＋品质</option></select></label>}
@@ -80,14 +185,24 @@ export function GradeRules({data,cycle,run,disabled,dirty,quick}:{data:Data;cycl
  {draft.group?<b>橙色</b>:quick?<span>#{quick.item}</span>:<label>装备编号<input inputMode="numeric" value={draft.id} onChange={e=>{show('');change({id:e.target.value})}}/></label>}
  <label>等效品级<input inputMode="numeric" value={draft.grade} onChange={e=>change({grade:e.target.value})}/></label>
  </div>
- {!draft.group&&!quick&&<><Lookup key={draft.slot} slot={draft.slot} id={draft.id} apply={x=>{change({id:String(x.id)});show(x.name+' · '+x.grade+' 品')}}/><small>{recognized||'手填编号请核对部位，无需联网也能保存'}</small></>}
- <small>{quick?'全部账号生效 · ':''}本账号匹配 {matched.length} 条 {matched[0]?.name} · 未关联 {rows.filter(x=>!x?.item_id&&!x?.quality).length} 条{draft.group?' · 包括往期同部位橙装':''}</small>
- {stale?<strong>周期已变化，请取消后重新核对</strong>:duplicate>=0?<strong>已有相同规则，请编辑原条目</strong>:null}
- <div className="eq-line"><button type="button" onClick={()=>edit(undefined)}>取消规则</button><button type="button" className="primary" disabled={disabled||cycle.archived||stale||duplicate>=0||!valid(draft.grade)||!draft.group&&!valid(draft.id)} onClick={()=>{
-  const rule:GradeRule={slot:draft.slot,grade:Number(draft.grade),...(draft.group?{quality:'orange'}:{item:Number(draft.id)})}
-  const next=rules.slice();next[draft.index<0?rules.length:draft.index]=rule
-  save(next,'比较规则已更新')
- }}>保存规则</button></div>
- </div>}
+ {!draft.group&&!quick&&<><Lookup data={data} anySlot auto={draft.index<0||existing?.item!==Number(draft.id)} slot={draft.slot} id={draft.id} apply={x=>{if(x.subtype!=null){change({slot:slots[x.subtype],id:String(x.id)});show(x.name+' · '+x.grade+' 品 · '+title(data,slots[x.subtype]))}}}/><small>{recognized||'核对部位和编号即可保存'}</small></>}
+ <small>全部账号生效 · {cycle.id!==data.cycleId?'按所选周期模拟现有装备':'当前周期'}{draft.group?' · 含往期同部位橙装':''}</small>
+ {!problem&&<small>{others?'所有启用账号':'当前账号'} · {impact(rows,rules,next,selected,existing)}</small>}
+ {!others&&data.workspace.accounts.some(a=>!a.archived&&a.id!==data.accountId)&&button('查看全部启用账号影响',async()=>{
+   const task=++report.current
+   const result:Entry[]=[]
+   notify('正在汇总…')
+   try{
+     for(const a of data.workspace.accounts.filter(a=>!a.archived&&a.id!==data.accountId)){
+       if(task!==report.current)return
+       result.push(...entries(await api<Pick<Data,'matrix'|'daily'>>('/accounts/'+a.id+'/snapshot')))
+     }
+     if(task===report.current){include(result);notify('')}
+   }catch{if(task===report.current)notify('读取失败，仍显示本账号')}
+ })}
+ {problem&&<small role="status">{problem}</small>}{duplicate>=0&&!stale&&button('编辑原条目',()=>{if(confirm('放弃当前草稿并定位已有规则？'))begin(duplicate)})}
+ {notice&&<small role="alert">{notice}</small>}
+ <div className="eq-line"><button className="eq-cancel" type="button" onClick={()=>edit(undefined)}>取消规则</button><button type="button" className="primary" disabled={disabled||cycle.archived||!!problem||same} onClick={()=>save(next,'比较规则已更新')}>保存规则</button></div>
+ </div></Editor>}
  </section>
 }

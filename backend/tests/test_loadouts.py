@@ -133,6 +133,10 @@ def test_library_is_private_and_offline(client,setup,monkeypatch):
     assert sorted(calls)==[6,7,8]
     assert client.get('/api/library').json()['data']==[]
     save(setup,v)
+    assert client.get('/api/library/items').json()==[dict(id=104,subtype=3,grade=100,name='样本',socket=False,green=False)]
+    monkeypatch.setenv('JX3_PERSONAL_LIBRARY','0')
+    assert client.get('/api/library/items').json()==[]
+    monkeypatch.setenv('JX3_PERSONAL_LIBRARY','1')
     assert 'personal_catalog' not in export(client)['tables']
     assert preview(setup,whole(setup,1))['hits']==1 and len(calls)==3
     assert client.delete('/api/library/all',params={'expected':client.get('/api/library').json()['revision']}).is_success
@@ -374,3 +378,28 @@ def test_undo_invalid_previous(client,setup,tmp_path):
             actual,=export(dest)['tables']['loadouts']
         assert actual['version']>restored['version']
         assert actual==dict(restored,version=actual['version'])
+
+
+def test_rule_change_preserves_draft_and_rejects_stale_apply(client,setup):
+    v=preview(setup,whole(setup))
+    path='/api/cycles/'+setup['cycle']['id']+'/grade-rules'
+    rule=dict(slot='weapon',item=101,grade=1500)
+    for version in (0,1):
+        assert client.put(path,json=dict(version=version,rules=[rule])).json()['version']==1
+    body=dict(token=v['token'],grade_revision=v['grade_revision'],request_id=str(uuid4()),fixes={'hat':dict(base=123)})
+    assert client.post(outfit(setup)+'/apply',json=body).status_code==409
+    new=client.post(outfit(setup)+'/calculate',json=body).json()
+    assert new['cells']['hat']['values']['基础']==123
+    assert new['grade_revision']!=v['grade_revision']
+    body.update(grade_revision=new['grade_revision'])
+    assert client.post(outfit(setup)+'/apply',json=body).is_success
+
+
+def test_quality_changes_require_confirmation():
+    old=dict(subtype=1,quality_code=5,quality='orange')
+    for fresh in (dict(subtype=1,quality_code=99),dict(subtype=1,quality_code=4,quality='normal')):
+        result=L.facts_lib.combine(old,fresh)
+        assert result.get('quality') is None and result['previous_quality']=='orange'
+        assert result['quality_code']==fresh['quality_code']
+    assert L.facts_lib.combine(result,fresh)['quality']=='normal'
+    assert L.facts_lib.quality_pair(dict(old,quality_code=99)).get('quality') is None

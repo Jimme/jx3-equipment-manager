@@ -1,5 +1,5 @@
 import {confirmRisk} from './Modal'
-import {gradeOf,parseFacts} from './grades'
+import {grades,gradeOf,parseFacts,identity} from './grades'
 import { requestId as newRequestId } from './requestId';
 import { Fragment, useRef, useLayoutEffect, useEffect, useMemo, useState } from 'react';
 import { api, isMutationUncertain, optionalInteger } from './api';
@@ -16,13 +16,15 @@ export type InventorySelection = { tab: StockTarget | 'gaps' | 'history'; equipm
 export type InventoryDialog = ({ kind: 'add'; target: StockTarget; equipmentType?: string; grade?: number; cycle?:string } | { kind: 'edit'; target: StockTarget; item: InventoryItem } | { kind: 'transfer'; inline?:boolean; item: InventoryItem }) & { requestId: string };
 
 function candidateStatus({equipment:e}:InventoryItem,target:number,mode:string,prior:number|null){
- const g=gradeOf(e)
- if(g==null)return '比较品级待核实'
- if(g<target)return '仅提升品级'
- if(g>target||mode==='grade')return '可达标'
- const socket=e.socket_applicable?e.has_constitution_socket:true
- if(socket===false||e.green_stats_ok===false)return prior===target?'仅改善属性':'仅提升品级'
- return socket&&e.green_stats_ok?'可达标':'仅提升品级 · 待核实'
+ const outcomes=grades(e).map(g=>{
+   if(g==null)return '比较品级待核实'
+   if(g<target)return '仅提升品级'
+   if(g>target||mode==='grade')return '可达标'
+   const socket=e.socket_applicable?e.has_constitution_socket:true
+   if(socket===false||e.green_stats_ok===false)return prior===target?'仅改善属性':'仅提升品级'
+   return socket&&e.green_stats_ok?'可达标':'仅提升品级 · 待核实'
+ })
+ return outcomes.every(v=>v===outcomes[0])?outcomes[0]:'品质待核实，暂不能判断'
 }
 
 function equipmentName(data: Data, type: string) {
@@ -154,7 +156,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
     seen.add(key)
   }
   const distinction=(item:InventoryItem)=>ambiguous.has(visibleKey(item))?
-    [item.equipment.name,attributes(item),extraInfo(item)].filter(Boolean).join(' · '):''
+    [item.equipment.name,attributes(item),extraInfo(item)].filter(Boolean).join(' · '):identity(item.equipment)
   const chosenDrops = tab === 'drops' ? items.filter(item => item.id in selectedDrops) : [];
   const changedDrops = chosenDrops.filter(item => item.version !== selectedDrops[item.id]);
   const missingDrops = Object.keys(selectedDrops).length - chosenDrops.length;
@@ -213,7 +215,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   async function clearWarehouse() {
     const warehouse = daily.warehouse;
     const total = warehouse.reduce((count, item) => count + item.quantity, 0);
-    if (!warehouse.length || !await confirmRisk(`清空「${data.matrix!.account.name}」共享仓库的全部 ${warehouse.length} 种配置、${total} 件装备？包含所有品级和筛选隐藏的库存。确认后先自动备份，再清空库存。可从近期操作记录尝试恢复。`)) return;
+    if (!warehouse.length || !await confirmRisk(`清空「${data.matrix!.account.name}」共享仓库的全部 ${warehouse.length} 种配置、${total} 件装备？包含所有品级和筛选隐藏的库存。${warehouse.filter(x=>identity(x.equipment)).map(x=>identity(x.equipment)+' ×'+x.quantity).join('、')} 确认后先自动备份，再清空库存。可从近期操作记录尝试恢复。`)) return;
     void guardQuantities(run,'warehouse',warehouse)(() => api(`${path}/warehouse/clear`, 'POST', {
       request_id: newRequestId(), versions: Object.fromEntries(warehouse.map(item => [item.id, item.version])),
     }), '已备份并清空共享仓库');
@@ -243,7 +245,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
       {stockTab && <div className="button-row">{equipmentType && <button className="primary" disabled={pending || !data.cycleId} onClick={() => setDialog({ kind: 'add', target: stockTab, equipmentType, requestId: newRequestId() })}>{stockTab === 'warehouse' ? '添加此部位库存' : '记录此部位掉落'}</button>}
             {equipmentType && <button disabled={pending} onClick={() => setSelection({ tab: stockTab })}>查看全部部位</button>}
             {stockTab === 'warehouse' && !equipmentType && daily.warehouse.length>0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={clearWarehouse}>清空共享仓库</button></details>}
-            {stockTab === 'drops' && !equipmentType && daily.drops.length > 0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={async () => { if (await confirmRisk(`清空「${data.matrix!.account.name}」全部 ${daily.drops.reduce((a,x)=>a+x.quantity,0)} 件掉落？仓库和角色装备不会改变。可从近期操作记录尝试恢复。`)) void guardQuantities(run,'drops',daily.drops)(() => api(`${path}/drops/clear`, 'POST', { request_id: newRequestId(), expected_version: daily.drop_version }), '已清空掉落备忘，仓库未改变'); }}>清空本次掉落</button></details>}
+            {stockTab === 'drops' && !equipmentType && daily.drops.length > 0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={async () => { if (await confirmRisk(`清空「${data.matrix!.account.name}」全部 ${daily.drops.reduce((a,x)=>a+x.quantity,0)} 件掉落？${daily.drops.filter(x=>identity(x.equipment)).map(x=>identity(x.equipment)+' ×'+x.quantity).join('、')} 仓库和角色装备不会改变。可从近期操作记录尝试恢复。`)) void guardQuantities(run,'drops',daily.drops)(() => api(`${path}/drops/clear`, 'POST', { request_id: newRequestId(), expected_version: daily.drop_version }), '已清空掉落备忘，仓库未改变'); }}>清空本次掉落</button></details>}
       </div>}
       {stockTab && <button className="quiet-button" disabled={pending} onClick={() => setSelection(null)}>收起明细</button>}
     </div>
@@ -274,8 +276,8 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         {!data.cycleId && <p className="hint">请先在“装备周期”中创建装备周期。</p>}
         {items.length === 0 ? <p className="small-empty">{tab === 'warehouse' ? '共享仓库还没有库存。' : '本次还没有记录掉落。'}</p> : <div className="daily-table-scroll"><table className="daily-table stock-detail"><thead><tr>{tab==='drops'&&<th>选择</th>}<th>部位</th><th>品级</th><th>配置</th><th>数量</th><th>操作</th></tr></thead><tbody>{items.map(item => <Fragment key={item.id}><tr>
           {tab==='drops'&&<td><label className="check"><input type="checkbox" aria-label={`选择掉落${item.label} ${item.equipment.actual_grade}品 ${distinction(item)}`.trim()} checked={item.id in selectedDrops} onChange={e => setSelectedDrops(old => { const next = { ...old }; if (e.target.checked) next[item.id] = item.version; else delete next[item.id]; return next; })}/></label></td>}
-          <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}{item.equipment.comparison_basis==='pending'?' · 待核实':gradeOf(item.equipment)!==item.equipment.actual_grade?' ≈'+gradeOf(item.equipment):''}</strong></td>
-          <td>{item.equipment.name} {attributes(item,ambiguous.has(visibleKey(item)))}
+          <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}{item.equipment.comparison_basis==='pending'?' · 品质未确认':gradeOf(item.equipment)!==item.equipment.actual_grade?' ≈'+gradeOf(item.equipment):''}</strong></td>
+          <td>{item.equipment.name} {attributes(item)}
             {ambiguous.has(visibleKey(item))&&<small className="stock-diff">
               {choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note.length>24?item.equipment.note.slice(0,10)+'…'+item.equipment.note.slice(-12):item.equipment.note}
             </small>}

@@ -458,6 +458,11 @@ def make_inventory_router(engine, read_database):
                 None: '未知', True: '有', False: '无'}[template.has_constitution_socket]
             green = {None: '未知', True: '达标', False: '未达标'}[template.green_stats_ok]
             parts = ['体质孔：' + hole, '绿字：' + green]
+            facts = json.loads(template.pendant or '{}')
+            if facts.get('item'):
+                parts.append('#'+str(facts['item']))
+            if facts.get('quality'):
+                parts.append('橙色' if facts['quality']=='orange' else '非橙色')
             for prefix, title in [('enchant', '附魔'), ('rainbow', '五彩石')]:
                 state = getattr(config, f'{prefix}_state')
                 if state in ('not_applicable', 'unknown'):

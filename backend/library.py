@@ -48,8 +48,17 @@ def missing(fact):
     return absent
 
 
+def quality_pair(value):
+    if value and 'quality_code' in value:
+        expected = {4: 'normal', 5: 'orange'}.get(value['quality_code'])
+        if not expected or value.get('quality') != expected:
+            return {k: v for k, v in value.items() if k != 'quality'}
+    return value
+
+
 def combine(before, fresh):
     """A partial response cannot erase known fields or silently change identity."""
+    before, fresh = quality_pair(before), quality_pair(fresh)
     if not before or not fresh or before == fresh:
         return fresh or before
     if 'effects' in fresh or 'level' in fresh:
@@ -60,6 +69,14 @@ def combine(before, fresh):
     if before.get('subtype') != fresh.get('subtype') or (grade_changed and missing(fresh)):
         return before
     result = {**before, **{k: v for k, v in fresh.items() if v is not None}}
+    if 'quality_code' in fresh or fresh.get('quality'):
+        for field in ('quality_code', 'quality', 'previous_quality'):
+            result.pop(field, None)
+            if field in fresh:
+                result[field] = fresh[field]
+        if before.get('quality') and before['quality'] != fresh.get('quality'):
+            result['previous_quality'] = before['quality']
+            result.pop('quality', None)
     if fresh.get('holes') is None and before.get('holes') is not None:
         result['holes'] = before['holes']
         result['socket'] = before.get('socket')

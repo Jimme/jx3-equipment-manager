@@ -410,6 +410,12 @@ def test_grade_rules_backup_round_trip(client,setup):
     assert plan.is_success and apply(client,plan.json()).is_success
     row=export(client)['tables']['equipment_cycles'][0]
     assert json.loads(row['grade_rules'])==rules
+    data['tables']['equipment_cycles'][0]['grade_rules']=json.dumps([dict(rules[1],item=None,grade=110)])
+    plan=review(client,data)
+    assert plan['rule_changes'][0]['rows']==[dict(slot='weapon',item=123,before=105,after=None),
+                                            dict(slot='pendant',item=None,before=120,after=110)]
+    assert apply(client,plan).is_success
+    assert json.loads(export(client)['tables']['equipment_cycles'][0]['grade_rules'])==[dict(rules[1],grade=110)]
     data['tables']['equipment_cycles'][0]['grade_rules']=json.dumps(rules*2)
     assert client.post('/api/data/import-preview',json=data).status_code>=400
 

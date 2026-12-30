@@ -1,4 +1,5 @@
-import {grades,gradeOf,gradeText} from './grades'
+import {invalidateEquipment} from './GradeRules'
+import {grades,gradeOf,gradeText,identity} from './grades'
 import { version as buildVersion } from '../package.json';
 import { requestId as newRequestId } from './requestId';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -103,7 +104,10 @@ import { setOperationContext } from './api';
 import { characterLabels } from './wishlist';
 import type { Gap } from './types';
 
+let libraryStamp=''
 function labelMatrix(data: Data) {
+  const stamp=JSON.stringify(data.workspace.library_stamp)
+  if(libraryStamp!==stamp){libraryStamp=stamp;invalidateEquipment()}
   if (data.matrix) {
     const labels = characterLabels(data);
     data.matrix.characters = data.matrix.characters.map((c, i) => ({ ...c, name: labels[i].name }));
@@ -212,15 +216,21 @@ function App() {
 
   async function load(accountId?: string) {
     const version = ++loadVersion.current;
-    const workspace = await api<Workspace & {app_version?: string}>('/workspace');
-    const preferredAccount = accountId || selectedAccount.current || rememberedAccount();
-    const activeAccount = workspace.accounts.find(a => a.id === preferredAccount && !a.archived) ?? workspace.accounts.find(a => !a.archived);
-    const selectedCycle = workspace.active_cycle_id ?? '';
-    const [matrix, grades, daily] = await Promise.all([
-      activeAccount ? api<Matrix & { all_characters: Character[] }>(`/accounts/${activeAccount.id}/matrix?include_archived=true`) : Promise.resolve(null),
-      api<number[]>('/grades'),
-      activeAccount ? api<DailyData>(`/accounts/${activeAccount.id}/daily?include_gaps=false`) : Promise.resolve(null),
-    ]);
+    type Snapshot = {workspace:Workspace & {app_version?:string};matrix:Matrix & {all_characters:Character[]};daily:DailyData;grades:number[]}
+    const preferred = accountId || selectedAccount.current || rememberedAccount()
+    const fetchSnapshot = (id:string) => api<Snapshot>('/accounts/'+id+'/snapshot')
+    let snap = preferred ? await fetchSnapshot(preferred).catch(e=>{
+      if(e instanceof ApiError && [404,409].includes(e.status))return undefined
+      throw e
+    }) : undefined
+    if(version!==loadVersion.current)return
+    const initial = snap?.workspace ?? await api<Snapshot['workspace']>('/workspace')
+    const activeAccount = initial.accounts.find(a=>a.id===preferred&&!a.archived) ?? initial.accounts.find(a=>!a.archived)
+    if(activeAccount && snap?.matrix.account.id!==activeAccount.id)snap=await fetchSnapshot(activeAccount.id)
+    if(!activeAccount)snap=undefined
+    const workspace=snap?.workspace??initial
+    const selectedCycle=workspace.active_cycle_id??''
+    const matrix=snap?.matrix??null,daily=snap?.daily??null,grades=snap?.grades??await api<number[]>('/grades')
     if (version !== loadVersion.current) return;
     const nextAccount = activeAccount?.id ?? '';
     const target = editing?.character ?? batchCharacter ?? growthCharacter;
@@ -243,14 +253,22 @@ function App() {
     setTargetDraft(draft => draft?.accountId === activeAccount?.id ? draft : null);
   }
 
+  const queuedRules=useRef(false)
+  const reloadRules=useRef(()=>{})
+  reloadRules.current=()=>{
+    if(pendingRef.current){queuedRules.current=true;return}
+    queuedRules.current=false
+    void load(selectedAccount.current).catch(e=>setError(e.message))
+  }
   useEffect(()=>{
     const sync=(event:StorageEvent)=>{
-      if(event.key!=='jx3-grade-rules-change'||pendingRef.current)return
-      void load(selectedAccount.current).catch(e=>setError(e.message))
+      if(event.key==='jx3-grade-rules-change')reloadRules.current()
+      if(event.key==='jx3-library-change')invalidateEquipment()
     }
     window.addEventListener('storage',sync)
     return ()=>window.removeEventListener('storage',sync)
   },[])
+  useEffect(()=>{if(!pending&&queuedRules.current)reloadRules.current()},[pending])
   useEffect(() => { load().catch(e => setError(e.message)); }, []);
   useEffect(() => {
     const accountId = data?.accountId ?? '';
@@ -330,13 +348,14 @@ function App() {
 
   const refreshSnapshot = (gap?: Gap, item?: InventoryItem) => run(async () => {
     if (!data) throw new Error('请先选择账号');
+    const version=++loadVersion.current
     const id = data.accountId;
     const result = await api<{ workspace: Workspace; matrix: Matrix & { all_characters: Character[] }; daily: DailyData; grades: number[] }>(
       `/accounts/${id}/snapshot${gap ? '?gaps=true' : ''}`).catch(e => {
         setSnapshotError(e.message);
         throw e;
       });
-    if (id !== selectedAccount.current || result.matrix.account.id !== id) throw new Error('账号已切换，请重新读取');
+    if (version!==loadVersion.current || id !== selectedAccount.current || result.matrix.account.id !== id) throw new Error('账号已切换，请重新读取');
     setData(labelMatrix({ ...data, ...result, characters: result.matrix.all_characters, cycleId: result.workspace.active_cycle_id ?? '' }));
     setSnapshotError('');
     if (gap && item) {
@@ -536,7 +555,7 @@ function App() {
           const better=improved.has(cell);
           const edit = { character: c, slot: slot.key, slotName: slot.name, cell };
           return <td key={c.id} className={`cell-${state}`}><div className="cell-actions"><button className="equipment-cell" disabled={pending||!equipment} aria-label={`${c.name} ${slot.name}`} aria-description={detail} title={detail} onClick={() => equipment&&setEditing(edit)}>
-            <strong>{equipment ? equipment.actual_grade==null&&gradeOf(equipment)==null?'待识别':cell.label : c.imported?'空位':'—'}</strong>
+            <strong>{equipment ? equipment.actual_grade==null?(gradeOf(equipment)==null?'待识别':'按 '+gradeOf(equipment)+' 比较'):cell.label : c.imported?'空位':'—'}</strong>
             {equipment?.name && <span className="gear-name">{equipment.name}</span>}
             {equipment&&state!=='met'&&account.target_grade!=null&&reasons.length>0&&<small className="cell-reason">{reasons.map(x=>x.replace('同品级缺体质孔','缺孔').replace('同品级绿字未达标','绿字未达标')).join('、')}</small>}
             {refine && <span className="gear-refine">{refine}</span>}
@@ -560,7 +579,7 @@ function App() {
               setError(''); setInventoryDialog(
                 {kind:'edit',target:key,item,requestId:newRequestId()});
             }}>
-              <span className="stock-main">{item.label}{(key==='warehouse'||item.quantity>1)&&' ×'+item.quantity}</span>
+              <span className="stock-main">{item.label} {identity(item.equipment)}{(key==='warehouse'||item.quantity>1)&&' ×'+item.quantity}</span>
               {item.equipment.name&&<small className="stock-name">{item.equipment.name}</small>}
               {slot.key === 'ring1' && number === 1 && <small>两格通用</small>}
             </button>{key === 'drops' && <button className="stock-quick" title={stockChange(byConfig.get(item.config_id)?.quantity??0,item)} disabled={pending} aria-label={`一键入库${slot.name}掉落配置${number}`} onClick={() => quickTransferDrop(item, run,data.daily!.warehouse)}> {item.quantity===1?'入库':'全部入库'}{byConfig.has(item.config_id)&&<small className="merge-target">{stockChange(byConfig.get(item.config_id)?.quantity??0,item)}</small>}</button>}</div> :

@@ -45,9 +45,9 @@ test('首页延迟缺口计算，自动 CD 只请求进度', async ({ page, requ
   try {
     await page.clock.install();
     await page.addInitScript(id => localStorage.setItem('jx3-selected-account', id), account.id);
-    const homeDaily = page.waitForResponse(response => response.url().includes('/daily?include_gaps=false'));
+    const homeDaily = page.waitForResponse(response => response.url().endsWith(base+'/snapshot'));
     await page.goto('/');
-    expect((await (await homeDaily).json()).gaps).toEqual([]);
+    expect((await (await homeDaily).json()).daily.gaps).toEqual([]);
     await page.getByLabel('目标真实品级', { exact: true }).fill('1110');
     await page.getByRole('button', { name: '应用', exact: true }).click();
     await expect(page.getByText('已更新目标')).toBeVisible();

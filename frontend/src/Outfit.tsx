@@ -1,5 +1,5 @@
 import {confirmRisk} from './Modal'
-import {GradeRules} from './GradeRules'
+import {GradeRules,invalidateEquipment} from './GradeRules'
 import {gradeText,type Quality} from './grades'
 import React,{useLayoutEffect, useEffect,useRef,useState} from 'react'
 import {api,ApiError} from './api'
@@ -12,11 +12,11 @@ type N=number|null
 type Rules={initial:N;step:N;cap:N;sleeve:N;purple:N[];gold:N[];use:boolean[]}
 type Fix={quality?:Quality;origin?:string;special?:true;base?:N;refine?:N;enchant?:N;hole?:string}
 type Cells=Record<string,{
-  reasons?:string[];label:string;equipment:(Omit<import('./types').Template,'actual_grade'>&{actual_grade:N})|null;values:Record<string,N>;subtotal:N;gems:N[];
+  status?:string;reasons?:string[];label:string;equipment:(Omit<import('./types').Template,'actual_grade'>&{actual_grade:N})|null;values:Record<string,N>;subtotal:N;gems:N[];
   holes:string[]|null;conflicts:string[];fix:Fix;raw:import('./mingyi').Item;enchant?:string;rainbow?:string
 }>
 type Summary={equipment_total:N;regular:N;naked:N;missing:string[];known_subtotal:number;rules:Rules;version:number;updated:string;imported:boolean;canUndo:boolean;undoInfo?:{first:boolean;slots:string[]}}
-type Preview=Summary & {reused?:number;quality_missing?:boolean;refresh_note?:string;cells:Cells;token:string;warnings:string[];hits:number;enabled:boolean;matching:boolean;requests:number;lookups:number;unresolved:number;shared:number;cooling:number;saveable:number;changed:string[];replaced:boolean}
+type Preview=Summary & {grade_revision:string;reused?:number;quality_missing?:boolean;refresh_note?:string;cells:Cells;token:string;warnings:string[];hits:number;enabled:boolean;matching:boolean;requests:number;lookups:number;unresolved:number;shared:number;cooling:number;saveable:number;changed:string[];replaced:boolean}
 type Props={data:Data;character:Character;run:Run;pending:boolean;close:()=>void;cancel?:()=>void;dirty:(v:boolean)=>void;mode:string}
 
 const labels=['宴席','小药一','小药二']
@@ -200,13 +200,17 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
   }catch(e){if(turn===seq.current)setErr(msg(e)+(modified?'。原预览与未保存输入仍保留。':''))}
   finally{if(turn===seq.current)setBusy(false)}
  }
- const rulesNow=data.workspace.cycles.find(x=>x.id===data.cycleId)?.grade_rules
+ const rulesNow=JSON.stringify([data.cycleId,data.workspace.cycles.find(x=>x.id===data.cycleId)?.grade_rules])
  const lastRules=useRef(rulesNow)
+ useEffect(()=>{if(!modifying&&summary.imported)void prepare(undefined,undefined,false)},[])
  useEffect(()=>{
-   if(!modifying&&summary.imported&&!modified&&!result?.changed.length)void prepare(undefined,undefined,false)
-   else if(result&&lastRules.current!==rulesNow)reviewNote('特殊装备规则已变，补值仍保留。保存后按最新规则比较。')
+   if(busy)return
+   if(result&&lastRules.current!==rulesNow&&result.grade_revision!==data.workspace.grade_revision){
+     reviewNote('特殊装备规则已变，手填已保留。')
+     setStale(true);recheck(x=>x+1)
+   }
    lastRules.current=rulesNow
- },[rulesNow])
+ },[rulesNow,busy])
  function paste(text:string){
   if(modified&&!confirm('换码将放弃当前补值，继续？'))return
   pin(target);expire(false);reviewNote('');setStale(false);setCode(text);setFixes({});setErr('');seq.current++;setResult(null);setBusy(false)
@@ -292,11 +296,12 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
   }finally{if(turn===seq.current)setBusy(false)}
  }
  async function submit(body:object){
-  try{return await api(base+'apply','POST',body,result?.replaced?'整套更新':'补充资料')}
-  catch(e){if(e instanceof ApiError&&e.status===409&&!e.message.includes('回执'))expire(true);throw e}
+  try{const saved=await api(base+'apply','POST',{...body,grade_revision:result?.grade_revision},result?.replaced?'整套更新':'补充资料');invalidateEquipment(true);return saved}
+  catch(e){if(e instanceof ApiError&&e.message.includes('特殊装备规则已变')){setStale(true);recheck(x=>x+1)}
+    else if(e instanceof ApiError&&e.status===409&&!e.message.includes('回执'))expire(true);throw e}
  }
  const changed=result?.changed??[]
- const reviewOrigin=(c:Cells[string])=>c.equipment?.comparison_basis==='pending'
+ const reviewOrigin=(c:Cells[string])=>c.equipment?.comparison_basis==='pending'&&!!c.reasons?.includes('请核实装备品质')
  const needs=(c:Cells[string])=>!!c.raw&&(reviewOrigin(c)||c.subtotal==null||!c.equipment?.actual_grade||c.conflicts.length>0)
  const incomplete=result?Object.values(result.cells).filter(needs).length:0
  const filteredSlots=data.workspace.slots.filter(({key})=>changed.includes(key)||needs(cells[key])||focus===key||!!fixes[key])
@@ -356,7 +361,8 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
   void run(()=>submit({token:result.token,request_id:intent.current,fixes}),result.replaced?'整套已更新'+(result.missing.length?'，有待补资料':'')+'，可在角色详情撤销':'已更新体质资料',reset)
  }
  return <section className={modifying&&result?'outfit import-review':'outfit'}>
- <div className="out-tools outfit-target">{modifying&&result?<details><summary>{previewTarget.role} · 核对账号与周期</summary>{previewTarget.account} / {previewTarget.name}</details>:<b>{previewTarget.account} / {previewTarget.role} · {previewTarget.name}</b>}
+ <div className="out-tools outfit-target">
+ {result&&<button type="button" disabled={busy||pending||stale||oldPreview||!!editingRule} onClick={()=>void run(async()=>{},'已核对当前规则')}>刷新规则</button>}{modifying&&result?<details><summary>{previewTarget.role} · 核对账号与周期</summary>{previewTarget.account} / {previewTarget.name}</details>:<b>{previewTarget.account} / {previewTarget.role} · {previewTarget.name}</b>}
  <label className="check"><input type="checkbox" disabled={!enabled||busy||pending||checking} checked={online} onChange={e=>{
    const flag=e.target.checked;setOnline(flag);try{localStorage.setItem('jx3-online26',flag?'on':'off')}catch{setErr('偏好无法保存，仅本次生效')}
  }}/> {checking?'读取联网状态中 · 暂用本地':statusFailed?'联网状态未知 · 暂用本地':enabled?'魔盒 · 仅发送装备及附加编号（可见出口 IP）':'离线 · 本地资料'}</label>
@@ -395,7 +401,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
   if(!raw||(!all&&!changed.includes(k)&&!needs(c)&&focus!==k&&!fixes[k]))return null
   const f=fixes[k]??c.fix
   return <details id={'outfit-'+k} key={k} ref={mode===k?detailsRef:undefined} open={focus===k||undefined} className={changed.includes(k)?'is-change':''}>
-   <summary><b>{name}</b><span>{summary.imported&&changed.includes(k)&&data.matrix!.cells[id][k].label!==c.label?data.matrix!.cells[id][k].label+' → ':''}{c.label} {c.equipment?.name||'编号 '+raw.dwTabIndex}</span>
+   <summary><b>{name}</b><span>{c.equipment?.actual_grade!=null&&summary.imported&&changed.includes(k)&&data.matrix!.cells[id][k].label!==c.label?data.matrix!.cells[id][k].label+' → ':''}{stale?'比较待更新':c.equipment?.actual_grade==null&&c.equipment?.comparison_grade?'真品待识别 · 按 '+c.equipment.comparison_grade+' 比较':c.label} {c.equipment?.name||'编号 '+raw.dwTabIndex}</span>
     <small>精炼 {raw.nStrengthLevel}/{raw.nMaxStrengthLevel}</small>
     <span>{stale&&fixes[k]?(invalid?'待修正':err?'核对失败':'核对中'):c.subtotal==null?known(c.values):c.subtotal+' 体质'}</span><small>{reviewOrigin(c)?'核实品质':c.conflicts.length?'补值有差异':'详情 / 补值'}</small></summary>
    <div className="out-detail" inert={oldPreview||busy||pending}>
@@ -408,8 +414,10 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
     {!modifying&&enabled&&<button type="button" disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!modified||confirm('联网刷新将放弃本次未保存补值，继续？'))void prepare(undefined,k,true,true)}}>联网刷新{name}编号 #{raw.dwTabIndex}</button>}
     {c.equipment&&<>
     <div className="eq-line"><label>装备品质<select value={f.quality??''} onChange={e=>update(k,{...f,quality:(e.target.value||undefined) as Quality|undefined})}>
-      <option value="">自动{!f.quality&&c.equipment.quality?(c.equipment.quality==='orange'?' · 橙色':' · 非橙'):''}</option><option value="orange">橙色</option><option value="normal">非橙色</option></select></label>
-    <small>{gradeText(c.equipment)} · {cycleName}</small></div>
+      <option value="">自动{c.equipment.auto_quality?(c.equipment.auto_quality==='orange'?' · 橙色':' · 非橙'):''}</option><option value="orange">橙色</option><option value="normal">非橙色</option></select></label>
+    <small>{stale?'比较待更新':gradeText(c.equipment)} · {cycleName}
+      {c.equipment.quality_code!=null&&' · 自动码 '+c.equipment.quality_code}
+      {c.equipment.previous_quality&&' · 原自动资料为'+(c.equipment.previous_quality==='orange'?'橙色':'非橙色')+'，请核实'}</small></div>
     {!modifying&&data.cycleId&&<GradeRules data={data} cycle={data.workspace.cycles.find(x=>x.id===data.cycleId)!} run={run} dirty={v=>setEditingRule(old=>v?k:old===k?'':old)} disabled={pending||busy||modified||stale||oldPreview||!!changed.length||!!editingRule&&editingRule!==k} quick={{slot:c.equipment.equipment_type,item:raw.dwTabIndex,quality:c.equipment.quality}}/>}
     </>}
     <Fields cell={c} v={f} set={v=>update(k,v)}/>
@@ -531,7 +539,7 @@ export function Library({run}:{run:Run}){
  async function load(action?:string,method?:string){
   wait(true);fail('');notify('')
   try{if(action){
-    await api('/library/'+action+(method==='DELETE'?'?expected='+encodeURIComponent(action==='all'?data!.revision:data!.data.find(x=>x.key===action)!.revision):''),method);mark(undefined)
+    await api('/library/'+action+(method==='DELETE'?'?expected='+encodeURIComponent(action==='all'?data!.revision:data!.data.find(x=>x.key===action)!.revision):''),method);invalidateEquipment(true);mark(undefined)
     notify(method==='POST'?'已刷新该条资料，角色穿戴未变':action==='all'?'已清空资料库':'已删除本地资料')
    }
    try{set(await api('/library'))}catch(e){fail('列表读取失败，现有内容可能过期。'+msg(e))}}catch(e){

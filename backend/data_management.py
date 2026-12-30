@@ -57,6 +57,21 @@ def summary(tables):
             '体质与增益规则': len(tables['buff_rules'])}
 
 
+def rule_changes(before, after):
+    def index(tables):
+        return {c['id']: (c['name'], {(r['slot'], r.get('item')): r['grade']
+                for r in json.loads(c['grade_rules'])}) for c in tables['equipment_cycles']}
+    old, new = index(before), index(after)
+    changes = []
+    for cid in sorted(old.keys() | new.keys()):
+        left, right = old.get(cid, ('', {})), new.get(cid, ('', {}))
+        rows = [dict(slot=k[0],item=k[1],before=left[1].get(k),after=right[1].get(k))
+                for k in dict.fromkeys([*left[1], *right[1]]) if left[1].get(k)!=right[1].get(k)]
+        if rows:
+            changes.append(dict(id=cid,name=right[0] or left[0],rows=rows))
+    return changes
+
+
 def change_summary(before, after):
     labels = {'loadouts':'整套穿戴','buff_rules':'体质规则','game_accounts': '游戏账号', 'characters': '角色', 'equipment_cycles': '周期', 'equipment_sources': '来源',
               'equipment_templates': '装备模板', 'equipment_configs': '装备附魔/五彩石', 'character_equipment': '穿戴记录',
@@ -176,7 +191,8 @@ def validate_business(tables, repairs=None):
     for row in tables['equipment_cycles']:
         from .schemas import GradeSettings
         try:
-            GradeSettings.model_validate({'rules': json.loads(row['grade_rules'])})
+            parsed = GradeSettings.model_validate({'rules': json.loads(row['grade_rules'])})
+            row['grade_rules'] = json.dumps([r.model_dump(exclude_none=True) for r in parsed.rules], separators=(',', ':'))
         except (TypeError, ValueError, RecursionError):
             reject('特殊装备规则无效')
         check(CycleInput, {'name': row['name'], 'socket_exempt_types': row['socket_exempt_types']}, '周期比较规则')
@@ -458,6 +474,7 @@ def make_data_router(engine, read_database):
             session.add(token)
             session.commit()
             return {'repairs': repairs, 'preview_id': token.id, 'kind': kind, 'before': summary(current), 'after': summary(tables),
+                    'rule_changes': rule_changes(current,tables),
                     'changes': change_summary(current, tables),
                     'names': {label: {'before': sorted(r['name'] for r in current[name])[:20], 'after': sorted(r['name'] for r in tables[name])[:20]}
                               for label, name in [('账号', 'game_accounts'), ('角色', 'characters'), ('周期', 'equipment_cycles')]},

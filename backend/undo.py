@@ -112,6 +112,11 @@ def _plan(session, account_id, event_id, token):
         ensure(not slot or template.equipment_type == equipment_type(slot))
         label = dict(SLOTS).get(template.equipment_type, '戒指') + (' · ' + template.name if template.name else '')
         parts = ['孔未知' if template.has_constitution_socket is None else '有孔' if template.has_constitution_socket else '无孔', '绿字未知' if template.green_stats_ok is None else '绿字达标' if template.green_stats_ok else '绿字未达标']
+        facts = json.loads(template.pendant or '{}')
+        if facts.get('item'):
+            parts.append('#'+str(facts['item']))
+        if facts.get('quality'):
+            parts.append('橙色' if facts['quality']=='orange' else '非橙色')
         for kind, name in [('enchant', '附魔'), ('rainbow', '五彩石')]:
             state = getattr(config, kind + '_state')
             if state == 'configured':

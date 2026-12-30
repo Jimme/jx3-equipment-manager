@@ -1,3 +1,4 @@
+import {identity} from './grades'
 import {gradeOf} from './grades'
 import './wishlist.css';
 import {choiceSummary} from './ChoicesFields'
@@ -375,11 +376,11 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
             const r=compare(n,i)
             const owners=ownersByItem.get(i.id)??[]
             const reason=r.reason||(owners.length>=i.quantity?'已模拟抵扣给 '+owners.join('、'):'符合标准 · 可替代')
-            return {id:i.id,text:(warehouseSet.has(i)?'仓库':'掉落')+' · '+[i.label,i.equipment.name,i.equipment.note,reason].filter(Boolean).join(' · ')}
+            return {id:i.id,text:(warehouseSet.has(i)?'仓库':'掉落')+' · '+[i.label,identity(i.equipment),i.equipment.name,i.equipment.note,reason].filter(Boolean).join(' · ')}
           })
           return <div key={n.id}><label className="check"><input type="checkbox" checked={!excluded.includes(stamps.get(n.id)!)}
             onChange={e => setExcluded(e.target.checked ? excluded.filter(x => x !== stamps.get(n.id)) : [...excluded,stamps.get(n.id)!])}/>
-            {n.slot}{match && ' · ' + match.from + ' ' + [match.item.label,match.item.equipment.name,data.workspace.cycles.find(c=>c.id===match.item.equipment.cycle_origin_id)?.name,choiceSummary(match.item.choices,n.type==='weapon'),match.item.equipment.note].filter(Boolean).join(' · ')}</label>
+            {n.slot}{match && ' · ' + match.from + ' ' + [match.item.label,identity(match.item.equipment),match.item.equipment.name,data.workspace.cycles.find(c=>c.id===match.item.equipment.cycle_origin_id)?.name,choiceSummary(match.item.choices,n.type==='weapon'),match.item.equipment.note].filter(Boolean).join(' · ')}</label>
             {chosen&&<small>{chosen.summary}</small>}
             {skipped?<small>手动排除</small>:count===1&&!match?<small>{reasons[0]?.text}</small>:!!count&&<details open={expanded} onToggle={e=>{
               const visible=e.currentTarget.open

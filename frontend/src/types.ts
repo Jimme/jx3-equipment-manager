@@ -3,6 +3,7 @@ export type RaidDifficulty = '10' | '25pt' | '25yx';
 export type Character = { imported?: boolean; raid_extra?: string; id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
 export type Cycle = { grade_rules?:string; id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };
 export type Template = {
+  auto_quality?:'normal'|'orange'|null; previous_quality?:'normal'|'orange'|null; quality_code?:number|null;
   pendant?:string|null;
   comparison_grade?:number|null; comparison_basis?:'item'|'quality'|'actual'|'pending';
   possible_grades?:(number|null)[]; item_id?:number; quality?:'normal'|'orange'|null;
@@ -20,7 +21,7 @@ export type Cell = { raw?: Pick<import('./mingyi').Item,'nStrengthLevel'|'nMaxSt
 export type Matrix = { account: Account; characters: Character[]; cells: Record<string, Record<string, Cell>>; growth: Record<string, GrowthSummary>; constitution: { status: string; message: string; total: null; stacks: null } };
 export type RaidEntry = { key:string; name:string; visible:boolean; auto:boolean; days:number[]; time:string; period:string; next:string|null };
 export type RaidCD = { enabled:boolean; version:number; timezone:string; entries:RaidEntry[]; clock_warning:boolean };
-export type Workspace = { active_cycle_id: string | null; cycles: Cycle[]; accounts: Account[]; slots: { key: string; name: string }[]; raid_cd: RaidCD };
+export type Workspace = { library_stamp?:[number,string|null]|null;grade_revision?:string; active_cycle_id: string | null; cycles: Cycle[]; accounts: Account[]; slots: { key: string; name: string }[]; raid_cd: RaidCD };
 export type InventoryItem = { id: string; account_id: string; config_id: string; quantity: number; version: number; label: string; equipment: Template; choices: EquipmentChoices };
 export type Gap = { current_equipment?:Template|null; character_id: string; character_name: string; slot: string; slot_name: string; current_label: string; actual_grade: number | null; expected_version: number; target_grade: number | null; status: Cell['status']; reasons: string[]; tradeoff_ids?: string[]; candidate_ids: string[] };
 export type DailyData = { warehouse: InventoryItem[]; drops: InventoryItem[]; drop_version: number; gaps: Gap[] };
@@ -46,5 +47,5 @@ export type GrowthReport = GrowthSummary & {
   calculation: { additional_constitution: number | null; scope_confirmed: boolean; confirmation_valid: boolean; version: number };
   missing: string[]; buff_message: string;
 };
-export type DataPreview = { repairs?:string[]; preview_id: string; kind: 'import'|'restore'; before: Record<string,number>; after: Record<string,number>; changes: {label:string;added:number;changed:number;deleted:number}[]; names: Record<string,{before:string[];after:string[]}>; unchanged: boolean };
+export type DataPreview = { rule_changes?:{id:string;name:string;rows:{slot:string;item:number|null;before:number|null;after:number|null}[]}[]; repairs?:string[]; preview_id: string; kind: 'import'|'restore'; before: Record<string,number>; after: Record<string,number>; changes: {label:string;added:number;changed:number;deleted:number}[]; names: Record<string,{before:string[];after:string[]}>; unchanged: boolean };
 export type BackupFile = { revision:string; name: string; size: number; created_at: string };
