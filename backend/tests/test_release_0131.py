@@ -30,6 +30,9 @@ def test_tradeoff_is_not_an_upgrade(client, setup, monkeypatch):
         cells = {k: {'status':'unset'} for k,_ in SLOTS}
         cells['hat'] = dict(status='gap', label='1110-', reasons=['缺孔'], equipment=dict(
             actual_grade=1110, has_constitution_socket=False, socket_applicable=True, green_stats_ok=True))
+        for cell in cells.values():
+            if cell.get('equipment'):
+                cell['equipment'].update(comparison_grade=1110,possible_grades=[1110])
         return {c.id:{'cells':cells} for c in characters}
     monkeypatch.setattr('backend.loadouts.matrix',sample)
     results = daily(client,setup)

@@ -213,10 +213,19 @@ def test_pendant_exemption_cycle_and_undo_info(client,setup):
     save(setup,v,pendant=dict(quality='orange',origin=setup['cycle']['id'],base=100))
     m=client.get(url+'/matrix').json()
     assert m['growth'][cid]['undoInfo']['first']
-    assert m['cells'][cid]['pendant']['status']=='met'
+    assert m['cells'][cid]['pendant']['status']=='unset'
+    path='/api/cycles/'+setup['cycle']['id']+'/grade-rules'
+    rule=dict(slot='pendant',quality='orange',grade=100)
+    assert client.put(path,json=dict(version=0,rules=[rule])).is_success
+    assert client.put(path,json=dict(version=0,rules=[])).status_code==409
+    assert client.put(path,json=dict(version=1,rules=[rule,rule])).status_code==422
+    assert client.get(url+'/matrix').json()['cells'][cid]['pendant']['status']=='met'
+    item=dict(slot='pendant',item=109,grade=90)
+    assert client.put(path,json=dict(version=1,rules=[rule,item])).is_success
+    assert client.get(url+'/matrix').json()['cells'][cid]['pendant']['status']=='gap'
     client.post('/api/cycles',json={'name':'下一期'})
     new=client.get(url+'/matrix').json()['cells'][cid]['pendant']
-    assert new['status']=='unset' and new['equipment']['worn']['current'] is False
+    assert new['status']=='unset' and new['equipment']['comparison_basis']=='actual'
     assert new['values']==m['cells'][cid]['pendant']['values']
 
 
@@ -233,8 +242,8 @@ def test_unconfirmed_pendant_and_single_refresh(client,setup,monkeypatch,mode):
     assert client.put(url+'/preferences',json=dict(target_grade=100,comparison_mode=mode)).is_success
     v=preview(setup,dict(whole(setup),online=True))
     p=v['cells']['pendant']
-    assert p['status']==('unset' if mode=='grade' else 'gap')
-    assert '核实腰坠品质与所属周期' in p['reasons']
+    assert p['status']=='gap'
+    assert p['reasons']==['品级不足']
     save(setup,v)
     calls.clear()
     request=dict(cycle=setup['cycle']['id'],version=1,online=True,refresh='pendant',force_item=True)

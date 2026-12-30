@@ -201,29 +201,38 @@ def test_drop_merge_summary_and_transfer_receipt(client, setup):
     assert client.get(root + '/history/' + receipt['event_id'] + '/undo').is_success
 
 
-def test_pendant_gain_uses_same_refinement_and_special_enchant():
-    from backend.inventory import pendant_upgrade
-    import json
-    worn=dict(worn=dict(quality='orange',level=4,gain=4,base=100,effects=[17],stone=17,enchant=72),
-              socket_applicable=True,green_stats_ok=True,has_constitution_socket=True)
-    item=dict(equipment=dict(socket_applicable=True,green_stats_ok=True,has_constitution_socket=True,
-              pendant=json.dumps(dict(quality='normal',limit=6)),base_constitution_override=110,
-              catalog_constitution=None),choices={'enchant':dict(state='unknown',constitution=None)})
-    assert pendant_upgrade(worn,item)
-    item['equipment']['green_stats_ok']=False
-    assert not pendant_upgrade(worn,item)
-    item['equipment']['green_stats_ok']=True
-    worn['worn']['special']=True
-    assert not pendant_upgrade(worn,item)
-    item['choices']['enchant'].update(state='configured',constitution=72)
-    assert pendant_upgrade(worn,item)
-    item['equipment']['base_constitution_override']=90
-    assert not pendant_upgrade(worn,item)
+def test_equivalent_grades():
+    from backend.domain import ComparisonRules
+    from types import SimpleNamespace
+    rules=ComparisonRules(SimpleNamespace(grade_rules='[{"slot":"weapon","item":1,"grade":11},{"slot":"weapon","quality":"orange","grade":12}]'))
+    e=dict(equipment_type='weapon',actual_grade=10,green_stats_ok=True,has_constitution_socket=True,socket_applicable=True)
+    for facts,expected in [({},10),({'item':1},11),({'item':1,'quality':'orange'},11),({'quality':'orange'},12),({'item':2},None)]:
+        rules.attach(e,facts)
+        assert e['comparison_grade']==expected and e['actual_grade']==10
+    assert rules.evaluate(e,11,'combined')['status']=='unset'
+    assert rules.evaluate(e,9,'combined')['status']=='met'
+    assert rules.evaluate(e,13,'combined')['status']=='gap'
 
-    item['equipment']['base_constitution_override']=160
-    worn['worn'].update(stone=43,effects=[17,26])
-    assert not pendant_upgrade(worn,item)
-    worn['worn']['effects'].reverse()
-    assert not pendant_upgrade(worn,item)
-    worn['worn'].update(stone=17,effects=[17,None])
-    assert not pendant_upgrade(worn,item)
+
+def test_rule_memo_identity_and_partial_transfer(client,setup):
+    cycle=setup['cycle']['id']
+    url='/api/cycles/'+cycle+'/grade-rules'
+    rules=[dict(slot='weapon',item=101,grade=1000),dict(slot='weapon',quality='orange',grade=1400)]
+    assert client.put(url,json=dict(version=0,rules=rules)).is_success
+    info=dict(equipment_type='weapon',pendant='{"item":101,"quality":"orange"}')
+    stock,_=add(client,setup,**info)
+    assert stock['equipment']['comparison_grade']==1000
+    assert add(client,setup,equipment_type='weapon',pendant='{"quality":"orange"}')[0]['equipment']['comparison_grade']==1400
+    assert add(client,setup,equipment_type='weapon')[0]['equipment']['comparison_grade']==1110
+    note,_=add(client,setup,target='drops',quantity=3,**info)
+    body=dict(request_id=request_id(),quantity=2,expected_version=note['version'],
+              expected_stock={k:stock[k] for k in ('id','version','quantity')})
+    assert client.post(path(setup)+f"/drops/{note['id']}/transfer",json=body).is_success
+    assert client.put(url,json=dict(version=1,rules=rules[1:])).is_success
+    state=daily(client,setup)
+    assert len(state['warehouse'])==3 and state['drops'][0]['quantity']==1
+    row=next(x for x in state['warehouse'] if x['id']==stock['id'])
+    assert row['quantity']==3 and row['equipment']['comparison_grade']==1400
+    assert row['equipment']['actual_grade']==1110
+    assert client.post('/api/cycles',json={'name':'复制新周期','copy_id':cycle}).is_success
+    assert all(x['equipment']['comparison_grade']==1110 for x in daily(client,setup)['warehouse'])

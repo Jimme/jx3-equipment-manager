@@ -31,7 +31,7 @@ TRANSIENT = {'cycle_change_previews', 'data_change_previews'}
 TABLES = [table for table in Base.metadata.sorted_tables if table.name != "personal_catalog" and table.name not in TRANSIENT]
 TABLE_MAP = {table.name: table for table in TABLES}
 FORMAT = 'jx3-equipment-workspace'
-REVISION = '0016'
+REVISION = '0017'
 
 
 def now():
@@ -174,6 +174,11 @@ def validate_business(tables, repairs=None):
     for row in tables['characters']:
         check(NamedInput, {k: row[k] for k in ('name', 'sort_order', 'archived')}, '角色')
     for row in tables['equipment_cycles']:
+        from .schemas import GradeSettings
+        try:
+            GradeSettings.model_validate({'rules': json.loads(row['grade_rules'])})
+        except (TypeError, ValueError, RecursionError):
+            reject('特殊装备规则无效')
         check(CycleInput, {'name': row['name'], 'socket_exempt_types': row['socket_exempt_types']}, '周期比较规则')
         if not row['name'].strip() or len(row['name']) > 100:
             reject('周期名称无效')
@@ -244,8 +249,8 @@ def fill_tables(session, tables):
 def validate_document(payload, directory, repairs=None):
     if not isinstance(payload, dict) or set(payload) != {'format', 'format_version', 'schema_revision', 'exported_at', 'tables'}:
         reject('不是完整的工作空间 JSON 文件')
-    if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] not in ('0015', REVISION):
-        reject('请使用结构版本 0015 或 0016 的数据文件')
+    if payload['format'] != FORMAT or type(payload['format_version']) is not int or payload['format_version'] != 1 or payload['schema_revision'] not in ('0015', '0016', REVISION):
+        reject('请使用结构版本 0015、0016 或 0017 的数据文件')
     if not isinstance(payload['exported_at'], str):
         reject('导出时间格式无效')
     tables = payload['tables']
@@ -257,6 +262,13 @@ def validate_document(payload, directory, repairs=None):
                     if 'pendant' in row:
                         reject('旧版模板字段不匹配')
                     row['pendant'] = None
+    if payload['schema_revision'] != REVISION and isinstance(tables, dict):
+        old = tables.get('equipment_cycles')
+        for row in old if isinstance(old, list) else []:
+            if isinstance(row, dict):
+                if 'grade_rules' in row:
+                    reject('旧版周期字段不匹配')
+                row['grade_rules'] = '[]'
     validate_types(tables)
     validate_business(tables, repairs)
     with tempfile.TemporaryDirectory(prefix='jx3-validate-') as temporary:
@@ -298,8 +310,8 @@ def sqlite_document(raw, directory, repairs=None):
                 if connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                     reject('备份完整性检查失败')
                 revisions = connection.execute('SELECT version_num FROM alembic_version').fetchall()
-                if revisions not in ([(REVISION,)], [('0015',)]):
-                    reject('请使用结构版本 0015 或 0016 的 SQLite 备份')
+                if revisions not in ([(REVISION,)], [('0016',)], [('0015',)]):
+                    reject('请使用结构版本 0015、0016 或 0017 的 SQLite 备份')
                 objects = connection.execute("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','view','trigger')").fetchall()
                 expected = {(name, 'table') for name in set(Base.metadata.tables) | {'alembic_version'}}
                 if {(name, kind) for name, kind, _ in objects} != expected or any('VIRTUAL TABLE' in sql.upper() for _, kind, sql in objects if kind == 'table'):
@@ -307,6 +319,8 @@ def sqlite_document(raw, directory, repairs=None):
                 tables = {}
                 for table in TABLES:
                     columns = list(table.columns)
+                    if revisions != [(REVISION,)] and table.name == 'equipment_cycles':
+                        columns = [c for c in columns if c.name != 'grade_rules']
                     if revisions == [('0015',)] and table.name == 'equipment_templates':
                         columns = [c for c in columns if c.name != 'pendant']
                     if {r[1] for r in connection.execute(f'PRAGMA table_info("{table.name}")')} != {c.name for c in columns}:

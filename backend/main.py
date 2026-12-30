@@ -25,7 +25,7 @@ from .management import edit_entity, make_management_router
 from . import raid_cd
 from .catalog import router as catalog_router
 from .raid_cd import make_raid_router, raid_state, reconcile, sync_raid_cd
-from .schemas import AccountPreferences, AccountPreferencesPatch, ActiveCycle, CycleInput, EquipInput, ManagementPatch, MutationInput, NamedInput, RaidCheckInput, TemplateInput
+from .schemas import GradeUpdate, AccountPreferences, AccountPreferencesPatch, ActiveCycle, CycleInput, EquipInput, ManagementPatch, MutationInput, NamedInput, RaidCheckInput, TemplateInput
 
 
 def create_app(data_dir: Path | None = None):
@@ -55,7 +55,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.39", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.40", lifespan=lifespan)
     app.include_router(catalog_router)
     app.state.engine = engine
 
@@ -112,6 +112,18 @@ def create_app(data_dir: Path | None = None):
         audit(session, "select_cycle", "1", before, dump(workspace))
         session.commit()
         return dump(workspace)
+
+    @app.put("/api/cycles/{cycle_id}/grade-rules")
+    def grade_rules(cycle_id: str, payload: GradeUpdate, session: Session = WRITE):
+        cycle = require(session, Cycle, cycle_id)
+        if cycle.archived or cycle.version != payload.version:
+            raise HTTPException(409, '周期已变化，请刷新核对规则')
+        before = dump(cycle)
+        cycle.grade_rules = json.dumps([r.model_dump(exclude_none=True) for r in payload.rules], separators=(',', ':'))
+        cycle.version += 1
+        audit(session, 'grade_rules', cycle_id, before, dump(cycle))
+        session.commit()
+        return dump(cycle)
 
     @app.post("/api/cycles", status_code=201)
     def add_cycle(payload: CycleInput, session: Session = WRITE):

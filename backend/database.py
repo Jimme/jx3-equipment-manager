@@ -142,7 +142,7 @@ def migrate(engine):
     head = ScriptDirectory.from_config(config).get_current_head()
     if current == head:
         return
-    if current not in (None, '0014', '0015'):
+    if current not in (None, '0014', '0015', '0016'):
         raise RuntimeError('数据库结构不受支持，请先核对版本；全新安装需要新的空数据目录，请保留原库用于回退')
     with engine.connect() as connection:
         if current is None and connection.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").first():

@@ -1,5 +1,5 @@
 import {confirmRisk} from './Modal'
-import {comparePendant,parseFacts} from './Pendant'
+import {gradeOf,parseFacts} from './grades'
 import { requestId as newRequestId } from './requestId';
 import { Fragment, useRef, useLayoutEffect, useEffect, useMemo, useState } from 'react';
 import { api, isMutationUncertain, optionalInteger } from './api';
@@ -16,8 +16,10 @@ export type InventorySelection = { tab: StockTarget | 'gaps' | 'history'; equipm
 export type InventoryDialog = ({ kind: 'add'; target: StockTarget; equipmentType?: string; grade?: number; cycle?:string } | { kind: 'edit'; target: StockTarget; item: InventoryItem } | { kind: 'transfer'; inline?:boolean; item: InventoryItem }) & { requestId: string };
 
 function candidateStatus({equipment:e}:InventoryItem,target:number,mode:string,prior:number|null){
- if(e.actual_grade<target)return '仅提升品级'
- if(e.actual_grade>target||mode==='grade')return '可达标'
+ const g=gradeOf(e)
+ if(g==null)return '比较品级待核实'
+ if(g<target)return '仅提升品级'
+ if(g>target||mode==='grade')return '可达标'
  const socket=e.socket_applicable?e.has_constitution_socket:true
  if(socket===false||e.green_stats_ok===false)return prior===target?'仅改善属性':'仅提升品级'
  return socket&&e.green_stats_ok?'可达标':'仅提升品级 · 待核实'
@@ -51,10 +53,8 @@ function extraInfo(item:InventoryItem){
 function attributes({equipment:e}:InventoryItem, detailed=true){
   const hole=e.equipment_type==='ring'?'不适用':e.has_constitution_socket==null?'未知':e.has_constitution_socket?'有':'无'
   const f=parseFacts(e)
-  const detail=[f.item&&'#'+f.item,f.quality==='orange'&&(f.confirmed?'已核实归属':'归属待核实'),
-    f.limit!=null&&'上限'+f.limit,f.level!=null&&'精炼'+f.level+'增量'+f.gain,
-    e.base_constitution_override!=null&&'白字'+e.base_constitution_override,f.holes&&f.holes+'孔',f.special&&'特殊附魔'].filter(Boolean).join(' · ')
-  return (detailed&&detail?detail+' · ':'')+(f.quality==='orange'?'橙坠 · ':f.quality==='normal'?'普通 · ':'')+'体质孔：'+hole+(!e.socket_applicable&&e.equipment_type!=='ring'?'（免孔）':'')+'，绿字：'+(e.green_stats_ok==null?'未知':e.green_stats_ok?'达标':'未达标')
+  const detail=[f.item&&'#'+f.item,e.comparison_basis==='pending'&&'品质待核实'].filter(Boolean).join(' · ')
+  return (detailed&&detail?detail+' · ':'')+(f.quality==='orange'?'橙色 · ':f.quality==='normal'?'非橙 · ':'')+'体质孔：'+hole+(!e.socket_applicable&&e.equipment_type!=='ring'?'（免孔）':'')+'，绿字：'+(e.green_stats_ok==null?'未知':e.green_stats_ok?'达标':'未达标')
 }
 
 export function quickTransferDrop(item: InventoryItem, run: Run, warehouse:InventoryItem[], close?: () => void, quantity = item.quantity) {
@@ -274,7 +274,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         {!data.cycleId && <p className="hint">请先在“装备周期”中创建装备周期。</p>}
         {items.length === 0 ? <p className="small-empty">{tab === 'warehouse' ? '共享仓库还没有库存。' : '本次还没有记录掉落。'}</p> : <div className="daily-table-scroll"><table className="daily-table stock-detail"><thead><tr>{tab==='drops'&&<th>选择</th>}<th>部位</th><th>品级</th><th>配置</th><th>数量</th><th>操作</th></tr></thead><tbody>{items.map(item => <Fragment key={item.id}><tr>
           {tab==='drops'&&<td><label className="check"><input type="checkbox" aria-label={`选择掉落${item.label} ${item.equipment.actual_grade}品 ${distinction(item)}`.trim()} checked={item.id in selectedDrops} onChange={e => setSelectedDrops(old => { const next = { ...old }; if (e.target.checked) next[item.id] = item.version; else delete next[item.id]; return next; })}/></label></td>}
-          <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}</strong></td>
+          <td>{equipmentName(data,item.equipment.equipment_type)}</td><td><strong>{item.equipment.actual_grade}{item.equipment.comparison_basis==='pending'?' · 待核实':gradeOf(item.equipment)!==item.equipment.actual_grade?' ≈'+gradeOf(item.equipment):''}</strong></td>
           <td>{item.equipment.name} {attributes(item,ambiguous.has(visibleKey(item)))}
             {ambiguous.has(visibleKey(item))&&<small className="stock-diff">
               {choiceSummary(item.choices,item.equipment.equipment_type==='weapon')} {item.equipment.note.length>24?item.equipment.note.slice(0,10)+'…'+item.equipment.note.slice(-12):item.equipment.note}
@@ -319,17 +319,13 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
             <td>{gap.reasons.join('；')}</td><td>{gap.candidate_ids.length === 0 ? <span className="hint">暂无确定改善</span> : <div className="candidate-list">{gap.candidate_ids.map(id => {
               const item = warehouseById.get(id);
               if (!item) return null;
-              const worn=gap.current_equipment??data.matrix!.cells[gap.character_id]?.[gap.slot]?.equipment
-              const r=worn&&comparePendant(worn,item)
-              if(r)return <span key={id}>{item.equipment.name} {item.label} · {r.result} · {r.text}</span>
-              return <span key={id}>{item.label} · {attributes(item)} · {candidateStatus(item,targetGrade!,data.matrix!.account.comparison_mode,gap.actual_grade)} × {item.quantity}　</span>;
+              return <span key={id}>{item.label} · {attributes(item)} · {candidateStatus(item,targetGrade!,data.matrix!.account.comparison_mode,gap.current_equipment?gradeOf(gap.current_equipment):gap.actual_grade)} × {item.quantity}　</span>;
             })}</div>}
-            {['有取舍','待核实','持平','不推荐'].map(group=>{
+            {['有取舍'].map(group=>{
               const rows=(gap.tradeoff_ids??[]).flatMap(id=>{
                 const item=warehouseById.get(id)
                 if(!item)return []
-                const r=gap.current_equipment&&comparePendant(gap.current_equipment,item)
-                return (r?.result??'有取舍')===group?[<p key={id}>{item.label} {item.equipment.name} · {r?.text??attributes(item)}</p>]:[]
+                return [<p key={id}>{item.label} {item.equipment.name} · {attributes(item)}</p>]
               })
               return rows.length?<details key={group}><summary>{group} · {rows.length}</summary>{rows}</details>:null
             })}</td>

@@ -18,7 +18,7 @@ from . import catalog, library as facts_lib
 from .library import key
 from .creation import begin_creation, finish_creation
 from .database import backup_database
-from .domain import SLOTS, compare, equipment_type, label, socket_required
+from .domain import ComparisonRules, SLOTS, compare, equipment_type, label, socket_required
 from .models import Account, Character, Cycle, Workspace, Loadout, BuffRule, LocalFact
 from .services import audit, new_id, require
 
@@ -208,7 +208,8 @@ def plus(parts):
     return None if None in parts else sum(parts)
 
 
-def view(rows, rules, cycles, account, active_cycle=None):
+def view(rows, rules, cycles, account, active_cycle=None, grading=None):
+    grading = grading or ComparisonRules(None)
     levels=[]
     nominal=[]
     parts={}
@@ -288,36 +289,15 @@ def view(rows, rules, cycles, account, active_cycle=None):
         grade,green=d.get('grade'),d.get('green')
         origin=fix.get('origin',row['origin'])
         needed=socket_required(slot,cycles.get(origin,''))
-        comparison=compare(grade,socket,green,account.target_grade,account.comparison_mode,needed)
-        if grade is None and account.target_grade is not None:
-            comparison=dict(status='unset',reasons=['待识别'])
         equip=dict(id=str(item['dwTabIndex']),name=d.get('name',''),actual_grade=grade,green_stats_ok=green,
                    equipment_type=equipment_type(slot),cycle_origin_id=origin,has_constitution_socket=socket,
                    socket_applicable=needed,short_label=str(grade or '?'),note='',base_constitution_override=None,
                    catalog_constitution=base)
         text=label(str(grade),socket,green,needed) if grade else '?'
-        if slot=='pendant':
-            quality=fix.get('quality',d.get('quality'))
-            current=False if quality=='normal' or (fix.get('origin') and origin!=active_cycle) else (
-                True if quality=='orange' and fix.get('origin') and origin==active_cycle else None)
-            target=account.target_grade
-            if current is not False and target:
-                waived=compare(target,socket,green,target,account.comparison_mode,needed)
-                if current:
-                    comparison=waived
-                    comparison['reasons']=[x.replace('同品级','本期橙坠') for x in comparison['reasons']]
-                elif comparison['status']!=waived['status'] or (comparison['status']=='gap' and comparison['reasons']!=waived['reasons']):
-                    if comparison['status'] in ('grade_met','gap') and waived['status'] in ('grade_met','gap'):
-                        comparison=dict(status='gap',reasons=['确定未达标，品级门槛待核实','核实腰坠品质与所属周期'])
-                    else:
-                        comparison=dict(status='unset',reasons=['待识别','核实腰坠品质与所属周期'])
-            text=('本期橙 ' if current else '橙 ' if quality=='orange' else '')+text
-            equip['worn']=dict(quality=quality,current=current,origin=fix.get('origin'),special=bool(fix.get('special')),
-                level=n,base=base,gain=refine,enchant=enchant,stone=stone,holes=max(1,len(indices)) if socket else 0,
-                effects=[STONES[gems[i]] if i<len(gems) and gems[i] and item['aDiamondEnchant'][i]!=6214 else None
-                         for i in indices] if socket else [])
-            if socket and not indices and stone:
-                equip['worn']['effects']=[stone]
+        grading.attach(equip, dict(item=item['dwTabIndex'], quality=fix.get('quality',d.get('quality'))))
+        comparison=grading.evaluate(equip,account.target_grade,account.comparison_mode)
+        if equip['comparison_basis'] in ('item','quality') and equip['comparison_grade'] != grade:
+            text+=' ≈'+str(equip['comparison_grade'])
         automatic={'基础':auto_base,'精炼':auto_refine,'附魔':auto_enchant}
         conflicts=[f'{k} · 手填 {values[k]} / 自动 {v}' for k,v in automatic.items() if v is not None and values[k]!=v]
         if h and d.get('socket') is not None and (socket!=d['socket'] or
@@ -347,12 +327,13 @@ def undo_info(rows,previous):
 
 def matrix(db, account, chars):
     active_cycle,rules,cycles=context(db)
+    grading=ComparisonRules(db.get(Cycle,active_cycle) if active_cycle else None)
     records={r.character_id:r for r in db.scalars(select(Loadout).where(Loadout.character_id.in_([c.id for c in chars])))}
     result={}
     for c in chars:
         rec=records.get(c.id)
         rows=json.loads(rec.current) if rec else {}
-        result[c.id]=dict(**view(rows,rules,cycles,account,active_cycle),version=rec.version if rec else 0,
+        result[c.id]=dict(**view(rows,rules,cycles,account,active_cycle,grading),version=rec.version if rec else 0,
                           imported=bool(rows),canUndo=bool(rec and rec.previous),
                           undoInfo=undo_info(rows,rec.previous) if rec and rec.previous else None,updated=rec.updated if rec else '')
     return result
@@ -439,7 +420,7 @@ def create_router(engine, DB, WRITE):
             check(not fix.hole or (not slot.startswith('ring') and
                   (not fix.hole.isdigit() or int(fix.hole)<=len(raw['aDiamondEnchant']))),'孔序无效')
             check(fix.enchant is None or raw['dwPermanentEnchantID'],'无永久附魔')
-            check(slot=='pendant' or not (fix.quality or fix.origin or fix.special),'仅腰坠可填比较资料')
+            check(slot=='pendant' or not (fix.origin or fix.special),'仅腰坠可填比较资料')
             check(fix.origin is None or fix.origin in draft['rules']['exempt'],'无效的所属周期')
             rows[slot]['fix']=fix.model_dump(exclude_none=True)
         return draft,account,rec,rows
@@ -450,7 +431,7 @@ def create_router(engine, DB, WRITE):
         changed=[k for k,r in rows.items() if r!=old.get(k)]
         replaced=any(k not in old or old[k]['raw']!=row['raw'] for k,row in rows.items())
         active_cycle,rules,cycles=context(db)
-        return dict(**view(rows,rules,cycles,account,active_cycle),token=token,changed=changed,
+        return dict(**view(rows,rules,cycles,account,active_cycle,ComparisonRules(db.get(Cycle,active_cycle))),token=token,changed=changed,
                     replaced=replaced,warnings=draft['warnings'],**draft['stats'])
 
     @router.post(path+'/preview')
@@ -477,10 +458,11 @@ def create_router(engine, DB, WRITE):
             if facts_lib.compatible(code,value,needed[code]):
                 cached[code]=value
         hits={k for k,v in cached.items() if not facts_lib.missing(v)}
-        if body.refresh and 'pendant' in raw and body.refresh in ('all','pendant'):
-            idx = raw['pendant']['dwTabIndex']
-            if not cached.get(key(8,idx),{}).get('quality'):
-                hits.discard(key(8,idx))
+        if body.refresh in raw:
+            item = raw[body.refresh]
+            code = key(item['dwTabType'],item['dwTabIndex'])
+            if not cached.get(code,{}).get('quality'):
+                hits.discard(code)
         if body.force_item:
             check(body.online and body.refresh in raw and catalog.enabled(),'请选择单件装备并开启联网')
             item=raw[body.refresh]
@@ -545,14 +527,13 @@ def create_router(engine, DB, WRITE):
             refreshed_item=rows[body.refresh]['facts'].get(code)
             if not fresh:
                 stats['refresh_note']='未取得新值，沿用原资料' if refreshed_item else '没有可用资料，请手动核实'
-            elif facts_lib.missing(fresh) or (body.refresh=='pendant' and not fresh.get('quality')) or refreshed_item!=fresh:
+            elif facts_lib.missing(fresh) or refreshed_item!=fresh:
                 stats['refresh_note']='仅取得部分资料，保留已有依据，请核对差异'
             else:
                 stats['refresh_note']='联网核实未变化' if previous==refreshed_item else '联网获得新值，请核对后保存'
         if reused:
             stats['refresh_note']='沿用本次预览的有效查询结果，未再次联网'
         stats.update(reused=len(carried) if not reused else len(refreshed),
-                     quality_missing=any(v.get('subtype')==7 and not v.get('quality') for v in resolved.values()),
                      enabled=load_allowed(),hits=len(hits),matching=matching,saveable=len(changes),
                      unresolved=sum(k not in resolved or bool(facts_lib.missing(resolved[k])) for k in needed))
         token=new_id()
@@ -649,7 +630,7 @@ def create_router(engine, DB, WRITE):
     @router.get('/library')
     def library(db=DB):
         rows=list(db.scalars(select(LocalFact).order_by(LocalFact.updated.desc()))) if load_allowed() else []
-        data=[dict(key=r.key,revision=revision([r]),updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact)+(['腰坠品质'] if fact.get('subtype')==7 and not fact.get('quality') else []),size=len(r.value.encode()))
+        data=[dict(key=r.key,revision=revision([r]),updated=r.updated,detail=(fact:=json.loads(r.value)),missing=facts_lib.missing(fact),size=len(r.value.encode()))
               for r in rows]
         return dict(enabled=load_allowed(),online=catalog.enabled(),data=data,revision=revision(rows))
 
@@ -717,7 +698,7 @@ def validate_snapshots(tables,repairs=None):
                         rec[field]=pack(rows)
                         fix=Fix.model_validate(r['fix'])
                 check(r['raw']['nStrengthLevel'] or not fix.refine,'未精炼时增量只能为 0')
-                check(slot=='pendant' or not (fix.quality or fix.origin or fix.special))
+                check(slot=='pendant' or not (fix.origin or fix.special))
                 check(fix.origin is None or fix.origin in cycles)
                 check(not fix.hole or (not slot.startswith('ring') and
                       (not fix.hole.isdigit() or int(fix.hole)<=len(r['raw']['aDiamondEnchant']))))
@@ -734,6 +715,8 @@ def validate_snapshots(tables,repairs=None):
                             check(type(a) is int and a>=0 and all(x is None or type(x) is int for x in (t,c,p)))
                     else:
                         check(v.get('quality') in (None,'orange','normal'))
+                        if 'quality_code' in v:
+                            check(type(v['quality_code']) is int and 0<=v['quality_code']<=2147483647)
                         check(v['subtype']==SUB.index(equipment_type(slot)) and type(v['grade']) is int and v['grade']>0)
                         check(all(v.get(f) is None or type(v[f]) is bool for f in ('green','socket')))
                         check(v.get('holes') is None or isinstance(v['holes'],list) and len(v['holes'])<=3)

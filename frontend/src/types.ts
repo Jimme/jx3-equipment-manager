@@ -1,10 +1,11 @@
 export type Account = { role_count?:number; archived_count?:number; can_delete?: boolean; id: string; name: string; sort_order: number; archived: boolean; version: number; target_grade: number | null; comparison_mode: 'strict' | 'grade' | 'combined' };
 export type RaidDifficulty = '10' | '25pt' | '25yx';
 export type Character = { imported?: boolean; raid_extra?: string; id: string; account_id: string; name: string; sort_order: number; archived: boolean; version: number; raid_version: number; history_complete: boolean } & Record<`raid_${RaidDifficulty}`, boolean>;
-export type Cycle = { id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };
+export type Cycle = { grade_rules?:string; id: string; name: string; archived: boolean; version: number; copied_from_id: string | null; has_constitution_sockets: boolean; socket_exempt_types: string };
 export type Template = {
   pendant?:string|null;
-  worn?:import('./Pendant').Worn;
+  comparison_grade?:number|null; comparison_basis?:'item'|'quality'|'actual'|'pending';
+  possible_grades?:(number|null)[]; item_id?:number; quality?:'normal'|'orange'|null;
   id: string; cycle_origin_id: string; catalog_constitution: number | null;
   short_label: string; equipment_type: string; actual_grade: number;
   has_constitution_socket: boolean|null; green_stats_ok: boolean|null;

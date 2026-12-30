@@ -157,7 +157,7 @@ def make_cycle_data_router(engine, read_database):
             ).order_by(Cycle.name, Cycle.id).limit(1))
             session.flush()
         from .models import Loadout, BuffRule
-        if session.get(BuffRule,cycle_id) or any(cycle_id in (row.current+row.previous) for row in session.scalars(select(Loadout))):
+        if cycle.grade_rules != "[]" or session.get(BuffRule,cycle_id) or any(cycle_id in (row.current+row.previous) for row in session.scalars(select(Loadout))):
             raise HTTPException(409,'周期仍有关联资料，请归档')
         # Previews are temporary. Foreign keys protect sources, data and history links.
         session.execute(delete(CycleChangePreview).where(CycleChangePreview.cycle_id == cycle_id))

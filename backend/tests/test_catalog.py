@@ -17,7 +17,7 @@ def test_catalog_uses_only_equipment_properties():
                Magic1Type=1, _Magic1Type={'attr': ['atPhysicsShieldBase']},
                Magic2Type=2, _Magic2Type={'attr': ['atMagicShield']},
                Magic3Type=3, _Magic3Type={'attr': ['atHasteBase']})
-    assert catalog.project(row) == dict(id=10, name='模拟', grade=88, subtype=6, hint='示意', socket=True, green=True)
+    assert catalog.project(row) == dict(quality_code=4,quality='normal',id=10, name='模拟', grade=88, subtype=6, hint='示意', socket=True, green=True)
     row['_DiamondAttributeID1'] = ['atMagicShield']
     row['_Magic2Type'] = {'attr': ['atVitalityBase']}
     assert catalog.project(row)['green'] is False

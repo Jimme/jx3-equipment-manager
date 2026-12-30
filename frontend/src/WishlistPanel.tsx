@@ -1,8 +1,8 @@
-import {StoneReference} from './Pendant'
+import {gradeOf} from './grades'
 import './wishlist.css';
 import {choiceSummary} from './ChoicesFields'
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { allocate, assess, matches as meets, characterLabels, requirements, shareText, type Need, type Format, type Rule } from './wishlist';
+import { allocate, assess, characterLabels, requirements, shareText, type Need, type Format, type Rule } from './wishlist';
 import type { Data, InventoryItem } from './types';
 
 function readRules(key: string): Record<string, Rule>|null {
@@ -66,15 +66,6 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     setIds(old=>old.every(id=>active.has(id))?old:old.filter(id=>active.has(id)))
   },[data.matrix])
   const [waive, setWaive] = useState(true);
-  const [refs,setRefs]=useState<Record<string,{key:string;value:string}>>({})
-  const stoneKey=(id:string)=>JSON.stringify([data.cycleId,data.matrix!.cells[id]?.pendant?.raw,data.matrix!.cells[id]?.pendant?.equipment])
-  const stones=useMemo<Record<string,string>>(()=>Object.fromEntries(Object.entries(refs).filter(([id,r])=>stoneKey(id)===r.key).map(([id,r])=>[id,r.value])),[refs,data.matrix,data.cycleId])
-  const [stoneReset,showReset]=useState(false)
-  useEffect(()=>{
-    if(Object.keys(stones).length!==Object.keys(refs).length){
-      setRefs(Object.fromEntries(Object.keys(stones).map(id=>[id,refs[id]])));showReset(true)
-    }
-  },[stones,refs])
   const [drafts,setDrafts]=useState<Record<string,{value:string;base:number}>>({})
   const [showFull,full]=useState(false)
   const [explanations,explain]=useState<Set<string>>(new Set())
@@ -136,14 +127,14 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
       let items=memo.get(n)
       if(!items){items=new Map();memo.set(n,items)}
       let value=items.get(item)
-      if(!value){value=assess(n,item,waive,Number(stones[n.character])||undefined);items.set(item,value)}
+      if(!value){value=assess(n,item,waive);items.set(item,value)}
       return value
     }
-  },[needs,waive,stones,data.daily])
+  },[needs,waive,data.daily])
   const matches = useMemo(() => allocate(active, [
     ...(stock ? data.daily!.warehouse.map(item => ({ item, from:'仓库' })) : []),
     ...(drops ? data.daily!.drops.map(item => ({ item, from:'掉落' })) : []),
-  ].filter(s => s.item.account_id === data.accountId), waive,stones,(n,item)=>n.current?compare(n,item).accepted:meets(n,item.equipment,waive)), [compare,stones,data.daily, data.accountId, active, stock, drops, waive]);
+  ].filter(s => s.item.account_id === data.accountId), waive,(n,item)=>compare(n,item).accepted), [compare,data.daily, data.accountId, active, stock, drops, waive]);
   const grouped=useMemo(()=>{
     const map=new Map<string,typeof needs>()
     for(const n of needs){
@@ -153,7 +144,16 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     return map
   },[needs])
   const warehouseSet=useMemo(()=>new Set(data.daily!.warehouse),[data.daily])
-  const pendants=useMemo(()=>[...(stock?data.daily!.warehouse:[]),...(drops?data.daily!.drops:[])].filter(i=>i.account_id===data.accountId&&i.equipment.equipment_type==='pendant'&&i.quantity>0),[data.daily,stock,drops,data.accountId])
+  const pools=useMemo(()=>{
+    const map=new Map<string,InventoryItem[]>()
+    for(const i of [...(stock?data.daily!.warehouse:[]),...(drops?data.daily!.drops:[])]){
+      if(i.account_id!==data.accountId||i.quantity<=0)continue
+      const key=i.equipment.equipment_type
+      if(!map.has(key))map.set(key,[])
+      map.get(key)!.push(i)
+    }
+    return map
+  },[data.daily,stock,drops,data.accountId])
   const ownersByItem=useMemo(()=>{
     const map=new Map<string,string[]>()
     for(const n of active){
@@ -163,28 +163,28 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
     return map
   },[active,matches])
   const candidateSummary=useMemo(()=>{
-    const cache=new Map<Need,{first?:InventoryItem;stone:boolean;ordered:()=>InventoryItem[]}>()
+    const cache=new Map<Need,{first?:InventoryItem;ordered:()=>InventoryItem[]}>()
     return (n:Need)=>{
       const found=cache.get(n)
       if(found)return found
       const match=matches.get(n.id)?.item
-      let first:InventoryItem|undefined,stone=false
+      const pool=pools.get(n.type)??[]
+      let first:InventoryItem|undefined
       const rank=(item:InventoryItem)=>{
         const test=compare(n,item)
-        return test.stone?0:test.pending?1:test.accepted?2:3
+        return test.pending?1:test.accepted?2:3
       }
       const order=(a:InventoryItem,b:InventoryItem)=>rank(a)-rank(b)||
-        b.equipment.actual_grade-a.equipment.actual_grade||a.equipment.name.localeCompare(b.equipment.name,'zh')||a.id.localeCompare(b.id)
-      for(const item of pendants){
+        (gradeOf(b.equipment)??-1)-(gradeOf(a.equipment)??-1)||a.equipment.name.localeCompare(b.equipment.name,'zh')||a.id.localeCompare(b.id)
+      for(const item of pool){
         if(item===match)continue
         if(!first||order(item,first)<0)first=item
-        if(compare(n,item).stone)stone=true
       }
       let sorted:InventoryItem[]|undefined
-      const ordered=()=>sorted??=pendants.filter(i=>i!==match).sort(order)
-      const value={first,stone,ordered};cache.set(n,value);return value
+      const ordered=()=>sorted??=pool.filter(i=>i!==match).sort(order)
+      const value={first,ordered};cache.set(n,value);return value
     }
-  },[pendants,matches,compare])
+  },[pools,matches,compare])
   const remaining = active.filter(n => !matches.has(n.id));
   const counts=new Map<string,number>()
   for(const n of remaining)counts.set(n.character,(counts.get(n.character)??0)+1)
@@ -352,34 +352,31 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
           {!!skipped&&<span>排除 {skipped} 件</span>}{!!matches.size&&<span>抵扣 {matches.size} 件</span>}
           {unknown.length>absent&&<span>待判 {unknown.length-absent} 个部位</span>}{!!absent&&<span>未导入 {absent} 人</span>}
         </div>
-        {short&&format!=='合并'&&<small>精简省略一般标准，腰坠保留必要条件</small>}
+        {short&&format!=='合并'&&<small>精简省略一般标准</small>}
         {unknown.length>0&&<details><summary>查看未计入项目</summary>{unknown.join('、')}</details>}
         <textarea className={showFull?'full-share':''} readOnly ref={preview} rows={8} aria-label="待复制清单" value={text}/>
 
       </>}
     </section>
     {review&&<div role="status">范围、装备或标准已变化，受影响的临时排除已恢复，请重新核对。<button onClick={()=>markReview(false)}>知道了</button></div>}
-    {stoneReset&&<small role="status">腰坠或周期已变，已清除失效的临时石效。</small>}
     <details onToggle={e=>setOpened(e.currentTarget.open)} ref={reviewBox} hidden={!!blocked || !needs.length}><summary>核对抵扣与临时排除 · 穿戴缺 {needs.length} 件</summary>
       <button onClick={()=>{preview.current?.focus();preview.current?.scrollIntoView({block:'center'})}}>返回预览</button>
       <button disabled={!excluded.length} onClick={()=>setExcluded([])}>恢复全部临时排除</button> 取消勾选即排除
       {opened&&!blocked&&selected.map(p => <div className="wish-bar" key={p.id}><b>{p.name}</b>
         {grouped.get(p.id)?.map(n => {
           const match = matches.get(n.id);
-          const current=n.current
           const skipped=excluded.includes(stamps.get(n.id)!)
           const expanded=explanations.has(n.id)
-          const count=current&&!skipped?pendants.length-(match?1:0):0
-          const chosen=current&&match?compare(n,match.item):undefined
+          const count=!skipped?(pools.get(n.type)?.length??0)-(match?1:0):0
+          const chosen=match?compare(n,match.item):undefined
           const info=count?candidateSummary(n):undefined
           const candidates=expanded&&info?info.ordered():info?.first?[info.first]:[]
           const reasons=(expanded?candidates:candidates.slice(0,match?0:1)).map(i=>{
             const r=compare(n,i)
             const owners=ownersByItem.get(i.id)??[]
             const reason=r.reason||(owners.length>=i.quantity?'已模拟抵扣给 '+owners.join('、'):'符合标准 · 可替代')
-            return {id:i.id,text:(warehouseSet.has(i)?'仓库':'掉落')+' · '+[i.label,i.equipment.name,i.equipment.note,reason].filter(Boolean).join(' · '),stone:r.stone}
+            return {id:i.id,text:(warehouseSet.has(i)?'仓库':'掉落')+' · '+[i.label,i.equipment.name,i.equipment.note,reason].filter(Boolean).join(' · ')}
           })
-          const needsStone=current&&!skipped&&(stones[p.id]||info?.stone)
           return <div key={n.id}><label className="check"><input type="checkbox" checked={!excluded.includes(stamps.get(n.id)!)}
             onChange={e => setExcluded(e.target.checked ? excluded.filter(x => x !== stamps.get(n.id)) : [...excluded,stamps.get(n.id)!])}/>
             {n.slot}{match && ' · ' + match.from + ' ' + [match.item.label,match.item.equipment.name,data.workspace.cycles.find(c=>c.id===match.item.equipment.cycle_origin_id)?.name,choiceSummary(match.item.choices,n.type==='weapon'),match.item.equipment.note].filter(Boolean).join(' · ')}</label>
@@ -388,7 +385,7 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
               const visible=e.currentTarget.open
               explain(old=>{if(old.has(n.id)===visible)return old;const next=new Set(old);if(visible)next.add(n.id);else next.delete(n.id);return next})
             }}><summary>{match?'其他候选':expanded?'未抵扣原因':reasons[0]?.text} · {count} 件配置</summary>{expanded&&reasons.map(r=><small key={r.id}>{r.text}</small>)}</details>}
-            {current&&needsStone&&<label>本次腰坠参照<StoneReference stone={stones[p.id]??''} set={value=>setRefs({...refs,[p.id]:{key:stoneKey(p.id),value}})}/></label>}</div>;
+            </div>;
         })}</div>)}
     </details>
   </div>;

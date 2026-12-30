@@ -1,4 +1,4 @@
-import {comparePendant} from './Pendant'
+import {grades,gradeOf,gradeText} from './grades'
 import { version as buildVersion } from '../package.json';
 import { requestId as newRequestId } from './requestId';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -23,7 +23,7 @@ import './style.css';
 import './interface.css';
 import './review.css';
 
-type Editing = { returning?:string; character: Character; slot: string; slotName: string; cell: Cell; improvements?: boolean };
+type Editing = { character: Character; slot: string; slotName: string; cell: Cell; improvements?: boolean };
 type Panel = 'people' | 'add-character' | 'sources' | 'data' | null;
 function original(key:string): key is RaidDifficulty {
   return key==='10' || key==='25pt' || key==='25yx';
@@ -69,13 +69,14 @@ function rememberedAccount(): string {
 function improves(cell: Cell, item: InventoryItem, account: Matrix['account']) {
   const now = cell.equipment, next = item.equipment;
   if (!now || cell.status === 'met' || cell.status === 'unset' || item.quantity <= 0) return false;
-  const pendant=comparePendant(now,item)
-  if(pendant)return pendant.better
-  if (next.actual_grade !== now.actual_grade) return next.actual_grade > now.actual_grade;
-  if (account.comparison_mode === 'grade' || now.actual_grade !== account.target_grade) return false;
+  return grades(now).every(a=>grades(next).every(b=>{
+  if(a==null||b==null)return false
+  if (b !== a) return b > a;
+  if (account.comparison_mode === 'grade' || a !== account.target_grade) return false;
   const before = [now.socket_applicable ? now.has_constitution_socket : true, now.green_stats_ok];
   const after = [next.socket_applicable ? next.has_constitution_socket : true, next.green_stats_ok];
   return before.every((v,i)=>v===false || after[i]===true) && before.some((v,i)=>v===false && after[i]===true);
+  }))
 }
 
 type Progress = Pick<Character, 'id' | 'raid_version' | 'raid_extra' | `raid_${RaidDifficulty}`>;
@@ -143,7 +144,7 @@ function App() {
   const [panel, setPanel] = useState<Panel>(null);
   const [peopleDirty, setPeopleDirty] = useState(false);
   const [cycleDirty, setCycleDirty] = useState(false);
-  const [growthCharacter, setGrowthCharacter] = useState<(Character & {returning?:string}) | null>(null);
+  const [growthCharacter, setGrowthCharacter] = useState<Character | null>(null);
   const [growthDirty, setGrowthDirty] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [equipmentDirty, setEquipmentDirty] = useState(false);
@@ -201,25 +202,6 @@ function App() {
   const pendingRef = useRef(false);
   const selectedAccount = useRef('');
 
-  const candidateOrigin=useRef<{account:string;character:string;item:string;whole:boolean}|null>(null)
-  useEffect(()=>{
-    const origin=candidateOrigin.current
-    if(!origin||inventoryDialog||pending)return
-    candidateOrigin.current=null
-    const c=data?.matrix?.characters.find(x=>x.id===origin.character)
-    const cell=c&&data?.matrix?.cells[c.id]?.pendant
-    if(invalidDraft||!c||!cell?.equipment||origin.account!==data?.accountId){
-      setError('原角色或穿戴已变化，请在首页重新查看');return
-    }
-    if(![...(data.daily?.warehouse??[]),...(data.daily?.drops??[])].some(x=>x.id===origin.item)){
-      setNotice('原候选已移除或合并，请按最新库存核对')
-    }
-    if(origin.whole){
-      setGrowthCharacter({...c,returning:origin.item})
-      return
-    }
-    setEditing({character:c,slot:'pendant',slotName:'腰坠',cell,returning:origin.item})
-  },[inventoryDialog,pending,data,invalidDraft])
   const editorOpen = !!(editing || batchCharacter || growthCharacter || inventoryDialog);
   useEffect(() => {
     if (!editorOpen && invalidDraft) {
@@ -261,6 +243,14 @@ function App() {
     setTargetDraft(draft => draft?.accountId === activeAccount?.id ? draft : null);
   }
 
+  useEffect(()=>{
+    const sync=(event:StorageEvent)=>{
+      if(event.key!=='jx3-grade-rules-change'||pendingRef.current)return
+      void load(selectedAccount.current).catch(e=>setError(e.message))
+    }
+    window.addEventListener('storage',sync)
+    return ()=>window.removeEventListener('storage',sync)
+  },[])
   useEffect(() => { load().catch(e => setError(e.message)); }, []);
   useEffect(() => {
     const accountId = data?.accountId ?? '';
@@ -437,15 +427,7 @@ function App() {
   const stockWidth = Math.max(minStock, room - column * roles);
   const dropTotal=data.daily?.drops.reduce((n,item)=>n+item.quantity,0)??0;
   const possible=matrix?.characters.filter(c=>Object.values(matrix.cells[c.id]).some(cell=>improved.has(cell))).length;
-  const comparisonHelp = account?.target_grade == null ? '未设目标，暂不比较' : account.comparison_mode === 'grade' ? '仅比较真实品级（本期橙坠免品级）' : '本期橙坠按同档检查；其他高于目标即达标；同品级需绿字达标，适用时还需体质孔';
-  function editCandidate(item:InventoryItem){
-    const person=editing?.character??growthCharacter
-    if(!person||!data?.daily||pending)return
-    candidateOrigin.current={account:data.accountId,character:person.id,item:item.id,whole:!!growthCharacter}
-    setGrowthCharacter(null);setGrowthDirty(false);setEditing(null);setEquipmentDirty(false)
-    setError('')
-    setInventoryDialog({kind:'edit',target:data.daily!.warehouse.includes(item)?'warehouse':'drops',item,requestId:newRequestId()})
-  }
+  const comparisonHelp = account?.target_grade == null ? '未设目标，暂不比较' : account.comparison_mode === 'grade' ? '仅比较品级，特殊装备按等效品级' : '特殊装备按等效品级；高于目标即达标；同品级需绿字达标，适用时还需体质孔';
   function openInventory(selection: InventorySelection) {
     setInventorySelection(selection);
     requestAnimationFrame(()=>document.getElementById('inventory')?.scrollIntoView({ block: 'nearest' }));
@@ -543,18 +525,18 @@ function App() {
         <tbody>{workspace.slots.map(slot => <tr key={slot.key}><th scope="row">{slot.name}</th>{matrix!.characters.map(c => {
           const cell = matrix!.cells[c.id][slot.key];
           const equipment = cell.equipment;
-          const state=cell.status==='gap'&&equipment&&(equipment.worn?.current||equipment.actual_grade!=null&&equipment.actual_grade===account.target_grade)?'grade_met':cell.status
+          const state=cell.status==='gap'&&equipment&&(gradeOf(equipment)===account.target_grade)?'grade_met':cell.status
           const reasons=cell.reasons.flatMap(x=>x!=='待识别'?[x]:equipment?.actual_grade==null?[]:[
             ...(equipment.socket_applicable&&equipment.has_constitution_socket==null?['孔待核实']:[]),
             ...(equipment.green_stats_ok==null?['绿字待核实']:[])
           ])
-          const status = cell.reasons.includes('确定未达标，品级门槛待核实')?'未达标，品级待核实':state === 'met' ? (account.comparison_mode !== 'grade' ? '完全达标' : '已达标') : state === 'grade_met' ? '仅品级达标' : state === 'unset' ? (cell.reasons.includes('待识别')?'':'目标待设置') : equipment ? (account.comparison_mode !== 'grade' ? '品级不足' : '待提升') : '空缺';
+          const status = cell.reasons.includes('确定未达标，具体原因需核实品质')?'未达标，品级待核实':state === 'met' ? (account.comparison_mode !== 'grade' ? '完全达标' : '已达标') : state === 'grade_met' ? '仅品级达标' : state === 'unset' ? (cell.reasons.includes('待识别')?'':'目标待设置') : equipment ? (account.comparison_mode !== 'grade' ? '品级不足' : '待提升') : '空缺';
           const refine = equipment && cell.raw ? `精${cell.raw.nStrengthLevel}/${cell.raw.nMaxStrengthLevel}` : '';
-          const detail = [equipment?.name, refine, equipment && (equipment.actual_grade==null?"品级待识别":`${equipment.actual_grade} 品`), equipment && socketSummary(equipment), equipment && workspace.cycles.find(cycle=>cycle.id===equipment.cycle_origin_id)?.name, status, ...reasons.filter(x=>x!==status), equipment?.note].filter(Boolean).join('；');
+          const detail = [equipment?.name, refine, equipment && gradeText(equipment), equipment && socketSummary(equipment), equipment && workspace.cycles.find(cycle=>cycle.id===equipment.cycle_origin_id)?.name, status, ...reasons.filter(x=>x!==status), equipment?.note].filter(Boolean).join('；');
           const better=improved.has(cell);
           const edit = { character: c, slot: slot.key, slotName: slot.name, cell };
           return <td key={c.id} className={`cell-${state}`}><div className="cell-actions"><button className="equipment-cell" disabled={pending||!equipment} aria-label={`${c.name} ${slot.name}`} aria-description={detail} title={detail} onClick={() => equipment&&setEditing(edit)}>
-            <strong>{equipment ? equipment.actual_grade==null?'待识别':cell.label : c.imported?'空位':'—'}</strong>
+            <strong>{equipment ? equipment.actual_grade==null&&gradeOf(equipment)==null?'待识别':cell.label : c.imported?'空位':'—'}</strong>
             {equipment?.name && <span className="gear-name">{equipment.name}</span>}
             {equipment&&state!=='met'&&account.target_grade!=null&&reasons.length>0&&<small className="cell-reason">{reasons.map(x=>x.replace('同品级缺体质孔','缺孔').replace('同品级绿字未达标','绿字未达标')).join('、')}</small>}
             {refine && <span className="gear-refine">{refine}</span>}
@@ -574,7 +556,7 @@ function App() {
           return columns.map(({ item, grade, start, add, id }) => {
             if (item) number++;
             return <td className={`stock-cell${key === 'warehouse' ? ' warehouse-cell' : ''}${start ? ' stock-grade-start' : ''}${id === 'new' ? ' stock-new-column' : ''}`} data-stock-grade={grade ?? undefined} key={`${key}-${id}`} rowSpan={slot.key === 'ring1' ? 2 : undefined}>{item ?
-            <div className="stock-actions"><button className="stock-entry" disabled={pending} aria-label={`${'编辑'}${slot.name}${label}配置${number}`} title={`${item.equipment.name} · ${item.equipment.actual_grade} 品 · ${socketSummary(item.equipment)}`} aria-description={`${item.equipment.actual_grade} 品 · ${item.quantity} 件 · ${socketSummary(item.equipment)}`} onClick={() => {
+            <div className="stock-actions"><button className="stock-entry" disabled={pending} aria-label={`${'编辑'}${slot.name}${label}配置${number}`} title={`${item.equipment.name} · ${gradeText(item.equipment)} · ${socketSummary(item.equipment)}`} aria-description={`${gradeText(item.equipment)} · ${item.quantity} 件 · ${socketSummary(item.equipment)}`} onClick={() => {
               setError(''); setInventoryDialog(
                 {kind:'edit',target:key,item,requestId:newRequestId()});
             }}>
@@ -615,12 +597,12 @@ function App() {
     {growthCharacter && <Modal title={`${growthCharacter.name} · 装备与体质`} close={closeGrowth} wide busy={pending}>
       {error && <p role="alert" className="message error">{error}</p>}
       {draftWarning}
-      <Outfit editCandidate={editCandidate} data={data} character={growthCharacter} returning={growthCharacter.returning} run={run} pending={pending||invalidDraft} mode="detail" close={()=>{setGrowthCharacter(null);setGrowthDirty(false)}} dirty={setGrowthDirty}/>
+      <Outfit data={data} character={growthCharacter} run={run} pending={pending||invalidDraft} mode="detail" close={()=>{setGrowthCharacter(null);setGrowthDirty(false)}} dirty={setGrowthDirty}/>
     </Modal>}
     {editing && <Modal title={`${editing.character.name} · ${editing.slotName}`} close={closeEquipment} busy={pending} wide>
       {error && <p role="alert" className="message error">{error}</p>}
       {draftWarning}
-      <Outfit editCandidate={editCandidate} data={data} character={editing.character} returning={editing.returning} run={run} pending={pending||invalidDraft} mode={editing.slot} close={dismissEquipment} dirty={setEquipmentDirty}/>
+      <Outfit data={data} character={editing.character} run={run} pending={pending||invalidDraft} mode={editing.slot} close={dismissEquipment} dirty={setEquipmentDirty}/>
     </Modal>}
   </main></RunContext.Provider>;
 }

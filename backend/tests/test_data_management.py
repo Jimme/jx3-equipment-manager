@@ -46,7 +46,7 @@ def comparable(payload):
 def test_empty_and_seeded_export_round_trip_preserves_null_and_zero(client,setup,tmp_path):
     seed_worn(client,setup)
     payload=export(client)
-    assert payload['schema_revision']=='0016'
+    assert payload['schema_revision']=='0017'
     assert 'cycle_change_previews' not in payload['tables'] and 'mutation_receipts' in payload['tables']
     assert json.loads(payload['tables']['loadouts'][0]['current'])['hat']['fix']['base']==0
     with TestClient(create_app(tmp_path/'destination')) as destination:
@@ -347,6 +347,8 @@ def test_legacy_json_and_pendant_restore(client,setup):
     assert client.post(url,json=body).is_success
     old=export(client)
     old['schema_revision']='0015'
+    for c in old['tables']['equipment_cycles']:
+        c.pop('grade_rules')
     for e in old['tables']['equipment_templates']:
         e.pop('pendant')
     assert review(client,old)['unchanged']
@@ -367,13 +369,14 @@ def test_upgrade_0015_database_and_restore_old_file(tmp_path):
         aid=c.post('/api/accounts',json={'name':'保留记录'}).json()['id']
     path=folder/'app.sqlite3'
     with sqlite3.connect(path) as db:
+        db.execute('ALTER TABLE equipment_cycles DROP COLUMN grade_rules')
         db.execute('ALTER TABLE equipment_templates DROP COLUMN pendant')
         db.execute("UPDATE alembic_version SET version_num='0015'")
     db.close()
     old=path.read_bytes()
     with TestClient(create_app(folder)) as c:
         assert c.get('/api/workspace').json()['accounts'][0]['id']==aid
-        assert export(c)['schema_revision']=='0016'
+        assert export(c)['schema_revision']=='0017'
         r=c.post('/api/data/restore-preview',content=old)
         assert r.is_success,r.text
         assert r.json()['unchanged']
@@ -392,3 +395,35 @@ def test_replaced_snapshot_cannot_be_deleted_or_repreviewed(client,tmp_path):
     assert client.delete(path,params={'expected':version}).status_code==409
     assert client.post(path+'/restore-preview',params={'expected':version}).status_code==409
     assert file.is_file()
+
+
+def test_grade_rules_backup_round_trip(client,setup):
+    path='/api/cycles/'+setup['cycle']['id']+'/grade-rules'
+    rules=[dict(slot='weapon',item=123,grade=105),dict(slot='pendant',quality='orange',grade=120)]
+    assert client.put(path,json=dict(version=0,rules=rules)).is_success
+    data=export(client)
+    assert review(client,data)['unchanged']
+    name=client.post('/api/data/backups').json()['name']
+    raw=client.get('/api/data/backups/'+name).content
+    assert client.put(path,json=dict(version=1,rules=[])).is_success
+    plan=client.post('/api/data/restore-preview',content=raw)
+    assert plan.is_success and apply(client,plan.json()).is_success
+    row=export(client)['tables']['equipment_cycles'][0]
+    assert json.loads(row['grade_rules'])==rules
+    data['tables']['equipment_cycles'][0]['grade_rules']=json.dumps(rules*2)
+    assert client.post('/api/data/import-preview',json=data).status_code>=400
+
+
+def test_0016_upgrade_rules_empty_and_original_restore(tmp_path):
+    folder=tmp_path/'old'
+    with TestClient(create_app(folder)) as c:
+        c.post('/api/cycles',json={'name':'原周期'})
+    path=folder/'app.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.execute('ALTER TABLE equipment_cycles DROP COLUMN grade_rules')
+        db.execute("UPDATE alembic_version SET version_num='0016'")
+    db.close()
+    old=path.read_bytes()
+    with TestClient(create_app(folder)) as c:
+        assert export(c)['tables']['equipment_cycles'][0]['grade_rules']=='[]'
+        assert c.post('/api/data/restore-preview',content=old).json()['unchanged']

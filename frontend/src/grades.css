@@ -1,0 +1,15 @@
+.eq-panel{min-width:0;margin:6px 0;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:#f6faf8;overflow-wrap:anywhere}
+.eq-panel summary{cursor:pointer;font-weight:600;line-height:2}
+.eq-panel .eq-toggle{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:transparent;text-align:left;font-weight:600;padding:2px}
+.eq-toggle span,.eq-panel small{color:#46685e;font-weight:400}
+.eq-panel small{display:block;line-height:1.6}
+.eq-line,.eq-lookup{display:flex;align-items:end;gap:6px;flex-wrap:wrap;margin:6px 0;min-width:0}
+.eq-line>*{min-width:0;max-width:100%;align-self:center}
+.eq-line>b:first-child{margin-right:auto}
+.eq-line label{display:grid;gap:4px;flex:1 1 104px;min-width:0;text-align:left}
+.eq-line :is(input,select),.eq-lookup select{width:100%;min-width:0;max-width:100%}
+.eq-lookup select{flex:1 1 170px}
+.eq-line button,.eq-panel button{white-space:normal;min-height:32px}
+.eq-editor{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.eq-editor .eq-line:last-child{justify-content:end;margin-bottom:0}
+.eq-line+.eq-panel:has(>.eq-line:only-child){background:none;border:0;padding:0}

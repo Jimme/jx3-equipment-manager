@@ -134,8 +134,8 @@ class TemplateInput(Input):
     @model_validator(mode='after')
     def valid_pendant(self):
         if self.pendant is not None:
-            if self.equipment_type != 'pendant':
-                raise ValueError('仅腰坠可保存比较资料')
+            if self.equipment_type != 'pendant' and set(PendantFacts.model_validate_json(self.pendant).model_fields_set) - {'item','quality'}:
+                raise ValueError('仅能关联装备编号和品质')
             facts = PendantFacts.model_validate_json(self.pendant)
             if (facts.level is None) != (facts.gain is None):
                 raise ValueError('精炼等级和对应增量须成对填写')
@@ -418,3 +418,30 @@ class CycleArchiveInput(Input):
 
 class DataApplyInput(Input):
     confirm_replace: Annotated[bool, Field(strict=True)]
+
+
+class GradeRule(Input):
+    slot: StatType
+    item: Grade | None = None
+    quality: Literal['orange'] | None = None
+    grade: Grade
+
+    @model_validator(mode='after')
+    def one_selector(self):
+        if (self.item is None) == (self.quality is None):
+            raise ValueError('请选择编号或品质')
+        return self
+
+
+class GradeSettings(Input):
+    rules: list[GradeRule] = Field(max_length=1000)
+
+    @model_validator(mode='after')
+    def unique(self):
+        if len({(r.slot, r.item) for r in self.rules}) != len(self.rules):
+            raise ValueError('同一装备或类别不能重复设置')
+        return self
+
+
+class GradeUpdate(GradeSettings):
+    version: Nonnegative

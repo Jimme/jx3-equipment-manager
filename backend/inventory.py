@@ -11,9 +11,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .database import backup_database
-from .domain import socket_required, SLOTS, compare, equipment_type, label
+from .domain import ComparisonRules, socket_required, SLOTS, compare, equipment_type, label
 from .undo import undo_metadata, undo_plan, UndoInput
-from .models import AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, MutationReceipt, RaidDrop, RaidMemoState, Template, WarehouseStack
+from .models import Workspace, AuditEvent, Character, Cycle, CycleBaseStat, EquipmentConfig, MutationReceipt, RaidDrop, RaidMemoState, Template, WarehouseStack
 from .schemas import DropBatchTransfer, DropClear, DropTransfer, EquipmentChoices, InventoryAdd, InventoryEdit, QuantityChange, WarehouseClear, WarehouseEquip
 from .services import (BASE_STAT_MATCH, active_account, choices_for, create_config, create_template, dump,
                        new_id, require, template_snapshot, template_view)
@@ -22,7 +22,17 @@ from .services import (BASE_STAT_MATCH, active_account, choices_for, create_conf
 def describe_item(session, row):
     config = require(session, EquipmentConfig, row.config_id)
     template = require(session, Template, config.template_id)
-    return item_view(row, config, template_view(session, template))
+    item = item_view(row, config, template_view(session, template))
+    active = session.get(Workspace, 1).active_cycle_id
+    apply_rules(item, ComparisonRules(session.get(Cycle, active) if active else None))
+    return item
+
+
+def apply_rules(row, grading):
+    e = row['equipment']
+    grading.attach(e, json.loads(e.get('pendant') or '{}'))
+    if e['comparison_grade'] and e['comparison_grade'] != e['actual_grade']:
+        row['label'] += ' ≈' + str(e['comparison_grade'])
 
 
 def item_view(row, config, equipment):
@@ -128,54 +138,16 @@ def finish_operation(session, account_id, operation, entity_id, payload, fingerp
     return result
 
 
-def pendant_upgrade(worn, item):
-    """Default comparison. Only definite gains belong in matrix recommendations."""
-    candidate = item['equipment']
-    facts = json.loads(candidate.get('pendant') or '{}')
-    old = worn.get('worn') or {}
-    if old.get('quality') == facts.get('quality') == 'normal':
-        return None
-    if not old.get('quality') or not facts.get('quality'):
-        return False
-    base = candidate['base_constitution_override']
-    if base is None:
-        base = candidate['catalog_constitution']
-    if base is None or old['base'] is None or old['gain'] is None or old['level']>8:
-        return False
-    level = old['level']
-    if level and 'limit' not in facts and facts.get('level') != level:
-        return False
-    n = min(level, facts.get('limit', level))
-    gain = facts['gain'] if facts.get('level') == n else (base*n*(7+3*n)+1000)//2000
-    effects = old['effects']
-    count = facts.get('holes', 1) if candidate['has_constitution_socket'] else 0
-    if candidate['has_constitution_socket'] is None or old['stone'] is None:
-        return False
-    if count and (not effects or None in effects or (len(effects)!=count and len(set(effects))!=1)):
-        return False
-    stone = sum(effects[:count]) + max(0,count-len(effects))*(effects[0] if count else 0)
-    delta = base+gain+stone-old['base']-old['gain']-old['stone']
-    if old.get('special') or facts.get('special'):
-        ench = item['choices']['enchant']
-        value = 0 if ench['state']=='none' else ench['constitution']
-        if value is None or old['enchant'] is None:
-            return False
-        delta += value-old['enchant']
-    def flags(e):
-        return [e['green_stats_ok'], e['has_constitution_socket'] if e['socket_applicable'] else True]
-    pairs = list(zip(flags(worn),flags(candidate)))
-    if any(a is None or b is None for a,b in pairs):
-        return False
-    return delta>=0 and all(a is False or b is True for a,b in pairs) and (
-        delta>0 or any(a is False and b is True for a,b in pairs))
-
-
 def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=True, gaps_only=False):
     account = active_account(session, account_id)
     warehouse = [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
         inventory_rows(WarehouseStack).where(WarehouseStack.account_id == account_id, WarehouseStack.quantity > 0).order_by(WarehouseStack.id))]
     drops = [] if gaps_only else [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
         inventory_rows(RaidDrop).where(RaidDrop.account_id == account_id).order_by(RaidDrop.created_at, RaidDrop.id))]
+    active = session.get(Workspace, 1).active_cycle_id
+    grading = ComparisonRules(session.get(Cycle, active) if active else None)
+    for row in warehouse + drops:
+        apply_rules(row, grading)
     state = None if gaps_only else session.get(RaidMemoState, account_id)
     gaps = []
     result = {'warehouse': warehouse, 'drops': drops, 'drop_version': state.version if state else 0, 'gaps': gaps}
@@ -191,9 +163,13 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
         return (True if not e['socket_applicable'] else e['has_constitution_socket'], e['green_stats_ok'])
 
     def improves(current, candidate):
-        grade = candidate['actual_grade']
-        if grade != current['actual_grade']:
-            return grade > current['actual_grade']
+        return all(improves_pair(current,candidate,a,b) for a in current['possible_grades'] for b in candidate['possible_grades'])
+
+    def improves_pair(current, candidate, old_grade, grade):
+        if grade is None or old_grade is None:
+            return False
+        if grade != old_grade:
+            return grade > old_grade
         if grade != account.target_grade or account.comparison_mode == 'grade':
             return False
         before, after = conditions(current), conditions(candidate)
@@ -206,7 +182,6 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
         if item['quantity'] > 0:
             candidates_by_type[equipment['equipment_type']].append((item['id'], equipment))
 
-    by_id = {item['id']:item for item in warehouse}
     names = set()
     for character in characters:
         display = character.name
@@ -222,24 +197,14 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
             e = cell['equipment']
             candidates = [k for k, candidate in candidates_by_type[equipment_type(slot)] if improves(e, candidate)]
             tradeoffs = []
-            if e['actual_grade'] == account.target_grade and account.comparison_mode != 'grade':
+            if e['comparison_grade'] == account.target_grade and account.comparison_mode != 'grade':
                 for key, candidate in candidates_by_type[equipment_type(slot)]:
-                    if candidate['actual_grade'] != account.target_grade or improves(e, candidate):
+                    if candidate['comparison_grade'] != account.target_grade or improves(e, candidate):
                         continue
                     if any(old is False and new is True for old, new in zip(conditions(e), conditions(candidate))):
                         tradeoffs.append(key)
-            if slot=='pendant':
-                for key,candidate in candidates_by_type['pendant']:
-                    decision = pendant_upgrade(e, by_id[key])
-                    if decision is None:
-                        continue
-                    if key in candidates:
-                        candidates.remove(key)
-                    if key in tradeoffs:
-                        tradeoffs.remove(key)
-                    (candidates if decision else tradeoffs).append(key)
             gaps.append(dict(character_id=character.id,character_name=display,slot=slot,slot_name=slot_name,
-                             current_equipment=e if slot=='pendant' else None,current_label=cell['label'],actual_grade=e['actual_grade'],expected_version=0,
+                             current_equipment=e,current_label=cell['label'],actual_grade=e['actual_grade'],expected_version=0,
                              target_grade=account.target_grade,status=cell['status'],reasons=cell['reasons'],candidate_ids=candidates, tradeoff_ids=tradeoffs))
     if gaps_only:
         ids = {key for gap in gaps for key in gap['candidate_ids']+gap['tradeoff_ids']}

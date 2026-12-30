@@ -1,4 +1,5 @@
-import { PendantEditor, parseFacts, pack } from './Pendant'
+import { parseFacts, pack, rulesOf, type Quality } from './grades'
+import {Lookup,GradeRules} from './GradeRules'
 import { GradeOptions, Origin } from './GradeFields';
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useEffect, useId, useRef, useState } from 'react';
@@ -37,15 +38,21 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
     base_constitution_override: t?.base_constitution_override?.toString() ?? '', name: t?.name ?? '', note: t?.note ?? '',
   });
   const [facts,setFacts]=useState(()=>parseFacts(current))
-  const pendant=type==='pendant'?pack(facts):null
+  const cycle=data.workspace.cycles.find(c=>c.id===data.cycleId)
+  const rules=rulesOf(cycle).filter(r=>r.slot===type)
+  const match=rules.find(r=>r.item&&r.item===facts.item)??rules.find(r=>r.quality&&r.quality===facts.quality)
+  const pendant=pack(facts)===pack(parseFacts(current))?current?.pendant??null:pack(facts)
+  const [ruleDirty,markRule]=useState(false)
+  const [linkOpen,link]=useState(false)
   const [fields, setFields] = useState(() => fieldsFor(current));
   const [choices, setChoices] = useState(() => draftChoices(initialChoices));
   const initial = useRef(JSON.stringify([fields, choices]));
   const dirty = extraDirty || pendant!==(current?.pendant??null) || JSON.stringify([fields, choices]) !== initial.current;
   const specificDirty = !!pendant || !!(fields.has_constitution_socket || fields.green_stats_ok || fields.base_constitution_override || fields.name || fields.note)
     || JSON.stringify(choices) !== JSON.stringify(draftChoices());
-  useLayoutEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
+  useLayoutEffect(() => { onDirty?.(dirty||ruleDirty); return () => onDirty?.(false); }, [dirty,ruleDirty, onDirty]);
   useEffect(() => { onSpecificDirty?.(specificDirty); }, [specificDirty, onSpecificDirty]);
+  const equipId=useRef<HTMLInputElement>(null)
   const morePanel=useRef<HTMLDetailsElement>(null)
   const [priorGrade,rememberGrade]=useState('')
   const [priorItem,rememberItem]=useState<number>()
@@ -66,27 +73,21 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
   const [gradeHint,setGradeHint]=useState('');
   function changeGrade(grade:string) {
     if(grade===fields.grade)return;
-    if(type==='pendant'&&(priorGrade||specificDirty||fields.catalog_constitution!=null)){
+    if(priorGrade||facts.item&&fields.grade){
       if(!priorGrade)rememberGrade(fields.grade)
       setFields({...fields,grade})
       return
     }
     if(fields.catalog_constitution!=null||fields.base_constitution_override) setGradeHint('品级已变，已清除原装备基础体质及覆盖值，请核对。');
-    setFacts({quality:facts.quality,confirmed:facts.confirmed});setFields({...fields,grade,catalog_constitution:null,base_constitution_override:''});
+    setFields({...fields,grade,catalog_constitution:null,base_constitution_override:''});
   }
   const actualGrade = Number(fields.grade) || undefined;
   const [detailsOpen, setDetailsOpen] = useState(false);
 ;
 
   const socketApplicable = type !== 'ring';
-  const invalidFact=[facts.level,facts.gain,facts.holes,facts.item,facts.limit].some(x=>x!=null&&(!Number.isInteger(x)||x<0||x>2147483647))
   const invalidId=facts.item!=null&&(!Number.isInteger(facts.item)||facts.item<1||facts.item>2147483647)
-  const issue=
-    invalidId?'装备编号须为 1～2147483647 的整数':gradeReview||itemReview?'请确认腰坠更改方式':
-    facts.holes!=null&&(!Number.isInteger(facts.holes)||facts.holes<1||facts.holes>3)?'体质孔数须为 1～3 的整数':
-    invalidFact||(facts.level??0)>8||(facts.limit??0)>8?'精炼等级与上限须为 0～8 的整数，增量须为非负整数':
-    facts.level===0&&!!facts.gain?'未精炼时增量只能为 0':invalidDetail(fields,choices,type==='weapon') ||
-    ((facts.level==null)!==(facts.gain==null)?'精炼等级与增量需要一起填写':facts.level!=null&&facts.limit!=null&&facts.level>facts.limit?'精炼超过上限':'')
+  const issue=invalidId?'装备编号须为 1～2147483647 的整数':gradeReview||itemReview?'请确认装备更改方式':invalidDetail(fields,choices,type==='weapon')
   const changed = !!issue || !current || pendant!==(current?.pendant??null) || JSON.stringify(fields) !== JSON.stringify(fieldsFor(current)) || JSON.stringify(serializeChoices(choices)) !== JSON.stringify(serializeChoices(draftChoices(initialChoices)));
   const canCopyLast = allowCopy && lastEquipment?.equipment_type === type && (!initialGrade || initialGrade === lastEquipment.actual_grade);
   function copyEquipment(equipment: Template) {
@@ -125,11 +126,26 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
       </div>}
       <div className="form-grid">
         <label>真实品级<GradeOptions data={data}/><input aria-label="真实品级" type="number" min="1" max="2147483647" list="used-grades" required value={fields.grade} onChange={e=>changeGrade(e.target.value)}/></label>
-        <label>原周期<Origin data={data} label="原周期" value={cycleId} change={id=>{setFacts({...facts,confirmed:undefined});setFields({...fields,cycle_origin_id:id})}}/></label>
-        {type&& (socketApplicable ? <BinaryChoice title="是否有体质孔" value={fields.has_constitution_socket} yes="有" no="无" onChange={value => {if(value!=='true')setFacts({...facts,holes:undefined});setFields({ ...fields, has_constitution_socket: value })}}/> : <p className="fixed-field"><span>体质孔</span><strong>戒指无体质孔</strong></p>)}
+        <label>原周期<Origin data={data} label="原周期" value={cycleId} change={id=>{setFields({...fields,cycle_origin_id:id})}}/></label>
+        {type&& (socketApplicable ? <BinaryChoice title="是否有体质孔" value={fields.has_constitution_socket} yes="有" no="无" onChange={value => {setFields({ ...fields, has_constitution_socket: value })}}/> : <p className="fixed-field"><span>体质孔</span><strong>戒指无体质孔</strong></p>)}
         {type&&<BinaryChoice title="绿字是否达标" value={fields.green_stats_ok} yes="达标" no="未达标" hint="内防＋外防＋加速" onChange={value => setFields({ ...fields, green_stats_ok: value })}/> }
       </div>
-       {!invalidId&&(gradeReview||itemReview)&&<div className="buff-sum">腰坠 {gradeReview&&priorGrade+' → '+fields.grade+' 品 '}{itemReview&&'编号 '+priorItem+' → '+(facts.item??'未填')}
+      {type&&<details className="eq-panel" key={type} open={!!rules.length||!!current?.pendant||undefined} onToggle={e=>link(e.currentTarget.open)}>
+       <summary>关联装备 · {match?'按 '+match.grade+' 品比较':facts.item?'#'+facts.item:facts.quality==='orange'?'橙色，按真实品级':'未关联，按真实品级'}</summary>
+       <div className="eq-line">
+        <label>装备品质<select value={facts.quality??''} onChange={e=>{beginItem();setFacts({...facts,quality:e.target.value as Quality||undefined})}}><option value="">未填写</option><option value="orange">橙色</option><option value="normal">非橙色</option></select></label>
+        <label>装备编号<input ref={equipId} className="eq-id" type="number" min="1" max="2147483647" onFocus={beginItem} onBlur={beginItem} inputMode="numeric" value={facts.item==null?'':Number.isNaN(facts.item)?'':facts.item} onChange={e=>{setFacts({item:e.target.validity.badInput?NaN:e.target.value?Number(e.target.value):undefined,quality:facts.item==null||priorItem==null?facts.quality:undefined})}}/></label>
+        {rules.filter(r=>r.item).map(r=><button type="button" key={r.item} onClick={()=>{beginItem();setFacts({item:r.item})}}>#{r.item} ≈{r.grade}</button>)}
+       </div>
+       {linkOpen&&<Lookup key={type} slot={type} id={String(facts.item??'')} apply={x=>{
+        if((fields.grade&&+fields.grade!==x.grade||fields.name&&fields.name!==x.name||fields.green_stats_ok&&String(x.green)!==fields.green_stats_ok||fields.has_constitution_socket&&String(x.socket)!==fields.has_constitution_socket||facts.item&&facts.item!==x.id||facts.quality&&facts.quality!==x.quality)&&!confirm('用「'+x.name+'」'+x.grade+' 品的编号、名称、品质、孔和绿字替换已填资料？'))return
+        rememberItem(undefined);rememberGrade('');setFacts({item:x.id,quality:x.quality??undefined})
+        setFields({...fields,grade:String(x.grade),name:x.name,catalog_constitution:null,base_constitution_override:'',green_stats_ok:x.green==null?'':String(x.green),has_constitution_socket:x.socket==null?'':String(x.socket)})
+       }}/>}
+       <small>{facts.item&&!facts.quality&&rules.some(r=>r.quality)&&!match?'请核实品质，比较可能受影响':(fields.grade||'未填')+' → '+(match?.grade??(fields.grade||'未填'))+' · '+(match?.item?'指定装备':match?'部位与品质':facts.item?'按真实品级':'未关联编号，不匹配单件例外')}</small>
+       {current&&facts.item&&cycle&&!dirty&&<GradeRules cycle={cycle} run={run} data={data} dirty={markRule} disabled={pending} quick={{slot:type,item:facts.item,quality:facts.quality}}/>}
+      </details>}
+       {!invalidId&&(gradeReview||itemReview)&&<div className="buff-sum">装备 {gradeReview&&priorGrade+' → '+fields.grade+' 品 '}{itemReview&&'编号 '+priorItem+' → '+(facts.item??'未填')}
 
         <button type="button" onClick={()=>{rememberGrade('');rememberItem(undefined)}}>仅纠错，已核实原资料</button>
         <button type="button" onClick={()=>{rememberGrade('');rememberItem(undefined);setFacts({item:itemReview?facts.item:undefined});setChoices(draftChoices());setFields({...fieldsFor(null),grade:fields.grade,cycle_origin_id:cycleId})}}>换件，清空原配置及确认</button>
@@ -141,17 +157,15 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
           <label>装备名称（可空）<input aria-label="装备名称" maxLength={100} value={fields.name} onChange={e => setFields({ ...fields, name: e.target.value })}/></label>
 
         </div>
-        {type==='pendant'&&<label>白字基础体质<input type="number" min="0" max="2147483647" value={fields.base_constitution_override} onChange={e=>setFields({...fields,base_constitution_override:e.target.value})}/></label>}
-        {type==='pendant'&&<PendantEditor facts={facts} change={setFacts} beginItem={beginItem} socket={fields.has_constitution_socket==='true'}/>}
         <ChoicesFields value={choices} onChange={setChoices} weapon={type==='weapon'}/>
         <label className="note-field">备注<textarea aria-label="备注" maxLength={2000} rows={2} value={fields.note} onChange={e => setFields({ ...fields, note: e.target.value })}/></label>
       </details>}
        {issue&&<p role="alert" className="error">{issue}{(invalidId||!gradeReview&&!itemReview)&&<button type="button" onClick={()=>{
+        if(invalidId){const el=equipId.current;if(el){el.closest('details')!.open=true;el.focus()};return}
         const panel=morePanel.current
         if(!panel)return
         panel.open=true
-        const inputs=panel.querySelectorAll<HTMLInputElement>('.pendant-grid input[type=number]')
-        const control=panel.querySelector<HTMLElement>('input:invalid,select:invalid,textarea:invalid')??inputs[facts.level==null||facts.level>(facts.limit??8)?2:3]
+        const control=panel.querySelector<HTMLElement>('input:invalid,select:invalid,textarea:invalid')
         control?.focus();control?.scrollIntoView({block:'center'})
       }}>定位输入</button>}</p>}
       {correctionPreview()}

@@ -61,3 +61,19 @@ test('已确定缺孔不会被未知绿字吞掉，只有未知才待判',()=>{
   expect(check()).toHaveLength(0);
   expect(unknown).toHaveLength(1);
 });
+
+test('等效品级替代门槛，孔和绿字按同档与豁免判断',()=>{
+  const e=stock(false,false,1,'weapon',75).item.equipment
+  const n=need('甲',true,true,'weapon')
+  for(const [grade,waive,ok] of [[120,true,true],[120,false,false],[100,true,false],[80,true,false]] as const){
+    expect(matches(n,{...e,comparison_grade:grade,comparison_basis:'item'},waive)).toBe(ok)
+  }
+  expect(e.actual_grade).toBe(75)
+})
+
+test('候选品质缺失仅在会改变抵扣时影响结论',()=>{
+  const e=stock(true,true,1,'pendant',75).item.equipment
+  const n=need('甲',true,true,'pendant')
+  expect(matches(n,{...e,comparison_basis:'pending',possible_grades:[75,120]},true)).toBe(false)
+  expect(matches(n,{...e,comparison_basis:'pending',possible_grades:[105,120]},true)).toBe(true)
+})

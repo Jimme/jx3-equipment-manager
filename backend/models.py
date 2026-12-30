@@ -7,6 +7,7 @@ class Base(DeclarativeBase):
 
 
 class Cycle(Base):
+    grade_rules: Mapped[str] = mapped_column(Text, default='[]', server_default='[]')
     __tablename__ = "equipment_cycles"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String)
