@@ -22,7 +22,8 @@ export function CycleSettings({data,run,pending,onDirty,clearNotice}:{clearNotic
  const holesChanged=!!except&&(except.length!==original.length||except.some(x=>!original.includes(x)))
  const nameChanged=mode==='rename'?draft.trim()!==(c?.name??''):mode==='new'&&!!draft.trim()
  const [ruleDirty,setRuleDirty]=useState(false)
- const unsaved=ruleDirty||dirty||nameChanged||holesChanged||copy||raidDirty
+ const [ruleModified,markRuleModified]=useState(false)
+ const unsaved=ruleModified||dirty||nameChanged||holesChanged||copy||raidDirty
  useLayoutEffect(()=>onDirty(unsaved),[unsaved,onDirty])
  function select(x:string,next=tab){
   if(pending||unsaved&&!confirm('有未保存的设置，放弃修改并切换？'))return
@@ -58,7 +59,7 @@ export function CycleSettings({data,run,pending,onDirty,clearNotice}:{clearNotic
  {c&&!rename&&<label className="check"><input type="checkbox" checked={copy} onChange={e=>copyFrom(e.target.checked)}/>复制「{c.name}」的免孔、体质与增益参数</label>}
  <div className="form-foot">{c&&<button type="button" onClick={()=>reset(id)}>取消</button>}<button disabled={!draft.trim()||!nameChanged} className="primary">{rename?'保存名称':'创建并切换'}</button></div></form>
  :c&&mode!=='manage'&&<>
- <GradeRules key={id} data={data} cycle={c} run={run} dirty={setRuleDirty} disabled={pending||holesChanged}/>
+ <GradeRules key={id} data={data} cycle={c} run={run} dirty={setRuleDirty} modified={markRuleModified} disabled={pending||holesChanged}/>
  <div className="out-tools"><b>免体质孔部位</b><small>只影响比较，不改变实际体质</small></div>
  <div className="hole-list">{data.workspace.slots.filter(x=>!x.key.startsWith('ring')).map(x=><label className="check" key={x.key}><input disabled={ruleDirty||c.archived} type="checkbox" checked={holes.includes(x.key)} onChange={e=>{setRevision(revision??c.version);setExcept(e.target.checked?[...holes,x.key]:holes.filter(h=>h!==x.key))}}/>{x.name}</label>)}</div>
  <div className="out-tools"><small>戒指一、戒指二固定免孔</small>已选 {holes.length} 个部位 · 仅影响比较，不改变实际孔位</div>

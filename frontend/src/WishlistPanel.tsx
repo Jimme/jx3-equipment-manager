@@ -191,8 +191,9 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
   for(const n of remaining)counts.set(n.character,(counts.get(n.character)??0)+1)
   const skipped = needs.length - active.length;
   const notes = [unknown.length && '部分资料待核实，仅列出已确认缺口。',skipped && '已手动排除 '+skipped+' 件。',matches.size && '已模拟抵扣 '+matches.size+' 件。'].filter(Boolean);
-  const empty = unknown.length?'暂无已确认缺口，仍有待核实项':matches.size?'模拟抵扣后暂无额外需求':skipped?'除手动排除的部位外，暂无其他需求':'已选角色均已满足需求';
-  const text = blocked ? '' : [...notes,shareText(remaining, format, short&&format!=='合并', waive)||empty].join('\n');
+  const settled=needs.length&&unknown.length?[matches.size&&('已模拟抵扣 '+matches.size+' 件'),skipped&&('已排除 '+skipped+' 件'),'剩余 0 件，另有 '+unknown.length+' 项待核实'].filter(Boolean).join('，'):''
+  const empty = settled|| (unknown.length?'暂无已确认缺口，仍有待核实项':matches.size?'模拟抵扣后暂无额外需求':skipped?'除手动排除的部位外，暂无其他需求':'已选角色均已满足需求');
+  const text = blocked ? '' : [...(settled&&!remaining.length?notes.slice(0,1):notes),shareText(remaining, format, short&&format!=='合并', waive)||empty].join('\n');
 
   useEffect(()=>{
     const box=preview.current
@@ -347,7 +348,7 @@ export function Wishlist({ targetDirty, data, refresh, pending, error }: {
         {format!=='合并'&&<label className="check"><input type="checkbox" checked={short} onChange={e => setShort(e.target.checked)}/>精简</label>}
       </div>
       {blocked ? <p role="status">{blocked} {invalidDraft&&draft&&ids.includes(draft.id)?<button onClick={()=>document.getElementById('wish-'+draft.id)?.focus()}>定位品级</button>:!conflict&&!!missing.length&&<button onClick={()=>Array.from(document.querySelectorAll<HTMLInputElement>('.wish-row[data-invalid=true] input[type=number]'))[0]?.focus()}>定位品级</button>}</p> : <>
-        <div className="share-stats"><b>{!remaining.length&&unknown.length?'暂无已确认缺口，仍待核实':'仍需 '+remaining.length+' 件'}</b>
+        <div className="share-stats"><b>{!remaining.length&&unknown.length?settled||'暂无已确认缺口，仍待核实':'仍需 '+remaining.length+' 件'}</b>
           {!!needs.length&&jump&&<button onClick={()=>{const box=reviewBox.current;if(box){box.open=true;box.querySelector('summary')?.focus();box.scrollIntoView({block:'start'})}}}>去核对</button>}
         <button className="compact-caption" aria-expanded={showFull} onClick={()=>{full(!showFull);if(showFull&&lastRow.current)requestAnimationFrame(()=>document.getElementById("wish-"+lastRow.current)?.focus())}}>{showFull?'收起全文':'展开全文'}</button>
           {!!skipped&&<span>排除 {skipped} 件</span>}{!!matches.size&&<span>抵扣 {matches.size} 件</span>}

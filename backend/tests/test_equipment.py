@@ -15,9 +15,9 @@ from .conftest import equipment_payload, equipment_url
 
 @pytest.mark.parametrize('grade,socket,green,status,reasons', [
     (965, True, True, 'gap', ['品级不足']),
-    (1110, False, True, 'gap', ['同品级缺体质孔']),
-    (1110, True, False, 'gap', ['同品级绿字未达标']),
-    (1110, False, False, 'gap', ['同品级缺体质孔', '同品级绿字未达标']),
+    (1110, False, True, 'grade_met', ['同品级缺体质孔']),
+    (1110, True, False, 'grade_met', ['同品级绿字未达标']),
+    (1110, False, False, 'grade_met', ['同品级缺体质孔', '同品级绿字未达标']),
     (1110, True, True, 'met', []),
     (1200, False, False, 'met', []),
     (None, False, False, 'missing', ['未装备']),

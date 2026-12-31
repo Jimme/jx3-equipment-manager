@@ -650,7 +650,7 @@ Windows 复跑通过生产构建、后端 228 项、前端单测 21 项及 Edge 
 
 - 正式标签 `v0.1.19` 对应 `0da2d493fc02c7988b79f6432935f5f15ad5a82e`。[GitHub Actions 验证与发布](https://github.com/Jimme/jx3-equipment-manager/actions/runs/50297014829)。
 - Windows 生产构建通过。最终本地回归 237 项后端、25 项前端单测、26 项 Edge，共 288 项通过。测试客户端仍有一条 Starlette 与 httpx 的弃用提示。复核清单包含 320、390、1366、1920 像素及复制降级。
-- 17 项修复及本地测量结果见[第 14 节](#code-review-0118)。还原作废回执有单测，未穷举所有设备、断网时点和多页并发组合。未进行 NAS 压测或外网入口测试。
+- 17 项修复及本地测量结果见[0.1.19 发布时的第 14 节](https://github.com/Jimme/jx3-equipment-manager/blob/0da2d493fc02c7988b79f6432935f5f15ad5a82e/JX3_Tank_Equipment_Manager_PRD.md#code-review-0118)。还原作废回执有单测，未穷举所有设备、断网时点和多页并发组合。未进行 NAS 压测或外网入口测试。
 - Docker Hub 版本标签、stable 与群晖拉取摘要均为 `sha256:d41e0586f574b45f20af7694ed78fc8100961d39547805b989062b624bb6ccdd`。原目录单容器更新，健康检查通过。首页脚本与样式逐字节匹配本地构建，重启计数为 0。
 - SQLite 0012 升级前后快照逐字节一致，业务指纹、完整性与外键通过。保留升级前和历史备份，删除本次升级后重复副本、临时核验文件和无容器引用的上一版镜像。旧版固定标签摘要已复核，可按需拉取回滚。
 

@@ -98,7 +98,8 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   const [historyLoading, setHistoryLoading] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [selectedDrops, setSelectedDrops] = useState<Record<string, number>>({});
-  const [gapResult, setGapResult] = useState<{ snapshot: DailyData; data?: Pick<DailyData, 'gaps' | 'warehouse'>; error?: string } | null>(null);
+  type GapView=Pick<DailyData, 'gaps'|'warehouse'>&{people:{id:string;name:string;imported:boolean;pending:number}[];target:number|null;mode:string}
+  const [gapResult, setGapResult] = useState<{ snapshot: DailyData; data?: GapView; error?: string } | null>(null);
   const [gapRetry, setGapRetry] = useState(0);
   useEffect(() => setSelectedDrops({}), [tab, equipmentType]);
   const daily = data.daily!;
@@ -106,21 +107,18 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   const path = `/accounts/${data.accountId}`;
   const targetGrade = data.matrix!.account.target_grade;
   useEffect(() => {
-    if (tab !== 'gaps' || targetGrade === null) {
+    if (tab !== 'gaps') {
       setGapResult(null);
       return;
     }
     let active = true;
-    api<Pick<DailyData, 'gaps' | 'warehouse'>>(`${path}/daily?skip_unconfigured_gaps=true&gaps_only=true`).then(result => {
+    api<GapView>(`${path}/daily?skip_unconfigured_gaps=true&gaps_only=true&with_context=true`).then(result => {
       if (active) setGapResult({ snapshot: daily, data: result });
     }).catch(e => {
       if (active) setGapResult({ snapshot: daily, error: e.message });
     });
     return () => { active = false; };
   }, [tab, targetGrade, path, daily, gapRetry]);
-  useEffect(() => {
-    if (characterFilter && !data.matrix!.characters.some(c => c.id === characterFilter)) setCharacterFilter('');
-  }, [data.matrix, characterFilter]);
   const dismiss = () => { setAction('edit'); setDirty(false); setDialog(null); };
   const close = () => {
     if (pending) return;
@@ -215,14 +213,14 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   async function clearWarehouse() {
     const warehouse = daily.warehouse;
     const total = warehouse.reduce((count, item) => count + item.quantity, 0);
-    if (!warehouse.length || !await confirmRisk(`清空「${data.matrix!.account.name}」共享仓库的全部 ${warehouse.length} 种配置、${total} 件装备？包含所有品级和筛选隐藏的库存。${warehouse.filter(x=>identity(x.equipment)).map(x=>identity(x.equipment)+' ×'+x.quantity).join('、')} 确认后先自动备份，再清空库存。可从近期操作记录尝试恢复。`)) return;
+    if (!warehouse.length || !await confirmRisk(`清空「${data.matrix!.account.name}」共享仓库的全部 ${warehouse.length} 种配置、${total} 件装备？包含所有品级和筛选隐藏的库存。 确认后先自动备份，再清空库存。可从近期操作记录尝试恢复。`,'确认操作',warehouse.map(x=>equipmentName(data,x.equipment.equipment_type)+' · '+x.label+' '+identity(x.equipment)+' ×'+x.quantity))) return;
     void guardQuantities(run,'warehouse',warehouse)(() => api(`${path}/warehouse/clear`, 'POST', {
       request_id: newRequestId(), versions: Object.fromEntries(warehouse.map(item => [item.id, item.version])),
     }), '已备份并清空共享仓库');
   }
   const currentGaps = gapResult?.snapshot === daily ? gapResult : null;
   const gapData = currentGaps?.data;
-  const warehouseById = useMemo(() => new Map([...(data.daily?.warehouse??[]),...(gapData?.warehouse??[])].map(item => [item.id, item])), [gapData,data.daily]);
+  const warehouseById = useMemo(() => new Map([...(gapData?.warehouse??[])].map(item => [item.id, item])), [gapData,data.daily]);
   useLayoutEffect(()=>{
     if (selection?.tab==='gaps') {
       setCharacterFilter(selection.person??'');
@@ -232,6 +230,8 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
   useEffect(()=>{
     if (tab==='gaps'&&gapData) document.querySelector<HTMLElement>('.gap-filters')?.focus();
   },[gapData,selection,tab]);
+  const people=gapData?.people??[]
+  useEffect(()=>{if(gapData&&characterFilter&&!gapData.people.some(p=>p.id===characterFilter))setCharacterFilter('')},[gapData,characterFilter])
   const visibleGaps = gapData?.gaps.filter(gap =>
     (!selection?.slot || gap.slot===selection.slot) && (!characterFilter || gap.character_id === characterFilter) && (!improvementsOnly || gap.candidate_ids.length > 0)
   ) ?? [];
@@ -245,7 +245,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
       {stockTab && <div className="button-row">{equipmentType && <button className="primary" disabled={pending || !data.cycleId} onClick={() => setDialog({ kind: 'add', target: stockTab, equipmentType, requestId: newRequestId() })}>{stockTab === 'warehouse' ? '添加此部位库存' : '记录此部位掉落'}</button>}
             {equipmentType && <button disabled={pending} onClick={() => setSelection({ tab: stockTab })}>查看全部部位</button>}
             {stockTab === 'warehouse' && !equipmentType && daily.warehouse.length>0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={clearWarehouse}>清空共享仓库</button></details>}
-            {stockTab === 'drops' && !equipmentType && daily.drops.length > 0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={async () => { if (await confirmRisk(`清空「${data.matrix!.account.name}」全部 ${daily.drops.reduce((a,x)=>a+x.quantity,0)} 件掉落？${daily.drops.filter(x=>identity(x.equipment)).map(x=>identity(x.equipment)+' ×'+x.quantity).join('、')} 仓库和角色装备不会改变。可从近期操作记录尝试恢复。`)) void guardQuantities(run,'drops',daily.drops)(() => api(`${path}/drops/clear`, 'POST', { request_id: newRequestId(), expected_version: daily.drop_version }), '已清空掉落备忘，仓库未改变'); }}>清空本次掉落</button></details>}
+            {stockTab === 'drops' && !equipmentType && daily.drops.length > 0 && <details data-actions><summary>更多操作</summary><button className="danger" disabled={pending} onClick={async () => { if (await confirmRisk(`清空「${data.matrix!.account.name}」全部 ${daily.drops.length} 种配置、${daily.drops.reduce((a,x)=>a+x.quantity,0)} 件掉落？ 仓库和角色装备不会改变。可从近期操作记录尝试恢复。`,'确认操作',daily.drops.map(x=>equipmentName(data,x.equipment.equipment_type)+' · '+x.label+' '+identity(x.equipment)+' ×'+x.quantity))) void guardQuantities(run,'drops',daily.drops)(() => api(`${path}/drops/clear`, 'POST', { request_id: newRequestId(), expected_version: daily.drop_version }), '已清空掉落备忘，仓库未改变'); }}>清空本次掉落</button></details>}
       </div>}
       {stockTab && <button className="quiet-button" disabled={pending} onClick={() => setSelection(null)}>收起明细</button>}
     </div>
@@ -264,10 +264,10 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         {tab === 'drops' && (items.length > 0 || missingDrops > 0) && <div className="batch-toolbar">
           <button disabled={pending || !items.length} onClick={() => setSelectedDrops(Object.fromEntries(items.map(item => [item.id, item.version])))}>选择当前筛选结果</button>
           {!!Object.keys(selectedDrops).length&&<><button disabled={pending || !Object.keys(selectedDrops).length} onClick={() => setSelectedDrops({})}>取消选择</button>
-          <button className="primary" disabled={pending || !chosenDrops.length || dropsNeedReview} onClick={() => {
+          <button className="primary" disabled={pending || !chosenDrops.length || dropsNeedReview} onClick={async () => {
             const chosen = chosenDrops;
             const quantity = chosen.reduce((sum, item) => sum + item.quantity, 0);
-            if (!window.confirm(`确认已获得并入库所选 ${chosen.length} 种配置，共 ${quantity} 件？\n${chosen.map(item => `${equipmentName(data,item.equipment.equipment_type)} · ${item.label} ${item.equipment.name} · ${data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name} · ${attributes(item)} · ${extraInfo(item)} ×${item.quantity}，${stockChange(stocks.get(item.config_id)??0,item)}`).join('\n')}\n其他及隐藏掉落不变；任一冲突整批不保存。`)) return;
+            if (!await confirmRisk(`「${data.matrix!.account.name}」确认已获得并入库所选 ${chosen.length} 种配置，共 ${quantity} 件？其他及隐藏掉落不变，任一冲突整批不保存。`,'确认入库',chosen.map(item => `${equipmentName(data,item.equipment.equipment_type)} · ${item.label} ${item.equipment.name} · ${data.workspace.cycles.find(c=>c.id===item.equipment.cycle_origin_id)?.name} · ${attributes(item)} · ${extraInfo(item)} ×${item.quantity}，${stockChange(stocks.get(item.config_id)??0,item)}`))) return;
             void guardQuantities(run,'drops',chosen)(() => transfer(`${path}/drops/batch-transfer`, { request_id: newRequestId(), rows: chosen.map(i=>({id:i.id,expected_version:i.version,expected_stock:stockFor(daily.warehouse,i)})) },chosen,quantity), '所选掉落已整批入库', () => setSelectedDrops({}));
           }}>所选一键入库 · {Object.keys(selectedDrops).length} 项</button></>}
           {dropsNeedReview && <><span role="status" className="error">{changedDrops.length > 0 && `${changedDrops.length} 项已变化。 `}{missingDrops > 0 && `${missingDrops} 项已移除。 `}请核对当前件数。</span>
@@ -308,10 +308,10 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
         </Fragment>)}</tbody></table></div>}
       </>}
       {tab === 'gaps' && <>
-        {data.matrix!.account.target_grade === null ? <p className="small-empty">请先设置目标品级，再查看缺口明细。</p> : <>
-          <div className="gap-filters" tabIndex={-1}>{selection?.slot?<><button onClick={onReturn}>返回原格</button><button onClick={()=>setSelection({tab:'gaps'})}>查看全部缺口</button></>:data.matrix!.characters.length > 1 && <label>角色<select aria-label="缺口角色" value={characterFilter} onChange={e => setCharacterFilter(e.target.value)}><option value="">全部角色</option>{data.matrix!.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}<label className="check"><input type="checkbox" checked={improvementsOnly} onChange={e => setImprovementsOnly(e.target.checked)}/>只看仓库可改善</label><span className="hint">仅供参考 · 使用后请手动减记</span></div>
-          {data.matrix!.characters.filter(c=>!characterFilter||characterFilter===c.id).map(c=>{
-            const count=Object.values(data.matrix!.cells[c.id]).filter(x=>x.reasons.includes('待识别')).length
+        {gapData?.target === null ? <p className="small-empty">请先设置目标品级，再查看缺口明细。</p> : <>
+          <div className="gap-filters" tabIndex={-1}>{selection?.slot?<><button onClick={onReturn}>返回原格</button><button onClick={()=>setSelection({tab:'gaps'})}>查看全部缺口</button></>:people.length > 1 && <label>角色<select aria-label="缺口角色" value={characterFilter} onChange={e => setCharacterFilter(e.target.value)}><option value="">全部角色</option>{people.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}<label className="check"><input type="checkbox" checked={improvementsOnly} onChange={e => setImprovementsOnly(e.target.checked)}/>只看仓库可改善</label><span className="hint">{gapData&&gapData.target+" 品 · "+(gapData.mode==="grade"?"仅品级":"综合")+" · "}仅供参考 · 使用后请手动减记</span></div>
+          {people.filter(c=>!characterFilter||characterFilter===c.id).map(c=>{
+            const count=c.pending
             return !c.imported||count?<small key={c.id}>{c.name} · {!c.imported?'未导入':count+' 格待核实'}，未计入缺口　</small>:null
           })}
           {currentGaps?.error ? <p role="alert" className="error">{currentGaps.error} <button onClick={() => { setGapResult(null); setGapRetry(value => value + 1); }}>重试</button></p> :
@@ -321,7 +321,7 @@ export function InventoryWorkspace({ onReturn, data, invalidDraft, run, pending,
             <td>{gap.reasons.join('；')}</td><td>{gap.candidate_ids.length === 0 ? <span className="hint">暂无确定改善</span> : <div className="candidate-list">{gap.candidate_ids.map(id => {
               const item = warehouseById.get(id);
               if (!item) return null;
-              return <span key={id}>{item.label} · {attributes(item)} · {candidateStatus(item,targetGrade!,data.matrix!.account.comparison_mode,gap.current_equipment?gradeOf(gap.current_equipment):gap.actual_grade)} × {item.quantity}　</span>;
+              return <span key={id}>{item.label} · {attributes(item)} · {candidateStatus(item,gap.target_grade!,gapData.mode,gap.current_equipment?gradeOf(gap.current_equipment):gap.actual_grade)} × {item.quantity}　</span>;
             })}</div>}
             {['有取舍'].map(group=>{
               const rows=(gap.tradeoff_ids??[]).flatMap(id=>{

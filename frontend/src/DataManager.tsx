@@ -105,10 +105,7 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
     <p className="replacement-note">替换整个工作空间，不合并。账号、角色、装备、库存、掉落和周期配置均以文件为准。确认前会自动备份当前数据；校验或保存失败不会部分替换。</p>
     <div className="restore-impact">
       {preview.rule_changes?.map(({id,name,rows})=>{
-        const removed=rows.filter(r=>r.after==null).length,added=rows.filter(r=>r.before==null).length
-        const labels:Record<string,string>={hat:'帽子',chest:'上衣',belt:'腰带',weapon:'武器',ranged:'暗器',wrist:'护腕',legs:'下装',feet:'鞋子',necklace:'项链',pendant:'腰坠',ring:'戒指'}
-        return <details className="replacement-note" key={id}><summary>特殊装备 · {name} · 新增 {added} · 修改 {rows.length-added-removed} · 将移除 {removed} 条规则</summary>
-          {rows.map(r=><p key={r.slot+':'+r.item}>{labels[r.slot]} {r.item?'#'+r.item:'橙色'} · {r.before??'无'} → {r.after??'删除'}</p>)}</details>
+        return <RuleChanges key={preview.preview_id+id} rows={rows} name={name}/>
       })}
       {!!preview.repairs?.length&&<details open className="replacement-note"><summary>副本修正 {preview.repairs.length} 项 · 原备份保留</summary>
       仅在确认整体替换后应用，已撤回无效手填，请重新核对。{preview.repairs.map((v,i)=><p key={i}>{v}</p>)}</details>}
@@ -184,4 +181,12 @@ export function DataManager({ run, pending, close, replaced }: { run: Run; pendi
       {backups.length>visible&&<button disabled={pending} onClick={()=>setVisible(visible+20)}>显示更多备份</button>}
     </section>
   </section>;
+}
+
+function RuleChanges({name,rows}:Pick<NonNullable<DataPreview['rule_changes']>[number],'name'|'rows'>){
+ const [count,limit]=useState(0)
+        const removed=rows.filter(r=>r.after==null).length,added=rows.filter(r=>r.before==null).length
+        const labels:Record<string,string>={hat:'帽子',chest:'上衣',belt:'腰带',weapon:'武器',ranged:'暗器',wrist:'护腕',legs:'下装',feet:'鞋子',necklace:'项链',pendant:'腰坠',ring:'戒指'}
+        return <details className="replacement-note" onToggle={e=>limit(e.currentTarget.open?20:0)}><summary>特殊装备 · {name} · 新增 {added} · 修改 {rows.length-added-removed} · 将移除 {removed} 条规则</summary>
+          {rows.slice(0,count).map(r=><p key={r.slot+':'+r.item}>{labels[r.slot]} {r.item?'#'+r.item:'橙色'} · {r.before??'无'} → {r.after??'删除'}</p>)}{count>0&&count<rows.length&&<button type="button" onClick={()=>limit(count+20)}>显示更多差异</button>}</details>
 }

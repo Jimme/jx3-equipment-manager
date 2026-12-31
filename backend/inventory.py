@@ -138,7 +138,7 @@ def finish_operation(session, account_id, operation, entity_id, payload, fingerp
     return result
 
 
-def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=True, gaps_only=False):
+def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=True, gaps_only=False, with_context=False):
     account = active_account(session, account_id)
     warehouse = [item_view(row, config, template_snapshot(template, base, available)) for row, config, template, base, available in session.execute(
         inventory_rows(WarehouseStack).where(WarehouseStack.account_id == account_id, WarehouseStack.quantity > 0).order_by(WarehouseStack.id))]
@@ -153,6 +153,8 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
     result = {'warehouse': warehouse, 'drops': drops, 'drop_version': state.version if state else 0, 'gaps': gaps}
     if gaps_only:
         result = {'warehouse': [], 'gaps': gaps}
+    if with_context:
+        result.update(target=account.target_grade, mode=account.comparison_mode, people=[])
     if not include_gaps or (skip_unconfigured_gaps and account.target_grade is None):
         return result
     characters = list(session.scalars(select(Character).where(Character.account_id == account_id, Character.archived.is_(False)).order_by(Character.sort_order, Character.name, Character.id)))
@@ -190,6 +192,10 @@ def read_daily(session, account_id, skip_unconfigured_gaps=False, include_gaps=T
             display = f'{character.name}（{suffix}）'
             suffix += 1
         names.add(display)
+        if with_context:
+            report = reports[character.id]
+            result['people'].append(dict(id=character.id, name=display, imported=report['imported'],
+                pending=sum('待识别' in cell['reasons'] for cell in report['cells'].values())))
         for slot, slot_name in SLOTS:
             cell = reports[character.id]['cells'][slot]
             if cell['status'] in ('met','unset'):
@@ -224,8 +230,8 @@ def make_inventory_router(engine, read_database):
     WRITE = Depends(write_database)
 
     @router.get('/daily')
-    def daily(account_id: str, skip_unconfigured_gaps: bool = False, include_gaps: bool = True, gaps_only: bool = False, session: Session = DB):
-        return read_daily(session, account_id, skip_unconfigured_gaps, include_gaps, gaps_only)
+    def daily(account_id: str, skip_unconfigured_gaps: bool = False, include_gaps: bool = True, gaps_only: bool = False, with_context: bool = False, session: Session = DB):
+        return read_daily(session, account_id, skip_unconfigured_gaps, include_gaps, gaps_only, with_context)
 
     @router.post('/warehouse')
     def warehouse_add(account_id: str, payload: InventoryAdd, session: Session = WRITE):

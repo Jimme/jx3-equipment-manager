@@ -69,7 +69,7 @@ export function People({ data, run, selectAccount, onDirty, targetDirty, addChar
   const accountRow = (a: Account) => <div className="entity-row" data-current={a.id===data.accountId} key={a.id}><button className="select-account" aria-pressed={a.id===data.accountId} disabled={a.archived} onClick={()=>void switchAccount(a.id)}>{a.name}{a.id===data.accountId&&<small>当前账号</small>}<small aria-hidden="true">{a.role_count??0} 人{!!a.archived_count&&' · 归档 '+a.archived_count}</small></button>
     <button onClick={() => edit('account', a)}>编辑</button>
     <details data-actions><summary aria-label={a.name+" 更多"}>更多</summary><button onClick={() => archive(a, 'account')}>{a.archived ? '恢复' : '归档'}</button>{!a.can_delete
-    ?<small>已有角色或业务设置，仅支持归档和恢复</small>
+    ?<small>存在角色、非默认设置或业务历史，仅支持归档和恢复</small>
     :<button className="danger" onClick={()=>removeEmpty(a, 'account')}>删除空账号</button>}</details></div>;
   function display(value: Account | Character) {
     if('target_grade' in value)return value.name

@@ -21,3 +21,17 @@ dialog.eq-dialog{width:min(440px,94vw);max-height:88dvh;overflow:auto;padding:14
 .eq-filter{flex:1 1 160px;min-width:0;max-width:100%}
 .eq-row{border-top:1px solid var(--line);padding-top:5px}
 .eq-lookup small{overflow-wrap:anywhere}
+
+.rule-title,.eq-editor small,.confirm-risk {overflow-wrap:anywhere;min-width:0}
+.confirm-risk details {max-height:42dvh;overflow:auto;margin-block:.5rem}
+.confirm-risk summary {cursor:pointer;position:sticky;top:0;background:Canvas;color:CanvasText}
+.confirm-risk {max-width:min(94vw,38rem);max-height:90dvh}
+@media(max-width:480px){
+ .eq-editor .eq-line:last-child {position:sticky;bottom:0;background:var(--surface,#fff);padding:4px 0}
+ .eq-editor small {line-height:1.4}
+}
+
+dialog.fact-review b {display:block;text-align:left;margin-bottom:8px}
+dialog.fact-review p {margin:0;line-height:1.35}
+dialog.fact-review button {margin-top:8px;min-height:32px}
+.confirm-risk details {text-align:left}

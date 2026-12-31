@@ -14,7 +14,7 @@ main提交、PR及手动触发运行后端、前端、浏览器测试和Docker�
 
 仓库Actions Secret：DOCKERHUB_TOKEN，保存具有推送权限的专用访问令牌。令牌不能写进.env、源码、命令参数或镜像。修改工作流和推送标签仍属于可信维护者权限，不向外部贡献者开放发布Secret。
 
-先在代码中统一版本（后端、前端包和页脚），本地验证，再创建v0.1.4这样的版本标签并推送。GitHub运行成功后，NAS按部署说明备份、拉取、重建。
+先按 [PRD 版本规则](../JX3_Tank_Equipment_Manager_PRD.md#test-version) 核对未用的正式版本，统一后端、前端包、锁文件和验证脚本，本地通过后再推送对应的 `vX.Y.Z` 标签。工作流匹配 `v*`，测试版不要推送到正式发布流程。GitHub运行成功后，NAS按部署说明备份、拉取、重建。
 
 ## 本地备用发布
 
@@ -22,7 +22,7 @@ main提交、PR及手动触发运行后端、前端、浏览器测试和Docker�
 
 ```sh
 docker compose -p jx3-equipment-build -f compose.build.yaml build app
-python scripts/publish_hub.py --version 0.1.4 --source-image jx3-equipment-build-app:latest --visibility public
+python scripts/publish_hub.py --version "${RELEASE_VERSION:?请先设置未发布的正式版本号}" --source-image jx3-equipment-build-app:latest --visibility public
 ```
 
 发布脚本从隐藏输入接收令牌，临时Docker认证退出即清理。默认仍要求私有仓库，公开仓库必须显式指定--visibility public。已存在的固定版本不能覆盖。

@@ -26,11 +26,9 @@ test('勾选掉落变化或移除后，核对最新件数并保留其他有效�
   await expect(page.getByRole('button', { name: '所选一键入库 · 3 项' })).toBeDisabled();
   await expect(page.getByText('1 项已变化。 1 项已移除。 请核对当前件数。')).toBeVisible();
   await page.getByRole('button', { name: '采用最新选择' }).click();
-  page.once('dialog', async prompt => {
-    expect(prompt.message()).toContain('共 5 件');
-    await prompt.accept();
-  });
   await page.getByRole('button', { name: '所选一键入库 · 2 项' }).click();
+  await expect(page.locator('.confirm-risk')).toContainText('共 5 件');
+  await page.getByRole('button',{name:'确认入库',exact:true}).click();
   await expect(page.getByText('本次还没有记录掉落。')).toBeVisible();
   const result = await (await request.get(base + '/daily')).json();
   expect(result.warehouse.map((item: { quantity: number }) => item.quantity).sort()).toEqual([2, 3]);

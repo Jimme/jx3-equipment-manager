@@ -55,7 +55,7 @@ def create_app(data_dir: Path | None = None):
                 await task
             engine.dispose()
 
-    app = FastAPI(title="剑网三坦克装备管理", version="0.1.41", lifespan=lifespan)
+    app = FastAPI(title="剑网三坦克装备管理", version="0.1.42", lifespan=lifespan)
     app.include_router(catalog_router)
     app.state.engine = engine
 
@@ -184,7 +184,7 @@ def create_app(data_dir: Path | None = None):
         fingerprint, replay = begin_creation(session, 'account', payload)
         if replay is not None:
             return replay
-        account = Account(id=new_id(), **payload.model_dump(exclude={'expected_version', 'request_id'}), target_grade=None, comparison_mode="strict")
+        account = Account(id=new_id(), **payload.model_dump(exclude={'expected_version', 'request_id'}), target_grade=None, comparison_mode="combined")
         session.add(account)
         session.flush()
         audit(session, "create_account", account.id, None, dump(account), account.id)
@@ -309,6 +309,42 @@ def create_app(data_dir: Path | None = None):
     def matrix(account_id: str, include_archived: bool = False, session: Session = DB):
         sync_raid_cd(engine)
         return read_matrix(session, account_id, include_archived)
+
+    @app.get("/api/cycles/{cycle_id}/grade-impact")
+    def grade_impact(cycle_id: str, version: int, slot: str, previous: str = "", session: Session = DB):
+        cycle = require(session, Cycle, cycle_id)
+        if cycle.version != version:
+            raise HTTPException(409, "周期已变化，请刷新")
+        wanted = {slot, previous} - {""}
+        groups = {}
+
+        def add(kind, item, quality, grade, name, quantity):
+            key = kind, item, quality, grade
+            entry = groups.setdefault(key, dict(equipment=dict(equipment_type=kind, item_id=item,
+                quality=quality, actual_grade=grade, name=name), quantity=0, records=0))
+            entry["quantity"] += quantity
+            entry["records"] += 1
+
+        worn = select(loadouts.Loadout.current).join(Character).join(Account).where(
+            Account.archived.is_(False), Character.archived.is_(False))
+        for current in session.scalars(worn):
+            for pos, row in json.loads(current).items():
+                kind = equipment_type(pos)
+                if kind not in wanted:
+                    continue
+                raw = row["raw"]
+                item = raw["dwTabIndex"]
+                fact = loadouts.facts_lib.quality_pair(row["facts"].get(loadouts.key(raw["dwTabType"], item), {}))
+                add(kind, item, row["fix"].get("quality", fact.get("quality")), fact.get("grade"), fact.get("name"), 1)
+        for stack in (WarehouseStack, RaidDrop):
+            query = select(Template.equipment_type, Template.pendant, Template.actual_grade,
+                           Template.name, stack.quantity).select_from(stack).join(Account).join(
+                EquipmentConfig, EquipmentConfig.id == stack.config_id).join(Template).where(
+                Account.archived.is_(False), stack.quantity > 0, Template.equipment_type.in_(wanted))
+            for kind, payload, grade, name, quantity in session.execute(query):
+                facts = json.loads(payload or "{}")
+                add(kind, facts.get("item"), facts.get("quality"), grade, name, quantity)
+        return dict(rows=list(groups.values()), at=raid_cd.utc_now())
 
     @app.get("/api/accounts/{account_id}/snapshot")
     def snapshot(account_id: str, gaps: bool = False, session: Session = DB):

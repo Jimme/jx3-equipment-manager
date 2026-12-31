@@ -64,34 +64,42 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
     originalQuality.current=quality
     rememberItem(item);rememberGrade(item?grade:'')
   }
-  function beginItem(){
-    if(priorItem==null&&facts.item&&Number.isInteger(facts.item)&&facts.item>0&&facts.item<=2147483647)baseline()
-  }
+  const [diff,setDiff]=useState<{rows:string[][];accept:(labels:Set<string>)=>void}>()
   function changeItem(item?:number){
     if(item===facts.item)return
+    setGradeHint("")
     setFacts({item,quality:priorItem==null?facts.quality:item===priorItem?originalQuality.current:undefined})
   }
   function applyInfo(x:Info|{id:number;subtype?:undefined}){
     const replacing=priorItem!=null&&priorItem!==x.id
-    if(x.subtype==null){
-      if(replacing)changeItem(x.id)
-      else {setFacts({item:x.id,quality:facts.quality});baseline(x.id)}
+    if(x.subtype==null||(itemReview&&x.id===priorItem)){
+      changeItem(x.id)
       return
     }
     if(replacing&&!confirm('换为 #'+x.id+' '+x.name+'？清除原品质、名称、属性、体质覆盖、附加及备注。保留数量与周期。'))return
     const base=replacing?{...fieldsFor(null),cycle_origin_id:fields.cycle_origin_id}:fields
     const display=(v:string)=>({true:'是',false:'否',normal:'非橙色',orange:'橙色'} as Record<string,string>)[v]??v
-    function merge(label:string,old:string,value:unknown){
-      if(value==null||value==='')return old
-      const next=String(value)
-      return !old||old===next||confirm(label+'：'+display(old)+' → '+display(next)+'？确定使用新值，取消保留原值。')?next:old
+    const conflicts:string[][]=[]
+    const resolve=(selected?:Set<string>)=>{
+      function merge(label:string,old:string,value:unknown){
+        if(value==null||value==='')return old
+        const next=String(value)
+        if(!old||old===next)return next
+        if(!selected)conflicts.push([label,display(old),display(next)])
+        return selected?.has(label)?next:old
+      }
+      const quality=(merge('品质',replacing?'':facts.quality??'',x.quality)||undefined) as Quality|undefined
+      const grade=merge('真实品级',base.grade,x.grade)
+      const next={...base,grade,name:merge('名称',base.name,x.name),green_stats_ok:merge('绿字达标',base.green_stats_ok,x.green),has_constitution_socket:merge('体质孔',base.has_constitution_socket,x.socket)}
+      if(!selected&&conflicts.length){setDiff({rows:conflicts,accept:resolve});return}
+      if(replacing)setChoices(draftChoices())
+      setFields(next)
+      setFacts({item:x.id,quality})
+      if(replacing||priorItem==null)baseline(x.id,quality,grade)
+      else originalQuality.current=quality
+      setGradeHint('已带入 #'+x.id+' '+x.name+' 可用资料，保存前可调整。'+(x.previous_quality?'自动品质有变化，请核实。':''))
     }
-    const quality=(merge('品质',replacing?'':facts.quality??'',x.quality)||undefined) as Quality|undefined
-    const grade=merge('真实品级',base.grade,x.grade)
-    if(replacing)setChoices(draftChoices())
-    setFields({...base,grade,name:merge('名称',base.name,x.name),green_stats_ok:merge('绿字达标',base.green_stats_ok,x.green),has_constitution_socket:merge('体质孔',base.has_constitution_socket,x.socket)})
-    setFacts({item:x.id,quality});originalQuality.current=quality;rememberItem(x.id);rememberGrade(grade)
-    setGradeHint('已带入 #'+x.id+' '+x.name+' 可用资料，保存前可调整。'+(x.previous_quality?'自动品质有变化，请核实。':''))
+    resolve()
   }
   const gradeReview=!!priorGrade&&priorGrade!==fields.grade
   const previousType = useRef(type);
@@ -99,7 +107,7 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
     if (previousType.current !== type) {
       setFields(old => ({ ...old, catalog_constitution:null, has_constitution_socket: '', green_stats_ok: '', base_constitution_override: '', name: '', note: '' }));
       setChoices(draftChoices());
-      rememberGrade('');rememberItem(undefined);expandId(false);setFacts({}); previousType.current = type;
+      rememberGrade('');rememberItem(undefined);expandId(false);setFacts({}); setGradeHint(''); previousType.current = type;
     }
   }, [type]);
   const cycleId = fields.cycle_origin_id;
@@ -145,13 +153,19 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
     </div>
   }
   return <form onSubmit={e => { e.preventDefault();
-    if(lockSave||ruleDirty)return; if(issue){e.currentTarget.querySelector('details')?.setAttribute('open','');return}
+    if(diff||lockSave||ruleDirty)return; if(issue){e.currentTarget.querySelector('details')?.setAttribute('open','');return}
     const more=(e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='continue';
     void run(async () => {
     const equipment = equipmentInput(fields, type);
     await onSave({...equipment,pendant}, serializeChoices(choices));
   }, success, more && onContinue ? ()=>onContinue(Number(fields.grade),cycleId) : savedClose ?? close); }}>
     <fieldset disabled={pending}>
+      {diff&&<dialog className="confirm-risk fact-review" aria-label="核对装备资料" ref={el=>{if(el&&!el.open)el.showModal()}} onCancel={e=>{e.stopPropagation();setDiff(undefined)}} onKeyDown={e=>e.stopPropagation()}>
+       <b>勾选采用新值，未勾选保留原值</b>
+       {diff.rows.map(([label,before,after])=><p key={label}><label className="check"><input type="checkbox" value={label}/>{label}　{before} → {after}</label></p>)}
+       <button type="button" onClick={()=>setDiff(undefined)}>全部取消</button>
+       <button type="button" onClick={e=>{diff.accept(new Set(Array.from(e.currentTarget.closest('dialog')!.querySelectorAll<HTMLInputElement>('input:checked'),x=>x.value)));setDiff(undefined)}}>应用并补空</button>
+      </dialog>}
       {description && <p className="hint">{description}</p>}
       {leadingFields}
       {onContinue&&data.grades.length>0&&<div className="button-row recent-grade">已用品级{data.grades.slice(0,5).map(g=><button key={g} type="button" aria-pressed={String(g)===fields.grade} onClick={()=>changeGrade(String(g))}>{g}</button>)}</div>}
@@ -167,8 +181,8 @@ export function EquipmentForm({ lockSave, data, type, current = null, initialCho
       {type&&<details className="eq-panel" key={type} open={!!rules.length||!!current?.pendant||undefined} onToggle={e=>link(e.currentTarget.open)}>
        <summary>关联装备 · {match?'按 '+match.grade+' 品比较':facts.item?'#'+facts.item:facts.quality==='orange'?'橙色，按真实品级':'未关联，按真实品级'}</summary>
        <div className="eq-line">
-        <label>装备品质<select value={facts.quality??''} onChange={e=>{const quality=e.target.value as Quality||undefined;if(!itemReview&&facts.item)baseline(facts.item,quality);setFacts({...facts,quality})}}><option value="">未填写</option><option value="orange">橙色</option><option value="normal">非橙色</option></select></label>
-        {idVisible?<label>装备编号<input ref={equipId} className="eq-id" type="number" min="1" max="2147483647" onFocus={beginItem} onBlur={beginItem} inputMode="numeric" value={facts.item==null?'':Number.isNaN(facts.item)?'':facts.item} onChange={e=>changeItem(e.target.validity.badInput?NaN:e.target.value?Number(e.target.value):undefined)}/></label>:<button type="button" onClick={()=>expandId(true)}>关联编号 / 查询</button>}
+        <label>装备品质<select value={facts.quality??''} onChange={e=>{const quality=e.target.value as Quality||undefined;if(!itemReview&&facts.item){if(priorItem==null)baseline(facts.item,quality);else originalQuality.current=quality};setFacts({...facts,quality})}}><option value="">未填写</option><option value="orange">橙色</option><option value="normal">非橙色</option></select></label>
+        {idVisible?<label>装备编号<input ref={equipId} className="eq-id" type="number" min="1" max="2147483647" inputMode="numeric" value={facts.item==null?'':Number.isNaN(facts.item)?'':facts.item} onChange={e=>changeItem(e.target.validity.badInput?NaN:e.target.value?Number(e.target.value):undefined)}/></label>:<button type="button" onClick={()=>expandId(true)}>关联编号 / 查询</button>}
        </div>
        {linkOpen&&idVisible&&<Lookup key={type} data={data} slot={type} id={String(facts.item??'')} shortcuts={rules.filter(r=>r.item)} apply={applyInfo}/>}
        <small>{facts.item&&!facts.quality&&rules.some(r=>r.quality)&&!match?'请核实品质，比较可能受影响':(fields.grade||'真品未填')+(match&&match.grade!==Number(fields.grade)?' · 按 '+match.grade+' 比较':'')+' · '+(match?.item?'指定装备':match?'部位与品质':facts.item?'按真实品级':'未关联编号，不匹配单件例外')}</small>

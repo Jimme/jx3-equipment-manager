@@ -401,5 +401,5 @@ def test_quality_changes_require_confirmation():
         result=L.facts_lib.combine(old,fresh)
         assert result.get('quality') is None and result['previous_quality']=='orange'
         assert result['quality_code']==fresh['quality_code']
-    assert L.facts_lib.combine(result,fresh)['quality']=='normal'
+    assert L.facts_lib.combine(result,fresh)==result
     assert L.facts_lib.quality_pair(dict(old,quality_code=99)).get('quality') is None

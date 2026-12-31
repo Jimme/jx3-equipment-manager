@@ -25,7 +25,7 @@ def account_rows(session):
     rows = select(Account, counts.c.total, counts.c.active).outerjoin(
         counts, counts.c.account_id == Account.id).order_by(Account.sort_order, Account.name, Account.id)
     return [dict(dump(a), role_count=active or 0, archived_count=(total or 0) - (active or 0),
-                 can_delete=not total and a.id not in blocked and a.target_grade is None and a.comparison_mode == 'strict')
+                 can_delete=not total and a.id not in blocked and a.target_grade is None and a.comparison_mode in ('strict', 'combined'))
             for a, total, active in session.execute(rows)]
 
 
@@ -109,7 +109,7 @@ def make_management_router(engine):
                          for model in (Character, WarehouseStack, RaidDrop, MutationReceipt))
         events = list(session.scalars(select(AuditEvent).where(AuditEvent.account_id == account_id)))
         allowed = ACCOUNT_ADMIN_EVENTS
-        if references or any(row.operation not in allowed for row in events) or account.target_grade is not None or account.comparison_mode != 'strict':
+        if references or any(row.operation not in allowed for row in events) or account.target_grade is not None or account.comparison_mode not in ('strict', 'combined'):
             raise HTTPException(409, '此账号存在角色、库存或业务历史，请使用归档账号')
         before = dump(account)
         for row in events:

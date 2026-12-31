@@ -5,7 +5,7 @@ import {kind,slots,rulesOf,type GradeRule,type Facts} from './grades'
 import './grades.css'
 
 export type Info={id:number;subtype:number;name:string;grade:number;socket?:boolean|null;green?:boolean|null;quality?:Facts['quality'];quality_code?:number;previous_quality?:string}
-type Draft={slot:string;id:string;group:boolean;grade:string;index:number;version:number;cycleId:string}
+type Draft={manualId?:string;slot:string;id:string;group:boolean;grade:string;index:number;version:number;cycleId:string}
 const valid=(v:string)=>/^\d+$/.test(v)&&Number(v)>0&&Number(v)<=2147483647
 const title=(data:Data,slot:string)=>slot==='ring'?'戒指':data.workspace.slots.find(s=>s.key===slot)?.name??slot
 let cached:Promise<Info[]>|undefined
@@ -80,7 +80,7 @@ export function Lookup({data,slot,id,apply,anySlot=false,auto=false,shortcuts=[]
  </div></>
 }
 
-type Entry={equipment:Pick<import('./types').Template,'equipment_type'|'quality'|'item_id'|'name'> & {actual_grade:number|null};quantity:number}
+type Entry={records?:number;equipment:Pick<import('./types').Template,'equipment_type'|'quality'|'item_id'|'name'> & {actual_grade:number|null};quantity:number}
 function entries({matrix,daily}:Pick<Data,'matrix'|'daily'>):Entry[]{
  return [...Object.values(matrix?.cells??{}).flatMap(person=>Object.values(person).flatMap(c=>c.equipment?[{equipment:c.equipment,quantity:1}]:[])),...daily?.warehouse??[],...daily?.drops??[]]
 }
@@ -97,22 +97,25 @@ function impact(rows:Entry[],before:GradeRule[],after:GradeRule[],selected:Grade
    return '真实 '+(e.actual_grade??'待识别')
  }
  const changed=concerned.filter(x=>explain(x,left)!==explain(x,right))
- const unlinked=concerned.filter(x=>!x.equipment.item_id&&!x.equipment.quality).length
- const pending=concerned.filter(x=>explain(x,right)==='品质待核实').length
+ const count=(items:Entry[])=>items.reduce((n,x)=>n+(x.records??1),0)
+ const unlinked=count(concerned.filter(x=>!x.equipment.item_id&&!x.equipment.quality))
+ const pending=count(concerned.filter(x=>explain(x,right)==='品质待核实'))
  const example=changed.slice(0,2).map(x=>(x.equipment.name||'#'+(x.equipment.item_id??'未关联'))+' '+explain(x,left)+' → '+explain(x,right)).join('、')
- return '影响 '+changed.length+' 条 / '+changed.reduce((n,x)=>n+x.quantity,0)+' 件 · 未关联 '+unlinked+' 条 · 待核实 '+pending+' 条'+(example?'。'+example:'')
+ return '影响 '+count(changed)+' 条 / '+changed.reduce((n,x)=>n+x.quantity,0)+' 件 · 未关联 '+unlinked+' 条 · 待核实 '+pending+' 条'+(example?'。'+example:'')
 }
 
-export function GradeRules({data,cycle,run,disabled,dirty,quick}:{data:Data;cycle:Cycle;run:Run;disabled:boolean;dirty?:(v:boolean)=>void;quick?:{slot:string;item:number;quality?:Facts['quality']|null}}){
+export function GradeRules({data,cycle,run,disabled,dirty,modified,quick}:{data:Data;cycle:Cycle;run:Run;disabled:boolean;dirty?:(v:boolean)=>void;modified?:(v:boolean)=>void;quick?:{slot:string;item:number;quality?:Facts['quality']|null}}){
  const rules=rulesOf(cycle)
  const [draft,edit]=useState<Draft>()
  const [recognized,show]=useState('')
  const [open,toggle]=useState(false)
  useLayoutEffect(()=>{if(draft){dirty?.(true);return ()=>dirty?.(false)}},[!!draft])
+ const manual=useRef('weapon')
  const begin=(index=-1,group=false)=>{
    const row=rules[index]
    report.current++;prior.current=document.activeElement as HTMLElement;show('');notify('');include(undefined)
    if(!quick&&row&&draft){search(String(row.item??title(data,row.slot)+' 橙色'));more(10);panel.current?.querySelector<HTMLInputElement>('.eq-editor input:last-of-type')?.focus()}
+   manual.current=row?.slot??quick?.slot??'weapon'
    edit({slot:row?.slot??quick?.slot??'weapon',group:row?!!row.quality:group,id:String(row?.item??quick?.item??''),grade:String(row?.grade??''),index,version:cycle.version,cycleId:cycle.id})
  }
  const stale=draft&&(draft.version!==cycle.version||draft.cycleId!==cycle.id)
@@ -134,7 +137,7 @@ export function GradeRules({data,cycle,run,disabled,dirty,quick}:{data:Data;cycl
  useLayoutEffect(()=>{
    if(!draft)return
    const box=panel.current?.querySelector<HTMLDialogElement>('dialog.eq-dialog')
-   const cancel=(e:Event)=>{e.preventDefault();e.stopPropagation();if(confirm('放弃这份规则草稿？'))panel.current?.querySelector<HTMLButtonElement>('.eq-cancel')?.click()}
+   const cancel=(e:Event)=>{e.preventDefault();e.stopPropagation();panel.current?.querySelector<HTMLButtonElement>('.eq-cancel')?.click()}
    box?.addEventListener('cancel',cancel)
    if(quick)box?.showModal()
    const input=panel.current?.querySelector<HTMLInputElement>('.eq-editor input')
@@ -148,10 +151,12 @@ export function GradeRules({data,cycle,run,disabled,dirty,quick}:{data:Data;cycl
  const next=rules.slice()
  if(draft)next[draft.index<0?rules.length:draft.index]=selected
  const visible=draft||!open?[]:rules.map((r,i)=>({r,i})).filter(({r})=>(title(data,r.slot)+' '+(r.item??'橙色')+' '+r.grade).includes(filter.trim()))
- const rows=draft?[...entries(data),...others??[]]:[]
+ const rows=draft?(others??entries(data)):[]
  const problem=!draft?'':stale?'周期已变化，请取消后重新核对':duplicate>=0?'已有相同规则':next.length>1000?'已达 1000 条，请先删除旧规则':!draft.group&&!valid(draft.id)?'请填装备编号（1～2147483647）':!valid(draft.grade)?'请填等效品级（1～2147483647）':''
- const discard=()=>{if(!disabled&&(!draft||same||(!draft.grade&&!draft.id)||confirm('放弃这份规则草稿？')))edit(undefined)}
- const change=(v:Partial<Draft>)=>{if(draft)edit({...draft,...v})}
+ const unsaved=!!draft&&!same&&!(draft.index<0&&!draft.grade&&(!draft.id||quick))
+ useLayoutEffect(()=>{modified?.(unsaved);return ()=>modified?.(false)},[modified,unsaved])
+ const discard=()=>{if(!disabled&&(!unsaved||confirm('放弃这份规则草稿？')))edit(undefined)}
+ const change=(v:Partial<Draft>)=>{if(draft){report.current++;include(undefined);notify("");edit({...draft,...v})}}
  const button=(text:string,action:()=>void)=><button type="button" disabled={disabled||cycle.archived} onClick={action}>{text}</button>
  return <section ref={panel} className="eq-panel">
  {quick&&!draft&&disabled&&<small>请先完成或取消当前编辑</small>}
@@ -178,31 +183,27 @@ export function GradeRules({data,cycle,run,disabled,dirty,quick}:{data:Data;cycl
    if(e.key==='Enter'&&e.target instanceof HTMLInputElement&&!e.nativeEvent.isComposing)e.preventDefault()
    if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();if(!e.repeat)discard()}
  }}><div className="eq-editor">
- <b>{cycle.name} · {draft.index<0?'新增':'编辑'}规则</b>
+ <b className="rule-title">{cycle.name} · {title(data,draft.slot)} · {draft.index<0?'新增':'编辑'}规则</b>
  <div className="eq-line">
- {!quick&&<label>匹配方式<select value={draft.group?'group':'single'} onChange={e=>change({group:e.target.value==='group'})}><option value="single">指定装备</option><option value="group">部位＋品质</option></select></label>}
- {quick?<b>{title(data,draft.slot)}</b>:<label>装备部位<select value={draft.slot} onChange={e=>{show('');change({slot:e.target.value,id:''})}}>{slots.map(k=><option key={k} value={k}>{title(data,k)}</option>)}</select></label>}
- {draft.group?<b>橙色</b>:quick?<span>#{quick.item}</span>:<label>装备编号<input inputMode="numeric" value={draft.id} onChange={e=>{show('');change({id:e.target.value})}}/></label>}
+ {!quick&&<label>匹配方式<select value={draft.group?'group':'single'} onChange={e=>(show(''),change({group:e.target.value==='group',slot:manual.current}))}><option value="single">指定装备</option><option value="group">部位＋品质</option></select></label>}
+ {quick?null:<label>装备部位<select value={draft.slot} onChange={e=>{show('');manual.current=e.target.value;change({slot:e.target.value,manualId:draft.id})}}>{slots.map(k=><option key={k} value={k}>{title(data,k)}</option>)}</select></label>}
+ {draft.group?<b>橙色</b>:quick?<span>#{quick.item}</span>:<label>装备编号<input inputMode="numeric" value={draft.id} onChange={e=>{show('');change({id:e.target.value,slot:manual.current,manualId:undefined})}}/></label>}
  <label>等效品级<input inputMode="numeric" value={draft.grade} onChange={e=>change({grade:e.target.value})}/></label>
  </div>
- {!draft.group&&!quick&&<><Lookup data={data} anySlot auto={draft.index<0||existing?.item!==Number(draft.id)} slot={draft.slot} id={draft.id} apply={x=>{if(x.subtype!=null){change({slot:slots[x.subtype],id:String(x.id)});show(x.name+' · '+x.grade+' 品 · '+title(data,slots[x.subtype]))}}}/><small>{recognized||'核对部位和编号即可保存'}</small></>}
+ {!draft.group&&!quick&&<><Lookup data={data} anySlot auto={draft.manualId!==draft.id&&(draft.index<0||existing?.item!==Number(draft.id))} slot={draft.slot} id={draft.id} apply={x=>{if(x.subtype!=null){change({slot:slots[x.subtype],id:String(x.id)});show(x.name+' · '+x.grade+' 品 · '+title(data,slots[x.subtype]))}}}/><small>{recognized||'核对部位和编号即可保存'}</small></>}
  <small>全部账号生效 · {cycle.id!==data.cycleId?'按所选周期模拟现有装备':'当前周期'}{draft.group?' · 含往期同部位橙装':''}</small>
  {!problem&&<small>{others?'所有启用账号':'当前账号'} · {impact(rows,rules,next,selected,existing)}</small>}
  {!others&&data.workspace.accounts.some(a=>!a.archived&&a.id!==data.accountId)&&button('查看全部启用账号影响',async()=>{
    const task=++report.current
-   const result:Entry[]=[]
    notify('正在汇总…')
    try{
-     for(const a of data.workspace.accounts.filter(a=>!a.archived&&a.id!==data.accountId)){
-       if(task!==report.current)return
-       result.push(...entries(await api<Pick<Data,'matrix'|'daily'>>('/accounts/'+a.id+'/snapshot')))
-     }
-     if(task===report.current){include(result);notify('')}
-   }catch{if(task===report.current)notify('读取失败，仍显示本账号')}
+     const result=await api<{rows:Entry[];at:string}>('/cycles/'+cycle.id+'/grade-impact?version='+cycle.version+'&slot='+draft.slot+'&previous='+(existing?.slot??''))
+     if(task===report.current){include(result.rows);notify('汇总时间 '+new Date(result.at).toLocaleTimeString())}
+   }catch{if(task===report.current)notify('读取失败或周期已变化，仍显示本账号')}
  })}
  {problem&&<small role="status">{problem}</small>}{duplicate>=0&&!stale&&button('编辑原条目',()=>{if(confirm('放弃当前草稿并定位已有规则？'))begin(duplicate)})}
  {notice&&<small role="alert">{notice}</small>}
- <div className="eq-line"><button className="eq-cancel" type="button" onClick={()=>edit(undefined)}>取消规则</button><button type="button" className="primary" disabled={disabled||cycle.archived||!!problem||same} onClick={()=>save(next,'比较规则已更新')}>保存规则</button></div>
+ <div className="eq-line"><button className="eq-cancel" type="button" disabled={disabled} onClick={discard}>取消规则</button><button type="button" className="primary" disabled={disabled||cycle.archived||!!problem||same} onClick={()=>save(next,'比较规则已更新')}>保存规则</button></div>
  </div></Editor>}
  </section>
 }

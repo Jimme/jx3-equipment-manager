@@ -243,7 +243,7 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  async function rePreview(requery=false){
   if(!result||busy||pending)return
   if(previewTarget.cycle!==target.cycle&&!confirm('周期已由「'+previewTarget.name+'」切换为「'+target.name+'」，按新周期重新预览？不会直接保存。'))return
-  const query=requery?{...source.current,online}:source.current
+  let query=requery?{...source.current,online}:source.current
   const reuse=query.online&&!requery?result.token:undefined
   const turn=++seq.current
   setBusy(true);setErr('')
@@ -256,8 +256,9 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
     catch(e){
       if(e instanceof ApiError&&e.status===410&&requery)expire(true)
       if(!(e instanceof ApiError)||e.status!==410||!reuse)throw e
-      if(!confirm('原查询结果无法沿用，按原范围重新联网核对？取消保留草稿。'))return
-      next=await api<Preview>(base+'preview','POST',payload)
+      if(!confirm('原资料已失效。仅用本地资料重新核对并保留适用补值？取消保留原草稿。'))return
+      query={...query,online:false,force_item:false}
+      next=await api<Preview>(base+'preview','POST',{...payload,...query})
     }
    },'',undefined,false)
    if(!ok||!next||turn!==seq.current)return
@@ -375,7 +376,8 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
   placeholder="在茗伊装备统计核对角色与套装页，粘贴完整配装码自动预览" onChange={e=>paste(e.target.value)}/>
  {code.includes('\\_')&&<button onClick={()=>paste(code.replaceAll('\\_','_'))}>移除下划线前的聊天转义并重试</button>}
  {code&&!busy&&!result&&!code.includes('\\_')&&<button onClick={()=>void prepare(code)}>重新解析</button>}</>:
- <div className="out-tools"><span>{summary.updated?'更新于 '+new Date(summary.updated).toLocaleString():'尚未导入'}</span>
+ <div className="out-tools"><span>
+{summary.updated?'更新于 '+new Date(summary.updated).toLocaleString():'尚未导入'}</span>
  {summary.imported&&<button disabled={busy||pending||stale||oldPreview} onClick={()=>{if(!modified||confirm('重新识别将放弃未保存补值，继续？'))void prepare(undefined,scope)}}>重新识别{scopeLabel}</button>}
  {summary.canUndo&&<details data-actions><summary>更多</summary><button className="danger" disabled={busy||pending} onClick={async()=>{if(await confirmRisk(data.matrix!.account.name+' · '+cycleName+' · 撤销 '+character.name+' 最近一次整套导入及之后的补值？'+(summary.undoInfo?.first?'首次导入将恢复为未导入。':'回到上一套，涉及 '+(summary.undoInfo?.slots.join('、')||'原穿戴')+'。')+'仓库与进度不变。'))
  void run(()=>api(base+'undo','POST',{version:summary.version,request_id:requestId()}),'已撤销整套导入',reset)}}>撤销最近导入</button></details>}</div>}
@@ -390,7 +392,8 @@ export function Outfit({data,character,run,pending,close,cancel,dirty,mode}:Prop
  invalid?<p role="alert" className="error">{invalid.name} 补值有误，请修改标红数值<button onClick={()=>{const el=document.getElementById('outfit-'+invalid.key) as HTMLDetailsElement;if(el){el.open=true;el.querySelector<HTMLInputElement>('[aria-invalid=true]')?.focus()}}}>定位错误</button></p>:stale?/^(补值不符合|请修正补值)/.test(err)?null:err?<button disabled={busy||pending} onClick={()=>{setErr('');recheck(x=>x+1)}}>重试核对补值</button>:<p>正在核对补值…</p>:<Totals result={result} old={changed.length?summary:undefined}/>}
  {review&&<small role="status">{review}</small>}
  {!modifying&&!oldPreview&&!stale&&<Simulation s={result}/>}
- <div className="out-tools"><span><b>{overlap&&overlap===incomplete&&overlap===changed.length?overlap+' 格变化且待补':(changed.length?changed.length+' 格变化':'整套无变化')+' · 待补 '+incomplete+' 格'}{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<details className="match-info"><summary>识别详情</summary><small>{result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 预览复用 {result.reused??0} · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small></details>}</span>
+ <div className="out-tools"><span>
+ {Object.values(result.cells).some(reviewOrigin)&&<small>比较需核实品质 · {Object.entries(result.cells).filter(([,c])=>reviewOrigin(c)).map(([slot])=>data.workspace.slots.find(s=>s.key===slot)?.name??slot).join('、')}（展开对应部位核对）</small>}<b>{overlap&&overlap===incomplete&&overlap===changed.length?overlap+' 格变化且待补':(changed.length?changed.length+' 格变化':'整套无变化')+' · 待补 '+incomplete+' 格'}{risks.length>0?' · 风险 '+risks.length+' 格':''}</b>{result.matching&&<details className="match-info"><summary>识别详情</summary><small>{result.enabled?'本地命中 '+result.hits:'本地缓存未开启'} · 预览复用 {result.reused??0} · 外查 {result.lookups} 个编号（{result.requests} 次请求）{result.shared>0&&' · 合并查询 '+result.shared}{result.unresolved>0&&' · 资料待识别 '+result.unresolved}</small></details>}</span>
  {incomplete>0&&<button onClick={firstMissing}>{located?'定位下个待补':'定位首个待补'}</button>}
  {filteredSlots.length<titles.length&&<button onClick={()=>setAll(!all)}>{all?'只看变化与待补':'展开全部 12 格'}</button>}</div>
 
@@ -557,6 +560,7 @@ export function Library({run}:{run:Run}){
  return <section className="outfit library">
  {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>重试读取列表</button></p>}
  {notice&&<small role="status">{notice}</small>}
+ <details className="hint"><summary>联网与保存范围</summary>联网查询与本地保存独立。停用缓存不会删除资料，清空只影响当前资料库，已确认穿戴和旧 SQLite 备份仍保留。外部许可期限未核实，查询冷却不代表保存期限。</details>
  {!data?busy?<p>读取中…</p>:null:!data.enabled?<p>本地缓存未开启。部署设置 JX3_PERSONAL_LIBRARY=1 并重建容器后生效。</p>:<>
  <div className="share-title"><b>共 {data.data.length} 条 · 约 {Math.ceil(data.data.reduce((n,x)=>n+x.size,0)/1024)} KB</b>
  <span>{data.online?'允许外查':'仅本地'}</span>

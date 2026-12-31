@@ -42,7 +42,7 @@ def compare(grade, socket, green, target, mode, socket_required=True):
         reasons.append("孔待核实")
     if green is None:
         reasons.append("绿字待核实")
-    status = ("grade_met" if mode == "combined" else "gap") if reasons else "met"
+    status = "grade_met" if reasons else "met"
     return {"status": status, "reasons": reasons}
 
 

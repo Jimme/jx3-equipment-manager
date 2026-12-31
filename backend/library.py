@@ -70,9 +70,15 @@ def combine(before, fresh):
         return before
     result = {**before, **{k: v for k, v in fresh.items() if v is not None}}
     if 'quality_code' in fresh or fresh.get('quality'):
-        for field in ('quality_code', 'quality', 'previous_quality'):
+        # Repeated provider responses are not user confirmation.
+        if before.get('previous_quality'):
+            result.pop('quality', None)
+            result['previous_quality'] = before['previous_quality']
+        else:
+            result.pop('previous_quality', None)
+        for field in ('quality_code', 'quality'):
             result.pop(field, None)
-            if field in fresh:
+            if field in fresh and (field != 'quality' or not before.get('previous_quality')):
                 result[field] = fresh[field]
         if before.get('quality') and before['quality'] != fresh.get('quality'):
             result['previous_quality'] = before['quality']

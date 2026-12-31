@@ -58,7 +58,7 @@ export function Modal({ title, close, children, wide = false, compact = false, b
 }
 
 
-export function confirmRisk(message:string,action="确认操作"){
+export function confirmRisk(message:string,action="确认操作",lines:string[]=[]){
   return new Promise<boolean>(resolve=>{
     const dialog=document.createElement('dialog')
     dialog.className='confirm-risk'
@@ -66,6 +66,29 @@ export function confirmRisk(message:string,action="确认操作"){
     const note=document.createElement('p')
     note.textContent=message
     dialog.append(note)
+    if(lines.length){
+      const details=document.createElement('details')
+      const summary=document.createElement('summary')
+      summary.textContent='核对明细 · '+lines.length+' 项'
+      const list=document.createElement('div')
+      const more=document.createElement('button')
+      more.type='button'
+      more.textContent='显示更多'
+      let index=0
+      const append=()=>{
+        for(const line of lines.slice(index,index+20)){
+          const row=document.createElement('p')
+          row.textContent=line
+          list.append(row)
+          index++
+        }
+        more.hidden=index===lines.length
+      }
+      more.onclick=append
+      details.ontoggle=()=>{if(details.open&&!index)append()}
+      details.append(summary,list,more)
+      dialog.append(details)
+    }
     function button(label:string,ok:boolean){
       const el=document.createElement('button')
       el.type='button'

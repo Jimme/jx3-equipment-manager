@@ -353,9 +353,12 @@ def grade_revision(db):
     return hashlib.sha256(pack([cycle, db.get(Cycle, cycle).grade_rules if cycle else '']).encode()).hexdigest()
 
 
-def rule_state(db):
+def rule_state(db, old, origins=None):
     cycle,rules,cycles=context(db)
-    return dict(cycle=cycle,rules=rules.model_dump(),exempt=cycles,generation=db.get(Workspace,1).version_seed)
+    if origins is not None:
+        origins.update(cycles)
+    involved = {cycle} | {r['origin'] for r in old.values()} | {r['fix'].get('origin') for r in old.values()}
+    return dict(cycle=cycle,rules=rules.model_dump(),exempt={k:v for k,v in cycles.items() if k in involved},generation=db.get(Workspace,1).version_seed)
 
 
 def load_allowed():
@@ -407,6 +410,11 @@ def create_router(engine, DB, WRITE):
     queries=facts_lib.Queries()
     lock=threading.Lock()
     epoch=0
+    invalidated={}
+
+    def valid_epoch(draft):
+        return draft['epoch'] >= invalidated.get('all',0) and all(
+            draft['epoch'] >= invalidated.get(k,0) for k in draft['keys'])
     path='/accounts/{aid}/characters/{cid}/outfit'
 
     def stamp():
@@ -414,11 +422,14 @@ def create_router(engine, DB, WRITE):
 
     def draft_for(db,aid,cid,token,fixes):
         draft=drafts.get(token)
-        check(draft and draft['target']==(aid,cid) and draft['until']>=stamp() and draft['epoch']==epoch,
+        check(draft and draft['target']==(aid,cid) and draft['until']>=stamp() and valid_epoch(draft),
               '预览过期，请重新导入')
         account,rec=active(db,aid,cid)
-        check(draft['version']==(rec.version if rec else 0) and draft['rules']==rule_state(db) and draft['prefs']==(account.target_grade,account.comparison_mode)
+        check(draft['version']==(rec.version if rec else 0) and draft['rules']==rule_state(db,json.loads(draft['current'])) and draft['prefs']==(account.target_grade,account.comparison_mode)
               and draft['current']==(rec.current if rec else '{}'))
+        if draft['original']:
+            latest = dict(db.execute(select(LocalFact.key, LocalFact.value).where(LocalFact.key.in_(draft['original']))).all())
+            check(latest == draft['original'], '本次使用的资料已变化，请重新核对')
         rows=copy.deepcopy(draft['rows'])
         for slot,fix in fixes.items():
             check(slot in rows,'部位无效')
@@ -428,7 +439,10 @@ def create_router(engine, DB, WRITE):
                   (not fix.hole.isdigit() or int(fix.hole)<=len(raw['aDiamondEnchant']))),'孔序无效')
             check(fix.enchant is None or raw['dwPermanentEnchantID'],'无永久附魔')
             check(slot=='pendant' or not (fix.origin or fix.special),'仅腰坠可填比较资料')
-            check(fix.origin is None or fix.origin in draft['rules']['exempt'],'无效的所属周期')
+            if fix.origin:
+                origin=db.get(Cycle,fix.origin)
+                check(origin and fix.origin in draft['origins'] and origin.socket_exempt_types==draft['origins'][fix.origin],
+                      '所属周期已变化，请重新核对')
             rows[slot]['fix']=fix.model_dump(exclude_none=True)
         return draft,account,rec,rows
 
@@ -448,7 +462,8 @@ def create_router(engine, DB, WRITE):
         prefs=(account.target_grade,account.comparison_mode)
         current=rec.current if rec else '{}'
         old=json.loads(current)
-        state=rule_state(db)
+        origins={}
+        state=rule_state(db,old,origins)
         check(not (body.items and body.refresh),'导入和重新识别不能同时进行')
         check(body.cycle==state['cycle'] and body.version==(rec.version if rec else 0))
         raw=slots(body.items) if body.items else {k:v['raw'] for k,v in old.items()}
@@ -465,11 +480,6 @@ def create_router(engine, DB, WRITE):
             if facts_lib.compatible(code,value,needed[code]):
                 cached[code]=value
         hits={k for k,v in cached.items() if not facts_lib.missing(v)}
-        if body.refresh in raw:
-            item = raw[body.refresh]
-            code = key(item['dwTabType'],item['dwTabIndex'])
-            if not cached.get(code,{}).get('quality'):
-                hits.discard(code)
         if body.force_item:
             check(body.online and body.refresh in raw and catalog.enabled(),'请选择单件装备并开启联网')
             item=raw[body.refresh]
@@ -487,7 +497,7 @@ def create_router(engine, DB, WRITE):
             with lock:
                 prior=drafts.get(body.retry_token)
             pair_rings(raw,old)
-            if not (prior and prior['epoch']==start and prior['target']==(aid,cid)
+            if not (prior and valid_epoch(prior) and prior['target']==(aid,cid)
                     and prior['until']>=stamp() and prior['original']==original
                     and prior['scope']==(None,False) and prior['current']==current
                     and prior['rules']==state and prior['version']==body.version
@@ -503,7 +513,7 @@ def create_router(engine, DB, WRITE):
             if body.reuse_token and query_keys:
                 with lock:
                     prior=drafts.get(body.reuse_token)
-                if not (prior and prior['epoch']==start and prior['target']==(aid,cid)
+                if not (prior and valid_epoch(prior) and prior['target']==(aid,cid)
                         and prior['until']>=stamp() and prior['original']==original
                         and prior['scope']==(body.refresh,body.force_item)
                         and prior['current']==current and query_keys<=prior['queried'].keys()):
@@ -550,7 +560,7 @@ def create_router(engine, DB, WRITE):
                 if drafts[k]['until']<stamp() or len(drafts)>=64:
                     drafts.pop(k)
             drafts[token]=dict(target=(aid,cid),prefs=prefs,until=prior['until'] if reused or body.retry_token else stamp()+1800,
-                               queried={k:resolved[k] for k in refreshed},scope=(body.refresh,body.force_item),epoch=start,current=current,
+                               queried={k:resolved[k] for k in refreshed},scope=(body.refresh,body.force_item),epoch=start,keys=tuple(needed),origins=origins,current=current,
                                grade_revision=comparison_revision,version=body.version,rules=state,rows=rows,warnings=errors,stats=stats,facts=changes,original=original)
         return preview(db,aid,cid,token,{})
 
@@ -661,6 +671,7 @@ def create_router(engine, DB, WRITE):
             rows=list(db.scalars(select(LocalFact) if code=='all' else select(LocalFact).where(LocalFact.key==code)))
             check((rows or code=='all') and expected==revision(rows),'资料库已变化，请重读列表并重新确认')
             epoch+=1
+            invalidated[code]=epoch
             db.execute(delete(LocalFact) if code=='all' else delete(LocalFact).where(LocalFact.key==code))
             db.commit()
         return {'ok':True}
@@ -688,6 +699,7 @@ def create_router(engine, DB, WRITE):
             item.updated=now(precise=True)
             db.commit()
             epoch+=1
+            invalidated[code]=epoch
         return {'ok':True}
     return router
 
